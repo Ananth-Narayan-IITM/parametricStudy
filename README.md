@@ -729,6 +729,62 @@ local local 0 auto auto
 and remove the `taylor ssh ...` entry.  `local` means the container itself;
 `taylor ssh` means connecting back to the host over SSH.
 
+#### SSH inside `daFoamContainer`
+
+A `daFoamContainer` has its own `/home/dafoamuser/.ssh` and does not inherit the
+host SSH config or keys.  Mounting the host `~/.ssh` directly usually fails
+because the host user and container user have different UIDs.
+
+Use a group-readable staging directory and copy it into the container at
+startup:
+
+```bash
+mkdir -p "$HOME/.ssh-dafoam"
+cp "$HOME/.ssh/config" "$HOME/.ssh/known_hosts" "$HOME/.ssh/id_ed25519" \
+   "$HOME/.ssh/id_ed25519.pub" "$HOME/.ssh-dafoam/"
+chgrp -R daFoamReadWrite "$HOME/.ssh-dafoam"
+chmod 750 "$HOME/.ssh-dafoam"
+chmod 640 "$HOME/.ssh-dafoam"/*
+chmod 644 "$HOME/.ssh-dafoam/id_ed25519.pub"
+```
+
+Your `daFoamContainer` Docker command should mount it and install it before
+starting bash:
+
+```text
+--mount type=bind,src=$HOME/.ssh-dafoam,target=/home/dafoamuser/.ssh-host,readonly
+...
+"$image" bash -c '
+    mkdir -p /home/dafoamuser/.ssh
+    cp -a /home/dafoamuser/.ssh-host/. /home/dafoamuser/.ssh/
+    chmod 700 /home/dafoamuser/.ssh
+    chmod 600 /home/dafoamuser/.ssh/config /home/dafoamuser/.ssh/id_ed25519 /home/dafoamuser/.ssh/known_hosts
+    chmod 644 /home/dafoamuser/.ssh/id_ed25519.pub
+    exec bash
+'
+```
+
+The host `~/.ssh/config` must contain:
+
+```text
+Host taylor
+    HostName 10.21.153.233
+    User taylor
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    StrictHostKeyChecking accept-new
+```
+
+Inside the container, verify:
+
+```bash
+ssh -o BatchMode=yes -o ConnectTimeout=10 taylor 'hostname; id -un; nproc'
+```
+
+It must return `taylor` and the worker core count without prompting.  The same
+staging method works for `pascal` or any other SSH alias.
+
 Once SSH works, validate the full path with:
 
 ```bash

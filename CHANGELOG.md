@@ -15,6 +15,9 @@
   mounted source files, including `./Allmake` logs and `PULL_COMPLETE`.
 - Updated `testMultiNode` to default to `testCase/openfoam` and accept
   `--case-source`.
+- Fixed SSH from inside `daFoamContainer` by staging host SSH config/keys in a
+  group-readable `.ssh-dafoam` directory and installing them into the container
+  at startup, avoiding UID/ownership and name-resolution failures.
 
 ## 2026-11-28 — Container worker runtime
 
