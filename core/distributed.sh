@@ -784,18 +784,35 @@ distributed_prepare_local_case() {
 
     mkdir -p "$jobRoot/case" || return 1
 
-    rsync -a \
-        --exclude='parametricStudy/' \
-        --exclude='paramDatabase/' \
-        --exclude='parametricWork/' \
-        --exclude='parametricLogs/' \
-        --exclude='parametricStatus/' \
-        --exclude='coreScalingLogs/' \
-        --exclude='[[]backup*[]]*' \
-        --exclude='processor*/' \
-        --exclude='log.*' \
-        --exclude='dynamicCode/' \
-        "$CASE_DIR/tags/$tag/" "$jobRoot/case/" || return 1
+    if command -v rsync >/dev/null 2>&1; then
+        rsync -a \
+            --exclude='parametricStudy/' \
+            --exclude='paramDatabase/' \
+            --exclude='parametricWork/' \
+            --exclude='parametricLogs/' \
+            --exclude='parametricStatus/' \
+            --exclude='coreScalingLogs/' \
+            --exclude='[[]backup*[]]*' \
+            --exclude='processor*/' \
+            --exclude='log.*' \
+            --exclude='dynamicCode/' \
+            "$CASE_DIR/tags/$tag/" "$jobRoot/case/" || return 1
+    else
+        (
+            cd "$CASE_DIR/tags/$tag" || exit 1
+            tar --exclude='parametricStudy' \
+                --exclude='paramDatabase' \
+                --exclude='parametricWork' \
+                --exclude='parametricLogs' \
+                --exclude='parametricStatus' \
+                --exclude='coreScalingLogs' \
+                --exclude='[[]backup*[]]*' \
+                --exclude='processor*' \
+                --exclude='log.*' \
+                --exclude='dynamicCode' \
+                -cf - . | ( cd "$jobRoot/case" && tar -xf - )
+        ) || return 1
+    fi
 
     return 0
 }

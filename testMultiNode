@@ -91,8 +91,8 @@ if [ ! -x "$SOURCE_DIR/allParametric" ]; then
     exit 1
 fi
 
-if ! command -v rsync >/dev/null 2>&1; then
-    echo "ERROR: rsync is required" >&2
+if ! command -v rsync >/dev/null 2>&1 && ! command -v tar >/dev/null 2>&1; then
+    echo "ERROR: rsync or tar is required" >&2
     exit 1
 fi
 
@@ -131,20 +131,39 @@ cleanup() {
 trap cleanup EXIT
 
 echo "Creating throwaway case: $WORK"
-rsync -a \
-    --exclude='parametricStudy/' \
-    --exclude='paramDatabase/' \
-    --exclude='parametricWork/' \
-    --exclude='parametricLogs/' \
-    --exclude='parametricStatus/' \
-    --exclude='coreScalingLogs/' \
-    --exclude='parametricSuite/' \
-    --exclude='processor*/' \
-    --exclude='log.*' \
-    --exclude='dynamicCode/' \
-    --exclude='calculationScript.backup' \
-    --exclude='[[]backup*[]]*' \
-    "$CASE_SOURCE/" "$WORK/" || exit 1
+if command -v rsync >/dev/null 2>&1; then
+    rsync -a \
+        --exclude='parametricStudy/' \
+        --exclude='paramDatabase/' \
+        --exclude='parametricWork/' \
+        --exclude='parametricLogs/' \
+        --exclude='parametricStatus/' \
+        --exclude='coreScalingLogs/' \
+        --exclude='parametricSuite/' \
+        --exclude='processor*/' \
+        --exclude='log.*' \
+        --exclude='dynamicCode/' \
+        --exclude='calculationScript.backup' \
+        --exclude='[[]backup*[]]*' \
+        "$CASE_SOURCE/" "$WORK/" || exit 1
+else
+    (
+        cd "$CASE_SOURCE" || exit 1
+        tar --exclude='parametricStudy' \
+            --exclude='paramDatabase' \
+            --exclude='parametricWork' \
+            --exclude='parametricLogs' \
+            --exclude='parametricStatus' \
+            --exclude='coreScalingLogs' \
+            --exclude='parametricSuite' \
+            --exclude='processor*' \
+            --exclude='log.*' \
+            --exclude='dynamicCode' \
+            --exclude='calculationScript.backup' \
+            --exclude='[[]backup*[]]*' \
+            -cf - . | ( cd "$WORK" && tar -xf - )
+    ) || exit 1
+fi
 
 cp "$NODES_FILE" "$WORK/system/nodes.conf" || exit 1
 
