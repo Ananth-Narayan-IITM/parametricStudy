@@ -1927,3 +1927,22 @@ A missing temp directory itself is not an error; `rm -rf` is idempotent.
   `--tag <name>` to clean only one tag and its main rows.
 - `--suite-status` reads `parametricSuite/`; that folder is removed by cleanup
   only when no cases remain and is recreated by the next suite run.
+
+### 12.11 Aborting a run
+
+Pressing `Ctrl-C` now:
+
+- stops local worker process trees, including Python and MPI children
+- stops remote worker containers
+- kills remote host worker processes for `workerRuntime openfoam`
+- does not finalize or merge partial results
+- leaves job directories for inspection
+
+After an interrupted run, clean the remaining local and slave directories:
+
+```bash
+allParametric -x --yes
+```
+
+If the slave was unreachable during the abort, clean it manually as shown in
+[Cleaning slave leftovers](#128-cleaning-slave-leftovers).

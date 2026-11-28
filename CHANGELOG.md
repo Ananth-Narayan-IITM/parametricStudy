@@ -24,6 +24,8 @@
   and common errors.
 - Improved remote cleanup diagnostics and container removal so empty nodes do
   not report misleading cleanup failures.
+- Added interrupt cleanup so `Ctrl-C` kills local solver process trees and stops
+  active remote container workers instead of leaving Python/MPI processes behind.
 - Added tar fallbacks for local worker preparation and the `testMultiNode` copy
   path so a master running inside a container without `rsync` can launch both
   local and remote container workers.

@@ -741,6 +741,50 @@ distributed_compile_containers() {
     return "$failed"
 }
 
+distributed_cancel_jobs() {
+    local job node root pid
+
+    if [ "$DIST_RUNTIME" == "container" ]; then
+        distributed_stop_containers
+    fi
+
+    for job in "${!DIST_ACTIVE[@]}"; do
+        node=${DIST_JOB_NODE[$job]}
+        root=${DIST_JOB_ROOT[$job]}
+        [ -n "$root" ] || continue
+
+        if [ "${DIST_NODE_TRANSPORT[$node]}" == "local" ]; then
+            pid=""
+            [ -f "$root/job.pid" ] && pid=$(cat "$root/job.pid" 2>/dev/null)
+            [ -n "$pid" ] && kill_process_tree "$pid" TERM
+        elif [ "$DIST_RUNTIME" == "openfoam" ]; then
+            pid=$(distributed_ssh "$node" "cat '$root/job.pid'" 2>/dev/null || true)
+            if [ -n "$pid" ]; then
+                distributed_ssh "$node" "kill -TERM -$pid 2>/dev/null || kill -TERM $pid 2>/dev/null || true" >/dev/null 2>&1 || true
+            fi
+        fi
+    done
+
+    sleep 1
+
+    for job in "${!DIST_ACTIVE[@]}"; do
+        node=${DIST_JOB_NODE[$job]}
+        root=${DIST_JOB_ROOT[$job]}
+        [ -n "$root" ] || continue
+
+        if [ "${DIST_NODE_TRANSPORT[$node]}" == "local" ]; then
+            pid=""
+            [ -f "$root/job.pid" ] && pid=$(cat "$root/job.pid" 2>/dev/null)
+            [ -n "$pid" ] && kill_process_tree "$pid" KILL
+        elif [ "$DIST_RUNTIME" == "openfoam" ]; then
+            pid=$(distributed_ssh "$node" "cat '$root/job.pid'" 2>/dev/null || true)
+            if [ -n "$pid" ]; then
+                distributed_ssh "$node" "kill -KILL -$pid 2>/dev/null || kill -KILL $pid 2>/dev/null || true" >/dev/null 2>&1 || true
+            fi
+        fi
+    done
+}
+
 distributed_stop_containers() {
     local node name
 
@@ -1270,20 +1314,27 @@ distributed_run_queue() {
     DIST_JOB_ROOT=()
 
     distributed_sync_all || return 1
+    [ "${SUITE_INTERRUPTED:-0}" -eq 1 ] && return 130
 
     if [ "$DIST_RUNTIME" == "container" ]; then
         if ! distributed_start_containers; then
             distributed_stop_containers
             return 1
         fi
+        [ "${SUITE_INTERRUPTED:-0}" -eq 1 ] && return 130
+
         if ! distributed_compile_containers; then
             ui_error "Worker container compilation failed"
             distributed_stop_containers
             return 1
         fi
+        [ "${SUITE_INTERRUPTED:-0}" -eq 1 ] && return 130
     fi
 
     while [ "$i" -lt "$total" ] || [ "$activeTotal" -gt 0 ]; do
+        if [ "${SUITE_INTERRUPTED:-0}" -eq 1 ]; then
+            break
+        fi
 
         local stopLaunch=0 anyOnline
         while [ "$i" -lt "$total" ] && [ "$stopLaunch" -eq 0 ]; do

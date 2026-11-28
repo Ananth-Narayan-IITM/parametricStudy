@@ -27,6 +27,19 @@ copy_item() {
 
 # Human-readable scheduler node name.  Inside a container, hostname is a
 # random container ID, so prefer the host identity passed by the wrapper.
+kill_process_tree() {
+    local pid=$1
+    local sig=${2:-TERM}
+    local child
+
+    [ -n "$pid" ] || return 0
+
+    for child in $(pgrep -P "$pid" 2>/dev/null); do
+        kill_process_tree "$child" "$sig"
+    done
+    kill -"$sig" "$pid" 2>/dev/null || true
+}
+
 parametric_node_label() {
     local label=${PARAMETRIC_NODE_ALIAS:-${SUITE_LOCAL_NODE:-${PARAMETRIC_HOST_NODE:-${PARAMETRIC_NODE:-}}}}
 

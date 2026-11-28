@@ -614,6 +614,7 @@ suite_launch_case() {
         load_config >/dev/null 2>&1 || exit 1
         run_case "$caseName" "$values"
     ) > "$tagDir/parametricLogs/worker.${caseName}.log" 2>&1 &
+    SUITE_LAST_PID=$!
 }
 
 suite_run_queue() {
@@ -622,12 +623,16 @@ suite_run_queue() {
     local total=${#SUITE_Q_TAG[@]}
     local reportAt=0
     local tag caseName node details key
+    SUITE_LOCAL_PIDS=()
 
     if [ "$SUITE_MAX_PARALLEL" -gt 1 ]; then
         export OMPI_MCA_hwloc_base_binding_policy="${OMPI_MCA_hwloc_base_binding_policy:-none}"
     fi
 
     while [ "$i" -lt "$total" ] || [ "$active" -gt 0 ]; do
+        if [ "${SUITE_INTERRUPTED:-0}" -eq 1 ]; then
+            break
+        fi
 
         while [ "$active" -lt "$SUITE_MAX_PARALLEL" ] && [ "$i" -lt "$total" ]; do
             tag=${SUITE_Q_TAG[$i]}
@@ -640,6 +645,7 @@ suite_run_queue() {
             ui_info "Launching $tag/$caseName on $node${details:+  ($details)}"
 
             suite_launch_case "$tag" "$caseName" "${SUITE_Q_VALUES[$i]}"
+            SUITE_LOCAL_PIDS+=("$SUITE_LAST_PID")
             active=$((active + 1))
             i=$((i + 1))
         done
@@ -957,6 +963,29 @@ suite_case_parameters() {
 
 suite_local_node_label() {
     printf '%s' "${SUITE_LOCAL_NODE:-$(parametric_node_label)}"
+}
+
+suite_cancel_active() {
+    local pid
+
+    for pid in "${SUITE_LOCAL_PIDS[@]:-}"; do
+        [ -n "$pid" ] && kill_process_tree "$pid" TERM
+    done
+
+    if [ "${DIST_ENABLED:-0}" -eq 1 ]; then
+        distributed_cancel_jobs
+    fi
+
+    for pid in "${SUITE_LOCAL_PIDS[@]:-}"; do
+        [ -n "$pid" ] && kill_process_tree "$pid" KILL
+    done
+}
+
+suite_on_exit() {
+    if [ "${SUITE_INTERRUPTED:-0}" -eq 1 ]; then
+        suite_cancel_active
+    fi
+    suite_unlock
 }
 
 suite_case_node() {
@@ -1460,9 +1489,12 @@ suite_run() {
     local start next maxInTag
     local tagQueue
     local suiteRc=0
+    SUITE_INTERRUPTED=0
+    SUITE_LOCAL_PIDS=()
 
     suite_lock || return 1
-    trap 'suite_unlock' EXIT
+    trap 'suite_on_exit' EXIT
+    trap 'SUITE_INTERRUPTED=1' INT TERM
 
     if ! suite_read_tags; then
         suite_unlock
@@ -1582,6 +1614,14 @@ suite_run() {
         fi
     else
         suite_run_queue
+    fi
+
+    if [ "${SUITE_INTERRUPTED:-0}" -eq 1 ]; then
+        ui_warn "Interrupted; stopping active cases"
+        suite_cancel_active
+        suite_unlock
+        trap - EXIT INT TERM
+        return 130
     fi
 
     for tag in "${SUITE_TAGS[@]}"; do
