@@ -21,6 +21,7 @@ run locally or on multiple nodes through passwordless SSH.
 9. [Case status dashboard](#9-case-status-dashboard)
 10. [Reproducing the changes](#10-reproducing-the-changes)
 11. [Notes](#11-notes)
+12. [Distributed and container troubleshooting](#12-distributed-and-container-troubleshooting)
 
 ---
 
@@ -1532,6 +1533,351 @@ testCase/container/system/nodes.conf
 
 and uncomment the `taylor ...` line.  The remote host must have Docker, the
 `dafoam-stable:v6` image, the shared group, and passwordless SSH.
+
+
+---
+
+## 12. Distributed and container troubleshooting
+
+### 12.1 Who talks to whom
+
+```text
+master host
+  └── daFoamContainer (master container)
+        ├── owns the queue, numbering, databases, and merge
+        ├── SSHes to each slave host
+        └── starts one daFoam container per slave host
+
+slave host
+  └── daFoam container (worker)
+        └── runs cases from the mounted DAFoam source
+```
+
+Only the **master container** needs SSH. Worker containers do not need SSH back
+to the master.
+
+The master container needs:
+
+- `ssh`
+- SSH config/key/known_hosts
+- `tar` or `rsync`
+- network access to slave hosts
+
+The slave host needs:
+
+- Docker and the `dafoam-stable:v6` image
+- DAFoam source at `$HOME/AM24D038/DAFoam` (or a configured `containerSource`)
+- shared group `daFoamReadWrite`
+- Docker permission for the SSH user
+
+### 12.2 SSH from the master host
+
+On the master host, define every slave:
+
+```text
+Host pascal
+    HostName 10.21.155.232
+    User user
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    StrictHostKeyChecking accept-new
+```
+
+Install the key:
+
+```bash
+ssh-copy-id -i ~/.ssh/id_ed25519.pub pascal
+```
+
+Verify without a password prompt:
+
+```bash
+ssh -o BatchMode=yes -o ConnectTimeout=10 pascal \
+    'hostname; id -un; nproc'
+```
+
+Expected:
+
+```text
+pascal
+user
+32
+```
+
+### 12.3 SSH from inside the master `daFoamContainer`
+
+Do **not** mount the host `~/.ssh` directly.  The container user has a
+different UID, which produces:
+
+```text
+Bad owner or permissions on /home/dafoamuser/.ssh/config
+```
+
+Use a group-readable staging directory:
+
+```bash
+mkdir -p "$HOME/.ssh-dafoam"
+
+cp "$HOME/.ssh/config" \
+   "$HOME/.ssh/known_hosts" \
+   "$HOME/.ssh/id_ed25519" \
+   "$HOME/.ssh/id_ed25519.pub" \
+   "$HOME/.ssh-dafoam/"
+
+chgrp -R daFoamReadWrite "$HOME/.ssh-dafoam"
+chmod 750 "$HOME/.ssh-dafoam"
+chmod 640 "$HOME/.ssh-dafoam"/*
+chmod 644 "$HOME/.ssh-dafoam/id_ed25519.pub"
+```
+
+The `daFoamContainer` function must mount it and install it at startup:
+
+```text
+--mount type=bind,src=$HOME/.ssh-dafoam,target=/home/dafoamuser/.ssh-host,readonly
+```
+
+```bash
+"$image" bash -c '
+    if [ -d /home/dafoamuser/.ssh-host ]; then
+        mkdir -p /home/dafoamuser/.ssh
+        cp -a /home/dafoamuser/.ssh-host/. /home/dafoamuser/.ssh/
+        chmod 700 /home/dafoamuser/.ssh
+        chmod 600 /home/dafoamuser/.ssh/config \
+                  /home/dafoamuser/.ssh/id_ed25519 \
+                  /home/dafoamuser/.ssh/known_hosts
+        chmod 644 /home/dafoamuser/.ssh/id_ed25519.pub
+    fi
+    exec bash
+'
+```
+
+After editing `dafoam.bashrc`, the currently running container will not change.
+Exit it, reload the host shell, and start a new container:
+
+```bash
+exit
+source /home/<user>/AM24D038/DAFoam/fixPermissions/dafoam.bashrc
+daFoamContainer
+```
+
+Inside the new container:
+
+```bash
+ls -la /home/dafoamuser/.ssh-host
+cat /home/dafoamuser/.ssh/config
+ssh -o BatchMode=yes -o ConnectTimeout=10 pascal \
+    'hostname; id -un; nproc'
+```
+
+If `ssh pascal` still says `Could not resolve hostname`, check:
+
+```bash
+getent hosts pascal
+getent hosts 10.21.155.232
+```
+
+Use the IP in `HostName` in `~/.ssh/config` if DNS is the problem.
+
+### 12.4 OpenFOAM `envScript` for host workers
+
+For `workerRuntime openfoam`, non-interactive SSH does not load the interactive
+`~/.bashrc`.  Create an explicit environment script on the worker:
+
+```bash
+cat > /home/taylor/.parametricStudy.env <<'EOF'
+source /usr/lib/openfoam/openfoam2412/etc/bashrc
+EOF
+chmod 644 /home/taylor/.parametricStudy.env
+```
+
+Use it as the sixth field in `nodes.conf`:
+
+```text
+taylor ssh 1 auto auto /home/taylor/.parametricStudy.env
+```
+
+Test the exact non-interactive path:
+
+```bash
+ssh taylor '. /home/taylor/.parametricStudy.env; command -v foamDictionary; command -v ehdFoam_b4R11'
+```
+
+For a module-based system, put `module load openfoam/...` in the script.
+
+### 12.5 Container environment and `Allmake`
+
+Container workers use:
+
+```text
+containerEnvScript /home/dafoamuser/dafoam/loadDAFoam.sh
+```
+
+The worker starts with:
+
+```bash
+. /home/dafoamuser/dafoam/loadDAFoam.sh
+```
+
+`containerAllmake true` runs:
+
+```bash
+cd /home/dafoamuser/mount
+./Allmake
+```
+
+once per remote worker container.  `containerAllmakeLocal true` also compiles
+inside the local master container.  Compile logs are written under:
+
+```text
+parametricSuite/logs/allmake.<node>.log
+parametricSuite/logs/allmake.local.log
+```
+
+The solver used by `runScript.py` must exist after `Allmake`.  For the DAFoam
+`h0R20` example it is the custom solver `ehdFoam_b4R11`.
+
+### 12.6 Why processors shows 1
+
+Tagged suites take `processors` from the **tag** `paramDict`, not only from the
+main `paramDict`:
+
+```text
+testCase/container/system/paramDict
+testCase/container/tags/h0R20/system/paramDict
+```
+
+Check both:
+
+```bash
+grep -n processors \
+    testCase/container/system/paramDict \
+    testCase/container/tags/h0R20/system/paramDict
+```
+
+Both should be 8 for an 8-rank case.  If the tag says 1, the suite prints:
+
+```text
+Processors / case    1
+```
+
+and `AllrunSimple` runs:
+
+```bash
+python runScript.py
+```
+
+instead of:
+
+```bash
+mpirun -np 8 python runScript.py
+```
+
+### 12.7 Temporary paths
+
+For container workers, the host temp root is under `containerSource`:
+
+```text
+<containerSource>/parametricStudy/.parametricWork
+```
+
+Example on pascal:
+
+```text
+/home/user/AM24D038/DAFoam/parametricStudy/.parametricWork
+```
+
+Inside the container:
+
+```text
+/home/dafoamuser/mount/parametricStudy/.parametricWork
+```
+
+Subdirectories:
+
+```text
+engine/               # synchronized engine
+bases/<tag>/          # reusable tag template
+jobs/<suiteId>/...    # per-case job directories
+```
+
+Successful jobs are removed after the pull.  Failed jobs are kept for debugging
+when `containerKeepOnFailure true`.
+
+For throwaway tests, `testMultiNode` uses:
+
+```text
+/tmp/parametricMultiNode.<random>/
+```
+
+or `$TMPDIR/parametricMultiNode.<random>/`.
+
+### 12.8 Cleaning slave leftovers
+
+`allParametric -x --yes` removes local results and attempts remote container and
+temp cleanup.  If a slave is unreachable, or Docker permission changed, it warns:
+
+```text
+[WARN] Node pascal: remote cleanup failed
+```
+
+Run the cleanup manually from the master host or master container:
+
+```bash
+ssh pascal 'docker ps -aq --filter name=parametric- | xargs -r docker rm -f'
+ssh pascal 'rm -rf "$HOME/AM24D038/DAFoam/parametricStudy/.parametricWork"'
+```
+
+For a single tag:
+
+```bash
+ssh pascal 'rm -rf "$HOME/AM24D038/DAFoam/parametricStudy/.parametricWork/bases/h0R20"'
+```
+
+Verify:
+
+```bash
+ssh pascal 'docker ps -a --filter name=parametric-'
+ssh pascal 'ls -ld "$HOME/AM24D038/DAFoam/parametricStudy/.parametricWork"'
+```
+
+A missing temp directory itself is not an error; `rm -rf` is idempotent.
+
+### 12.9 Common errors
+
+| Error | Cause | Fix |
+|---|---|---|
+| `Could not resolve hostname pascal` | Container has no SSH config or DNS entry | Add `Host pascal` to `~/.ssh/config`, stage `.ssh-dafoam`, restart `daFoamContainer` |
+| `Permission denied (publickey,password)` | Container key is not the host key authorized on the slave | Use `.ssh-dafoam`; run `ssh-copy-id`; verify the key fingerprint |
+| `Bad owner or permissions on ~/.ssh/config` | Host UID and container UID differ | Do not mount `~/.ssh` directly; copy through `.ssh-dafoam` at startup |
+| `.ssh-host: No such file or directory` | Container was started before the wrapper update | Exit, reload `dafoam.bashrc`, restart `daFoamContainer` |
+| `foamDictionary: command not found` | Non-interactive host shell lacks OpenFOAM, or container did not source `loadDAFoam.sh` | Set `envScript` for host workers; use `containerEnvScript` for containers |
+| `containerAllmakeLocal is enabled but /home/dafoamuser/mount is not mounted` | Running the container example outside `daFoamContainer` | Run inside the container from the mounted source |
+| `containerSource is missing or not writable` | Wrong slave source path or permissions | Check `$HOME/AM24D038/DAFoam`; set `containerSource`; check group |
+| `tempRoot must be inside containerSource` | Worker temp root is outside the mounted source | Use `auto` or an absolute path under `containerSource` |
+| `Processors / case 1` | Tag `paramDict` still has `processors 1` | Set `processors 8` in the tag `paramDict` |
+| `rsync is required` | Master container has no `rsync` | Use current code with tar fallback, or install/mount `rsync` |
+| `./Allmake failed` | Compile error or source not writable | Inspect `parametricSuite/logs/allmake.<node>.log` |
+| Solver not found | Custom solver not built in the container | Run `./Allmake`; verify `command -v ehdFoam_b4R11` |
+| `remote cleanup failed` | Slave offline, Docker permission, or temp permission | Run the manual SSH cleanup commands above |
+
+### 12.10 Minimal checklist for a new slave
+
+```text
+[ ] ssh alias exists on the master host
+[ ] ssh-copy-id works
+[ ] ssh BatchMode works from the master host
+[ ] .ssh-dafoam exists and is group-readable
+[ ] daFoamContainer mounts/stages .ssh-dafoam
+[ ] ssh BatchMode works from the master container
+[ ] slave has Docker and dafoam-stable:v6
+[ ] slave source exists at $HOME/AM24D038/DAFoam
+[ ] slave has group daFoamReadWrite
+[ ] slave source/temp is writable
+[ ] nodes.conf contains the slave alias
+[ ] master/slave processors match the intended case
+[ ] testMultiNode passes with the new node
+```
 
 ---
 

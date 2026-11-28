@@ -18,6 +18,12 @@
 - Fixed SSH from inside `daFoamContainer` by staging host SSH config/keys in a
   group-readable `.ssh-dafoam` directory and installing them into the container
   at startup, avoiding UID/ownership and name-resolution failures.
+- Expanded README with a distributed/container troubleshooting runbook:
+  master/slave responsibilities, `ssh-copy-id`, `.ssh-dafoam`, `envScript`,
+  container `loadDAFoam.sh`, processor-count checks, temporary paths, cleanup,
+  and common errors.
+- Improved remote cleanup diagnostics and container removal so empty nodes do
+  not report misleading cleanup failures.
 - Added tar fallbacks for local worker preparation and the `testMultiNode` copy
   path so a master running inside a container without `rsync` can launch both
   local and remote container workers.

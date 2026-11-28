@@ -1437,7 +1437,7 @@ distributed_cleanup_remote() {
     shift
     local -a cleanTags=("$@")
     local file line name transport rank cores temp envScript rest
-    local home tag source
+    local home tag source ids output
 
     distributed_enabled || return 0
     distributed_load_runtime_config || return 0
@@ -1471,19 +1471,26 @@ distributed_cleanup_remote() {
 
         if [ "$scope" == "all" ]; then
             if [ "$DIST_RUNTIME" == "container" ]; then
-                ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                    "docker ps -aq --filter 'name=$DIST_CONTAINER_PREFIX-' | xargs -r docker rm -f" \
-                    >/dev/null 2>&1 || ui_warn "Node $name: container cleanup failed"
+                if ! ids=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
+                    "docker ps -aq --filter 'name=$DIST_CONTAINER_PREFIX-'" 2>&1); then
+                    ui_warn "Node $name: container lookup failed: $ids"
+                elif [ -n "$ids" ]; then
+                    if ! output=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
+                        "docker rm -f $ids" 2>&1); then
+                        ui_warn "Node $name: container cleanup failed: $output"
+                    fi
+                fi
             fi
-            ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                "rm -rf '$temp/jobs' '$temp/bases' '$temp/engine'" >/dev/null 2>&1 || \
-                ui_warn "Node $name: remote cleanup failed"
+            if ! output=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
+                "rm -rf '$temp/jobs' '$temp/bases' '$temp/engine'" 2>&1); then
+                ui_warn "Node $name: remote cleanup failed: $output"
+            fi
         else
             for tag in "${cleanTags[@]}"; do
-                ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                    "rm -rf '$temp/jobs'/*/'$tag' '$temp/bases/$tag'" \
-                    >/dev/null 2>&1 || \
-                    ui_warn "Node $name: remote cleanup failed for tag $tag"
+                if ! output=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
+                    "rm -rf '$temp/jobs'/*/'$tag' '$temp/bases/$tag'" 2>&1); then
+                    ui_warn "Node $name: remote cleanup failed for tag $tag: $output"
+                fi
             done
         fi
     done < "$file"
