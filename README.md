@@ -1802,7 +1802,9 @@ jobs/<suiteId>/...    # per-case job directories
 ```
 
 Successful jobs are removed after the pull.  Failed jobs are kept for debugging
-when `containerKeepOnFailure true`.
+when `containerKeepOnFailure true`.  After a successful suite, the entire
+`.parametricWork` tree is removed from each slave automatically.  On the next
+`--delete` run, stale remote `.parametricWork` is removed before syncing.
 
 For throwaway tests, `testMultiNode` uses:
 
@@ -1814,14 +1816,25 @@ or `$TMPDIR/parametricMultiNode.<random>/`.
 
 ### 12.8 Cleaning slave leftovers
 
-`allParametric -x --yes` removes local results and attempts remote container and
-temp cleanup.  If a slave is unreachable, or Docker permission changed, it warns:
+Remote `.parametricWork` cleanup is automatic:
+
+- a successful suite removes `.parametricWork` from every slave after all
+  results are pulled
+- `--delete` removes stale slave `.parametricWork` before a new run starts
+- `allParametric -x --yes` removes the whole `.parametricWork` tree and all
+  worker containers on every selected slave
+
+The temporary directory should not remain after a successful run or a
+whole-suite cleanup.
+
+If a slave is unreachable, or Docker permission changed, cleanup cannot run
+remotely and reports:
 
 ```text
 [WARN] Node pascal: remote cleanup failed
 ```
 
-Run the cleanup manually from the master host or master container:
+Run the fallback cleanup manually from the master host or master container:
 
 ```bash
 ssh pascal 'docker ps -aq --filter name=parametric- | xargs -r docker rm -f'

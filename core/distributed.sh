@@ -783,6 +783,8 @@ distributed_cancel_jobs() {
             fi
         fi
     done
+
+    distributed_cleanup_remote all
 }
 
 distributed_stop_containers() {
@@ -1313,6 +1315,11 @@ distributed_run_queue() {
     DIST_JOB_VALUES=()
     DIST_JOB_ROOT=()
 
+    if [ "${MODE:-}" == "--delete" ]; then
+        distributed_cleanup_remote all
+    fi
+    [ "${SUITE_INTERRUPTED:-0}" -eq 1 ] && return 130
+
     distributed_sync_all || return 1
     [ "${SUITE_INTERRUPTED:-0}" -eq 1 ] && return 130
 
@@ -1469,7 +1476,7 @@ distributed_run_queue() {
         done
 
         if [ "$failures" -eq 0 ] || [ "$DIST_CONTAINER_KEEP_ON_FAILURE" -eq 0 ]; then
-            distributed_stop_containers
+            distributed_cleanup_remote all
         else
             ui_warn "Keeping worker containers after failure for debugging"
             for node in "${DIST_RANK_ORDER[@]}"; do
@@ -1478,6 +1485,8 @@ distributed_run_queue() {
                     ui_kv "Container $node" "${DIST_NODE_CONTAINER[$node]}"
             done
         fi
+    else
+        distributed_cleanup_remote all
     fi
 
     return 0
@@ -1533,7 +1542,7 @@ distributed_cleanup_remote() {
                 fi
             fi
             if ! output=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                "rm -rf '$temp/jobs' '$temp/bases' '$temp/engine'" 2>&1); then
+                "rm -rf '$temp'" 2>&1); then
                 ui_warn "Node $name: remote cleanup failed: $output"
             fi
         else

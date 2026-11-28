@@ -26,6 +26,8 @@
   not report misleading cleanup failures.
 - Added interrupt cleanup so `Ctrl-C` kills local solver process trees and stops
   active remote container workers instead of leaving Python/MPI processes behind.
+- Remote `.parametricWork` cleanup is now automatic: removed after a successful
+  suite, before a `--delete` run, and by whole-suite `-x --yes` cleanup.
 - Added tar fallbacks for local worker preparation and the `testMultiNode` copy
   path so a master running inside a container without `rsync` can launch both
   local and remote container workers.
