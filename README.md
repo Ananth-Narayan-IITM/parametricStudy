@@ -1806,6 +1806,46 @@ when `containerKeepOnFailure true`.  After a successful suite, the entire
 `.parametricWork` tree is removed from each slave automatically.  On the next
 `--delete` run, stale remote `.parametricWork` is removed before syncing.
 
+#### Why stale folders used to survive
+
+The solver runs as `dafoamuser` (UID 1002) inside the worker container, while
+the master SSHes as the host user (for example UID 1000).  With the default
+`umask 0022`, directories created by the solver inside the container are:
+
+```text
+drwxr-sr-x  (2755, group not writable)
+```
+
+The host user could not delete files inside those directories, so a plain
+`rm -rf .parametricWork` failed with:
+
+```text
+rm: cannot remove '.../0/U': Permission denied
+```
+
+The engine now prevents and repairs this:
+
+1. worker launch scripts set `umask 0002`, so every directory the solver
+   creates is group-writable (`drwxrwsr-x`, 2775) and inherits the
+   `daFoamReadWrite` group
+2. cleanup first tries the normal host `rm -rf`
+3. if that fails, cleanup removes the tree as **root inside a container**
+   (`docker exec -u 0` for a running worker, or a one-shot
+   `docker run --rm -u 0 --entrypoint /bin/sh` helper) and then verifies that
+   the path no longer exists
+
+The shared group must therefore be writable.  Check on a slave:
+
+```bash
+ssh pascal 'stat -c "%A %a %U %G %n" "$HOME/AM24D038/DAFoam/.parametricWork"'
+```
+
+New directories should look like:
+
+```text
+drwxrwsr-x 2775 user daFoamReadWrite ...
+```
+
 For throwaway tests, `testMultiNode` uses:
 
 ```text
@@ -1819,19 +1859,21 @@ or `$TMPDIR/parametricMultiNode.<random>/`.
 Remote `.parametricWork` cleanup is automatic:
 
 - a successful suite removes `.parametricWork` from every slave after all
-  results are pulled
+  results are pulled and verified
 - `--delete` removes stale slave `.parametricWork` before a new run starts
-- `allParametric -x --yes` removes the whole `.parametricWork` tree and all
+- `allParametric -x --yes` removes the whole `.parametricWork` tree and the
   worker containers on every selected slave
+- an interrupted run removes the remote `.parametricWork` tree as well
 
-The temporary directory should not remain after a successful run or a
-whole-suite cleanup.
+Nothing needs to be deleted by hand for a normal suite.  `testMultiNode` also
+checks that every slave temp root is gone after the run and fails if one
+remains.
 
 If a slave is unreachable, or Docker permission changed, cleanup cannot run
 remotely and reports:
 
 ```text
-[WARN] Node pascal: remote cleanup failed
+[WARN] Node pascal: remote cleanup failed: /home/user/.../.parametricWork still exists
 ```
 
 Run the fallback cleanup manually from the master host or master container:
@@ -1839,6 +1881,16 @@ Run the fallback cleanup manually from the master host or master container:
 ```bash
 ssh pascal 'docker ps -aq --filter name=parametric- | xargs -r docker rm -f'
 ssh pascal 'rm -rf "$HOME/AM24D038/DAFoam/parametricStudy/.parametricWork"'
+```
+
+If plain `rm` still reports `Permission denied`, delete through a root
+container (this is what the engine does automatically):
+
+```bash
+ssh pascal 'docker run --rm --entrypoint /bin/sh -u 0 \
+    --mount type=bind,src="$HOME/AM24D038/DAFoam",target=/home/dafoamuser/mount \
+    dafoam-stable:v6 -c \
+    "rm -rf /home/dafoamuser/mount/parametricStudy/.parametricWork"'
 ```
 
 For a single tag:
@@ -1873,6 +1925,8 @@ A missing temp directory itself is not an error; `rm -rf` is idempotent.
 | `./Allmake failed` | Compile error or source not writable | Inspect `parametricSuite/logs/allmake.<node>.log` |
 | Solver not found | Custom solver not built in the container | Run `./Allmake`; verify `command -v ehdFoam_b4R11` |
 | `remote cleanup failed` | Slave offline, Docker permission, or temp permission | Run the manual SSH cleanup commands above |
+| `rm: cannot remove '...': Permission denied` | Container-created directories were not group-writable (umask 022) | Use current code (umask 0002 + root-container fallback), or run the root-container command above |
+| `.parametricWork` still on a slave | Cleanup ran without Docker access, or the slave went offline | Check `ssh pascal docker ps`; run the manual cleanup commands above |
 
 ### 12.10 Minimal checklist for a new slave
 
@@ -1947,11 +2001,12 @@ Pressing `Ctrl-C` now:
 
 - stops local worker process trees, including Python and MPI children
 - stops remote worker containers
+- removes the remote `.parametricWork` tree on each slave
 - kills remote host worker processes for `workerRuntime openfoam`
 - does not finalize or merge partial results
-- leaves job directories for inspection
+- keeps the local `parametricStudy/jobs` directories for inspection
 
-After an interrupted run, clean the remaining local and slave directories:
+After an interrupted run, use the normal cleanup to remove local remnants:
 
 ```bash
 allParametric -x --yes

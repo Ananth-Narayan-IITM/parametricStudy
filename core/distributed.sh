@@ -658,7 +658,7 @@ distributed_start_containers() {
         [ -n "$DIST_CONTAINER_SHM_SIZE" ] && shmArg="--shm-size '$DIST_CONTAINER_SHM_SIZE'"
 
         if ! distributed_ssh "$node" \
-            "docker rm -f '$name' >/dev/null 2>&1 || true; docker run -d --name '$name' $groupArg -u '$user' --mount type=bind,src='$source',target='$mount' $shmArg -e PARAMETRIC_HOST_USER='$hostUser' -e PARAMETRIC_HOST_IP='$hostIp' -e PARAMETRIC_HOST_NODE='$hostName' -e PARAMETRIC_RUNTIME=container -e PARAMETRIC_CONTAINER_IMAGE='$image' -e PARAMETRIC_CONTAINER_NAME='$name' '$image' bash -c 'trap : TERM INT; sleep infinity & wait'" \
+            "docker rm -f '$name' >/dev/null 2>&1 || true; docker run -d --name '$name' $groupArg -u '$user' --mount type=bind,src='$source',target='$mount' $shmArg -e PARAMETRIC_HOST_USER='$hostUser' -e PARAMETRIC_HOST_IP='$hostIp' -e PARAMETRIC_HOST_NODE='$hostName' -e PARAMETRIC_RUNTIME=container -e PARAMETRIC_CONTAINER_IMAGE='$image' -e PARAMETRIC_CONTAINER_NAME='$name' '$image' bash -c 'umask 0002; trap : TERM INT; sleep infinity & wait'" \
             > "$startLog" 2>&1; then
             ui_error "Node $node: could not start container '$name'"
             tail -n 20 "$startLog" >&2 2>/dev/null || true
@@ -898,6 +898,7 @@ distributed_launch_case() {
 
         (
             cd "$jobRoot" || exit 1
+            umask 0002
             if [ "$envScript" != "none" ]; then
                 . "$envScript" >/dev/null 2>&1 || exit 1
             fi
@@ -938,6 +939,7 @@ distributed_launch_case() {
             tmpLaunch=$(mktemp "${TMPDIR:-/tmp}/parametricLaunch.XXXXXX") || return 1
             {
                 printf '#!/bin/bash\n'
+                printf 'umask 0002\n'
                 printf '. %q >/dev/null 2>&1 || exit 1\n' "$DIST_CONTAINER_ENV_SCRIPT"
                 printf 'cd %q || exit 1\n' "$containerJobRoot"
                 printf 'PARAMETRIC_WORKER=1 PARAMETRIC_JOB_FILE=%q ' "$containerJobRoot/job.env"
@@ -979,7 +981,7 @@ distributed_launch_case() {
             fi
 
             if ! distributed_ssh "$node" \
-                "cd '$jobRoot' || exit 1; ${setup}PARAMETRIC_WORKER=1 PARAMETRIC_JOB_FILE='$jobRoot/job.env' setsid nohup '$temp/engine/allParametric' '$jobRoot/case' </dev/null >worker.log 2>&1 & echo \$! >job.pid"; then
+                "cd '$jobRoot' || exit 1; ${setup}umask 0002; PARAMETRIC_WORKER=1 PARAMETRIC_JOB_FILE='$jobRoot/job.env' setsid nohup '$temp/engine/allParametric' '$jobRoot/case' </dev/null >worker.log 2>&1 & echo \$! >job.pid"; then
                 return 1
             fi
         fi
@@ -1249,7 +1251,9 @@ distributed_remove_job() {
     if [ "${DIST_NODE_TRANSPORT[$node]}" == "local" ]; then
         rm -rf "$jobRoot"
     else
-        distributed_ssh "$node" "rm -rf '$jobRoot'" >/dev/null 2>&1 || true
+        distributed_force_rm "$node" "$jobRoot" \
+            "${DIST_NODE_SOURCE[$node]:-}" "${DIST_NODE_MOUNT[$node]:-}" \
+            >/dev/null 2>&1 || true
     fi
 }
 
@@ -1492,12 +1496,56 @@ distributed_run_queue() {
     return 0
 }
 
+distributed_force_rm() {
+    local node=$1
+    local path=$2
+    local source=${3:-}
+    local mount=${4:-}
+    local containerPath=""
+    local running=""
+
+    [ -n "$path" ] || return 0
+
+    # Fast path: the shared group plus worker umask 0002 normally makes the
+    # whole tree deletable by the SSH user.
+    if distributed_ssh "$node" "rm -rf '$path'" </dev/null >/dev/null 2>&1; then
+        return 0
+    fi
+
+    # In container mode the solver may have created directories before the
+    # umask fix, or with a restrictive mode.  Container root can always
+    # remove the mounted tree, so use the running worker or a helper.
+    if [ "$DIST_RUNTIME" != "container" ] || [ -z "$source" ] || [ -z "$mount" ]; then
+        return 1
+    fi
+    if [[ "$path" != "$source"/* ]]; then
+        return 1
+    fi
+    containerPath="$mount/${path#"$source"/}"
+
+    running=$(distributed_ssh "$node" \
+        "docker ps -q --filter 'name=$DIST_CONTAINER_PREFIX-'" </dev/null 2>/dev/null | sed -n '1p')
+    if [ -n "$running" ]; then
+        distributed_ssh "$node" \
+            "docker exec -u 0 '$running' rm -rf '$containerPath'" </dev/null >/dev/null 2>&1 || true
+        if distributed_ssh "$node" "test ! -e '$path'" </dev/null >/dev/null 2>&1; then
+            return 0
+        fi
+    fi
+
+    if [ -n "$DIST_CONTAINER_IMAGE" ]; then
+        distributed_ssh "$node" "docker run --rm --entrypoint /bin/sh -u 0 --mount type=bind,src='$source',target='$mount' '$DIST_CONTAINER_IMAGE' -c \"rm -rf '$containerPath'\"" </dev/null >/dev/null 2>&1 || true
+    fi
+
+    distributed_ssh "$node" "test ! -e '$path'" </dev/null >/dev/null 2>&1
+}
+
 distributed_cleanup_remote() {
     local scope=$1
     shift
     local -a cleanTags=("$@")
     local file line name transport rank cores temp envScript rest
-    local home tag source ids output
+    local home tag source mount ids output dir
 
     distributed_enabled || return 0
     distributed_load_runtime_config || return 0
@@ -1505,24 +1553,27 @@ distributed_cleanup_remote() {
     file=$(distributed_nodes_file)
     [ -f "$file" ] || return 0
 
-    while IFS= read -r line || [ -n "$line" ]; do
+    while IFS= read -r line <&3 || [ -n "$line" ]; do
         line=${line%%#*}
         read -r name transport rank cores temp envScript rest <<< "$line"
         [ -z "${name:-}" ] && continue
         [ "${transport:-}" == "ssh" ] || continue
 
+        source=""
+        mount=""
         if [ "$DIST_RUNTIME" == "container" ]; then
             home=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                'printf "%s" "$HOME"' 2>/dev/null) || {
+                'printf "%s" "$HOME"' </dev/null 2>/dev/null) || {
                 ui_warn "Node $name: cannot resolve temp root for cleanup"
                 continue
             }
             source=$DIST_CONTAINER_SOURCE
             [ "$source" == "auto" ] && source="$home/AM24D038/DAFoam"
+            mount=$DIST_CONTAINER_MOUNT
             [ "${temp:-}" == "auto" ] && temp="$source/parametricStudy/.parametricWork"
         elif [ "${temp:-}" == "auto" ]; then
             home=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                'printf "%s" "$HOME"' 2>/dev/null) || {
+                'printf "%s" "$HOME"' </dev/null 2>/dev/null) || {
                 ui_warn "Node $name: cannot resolve temp root for cleanup"
                 continue
             }
@@ -1530,30 +1581,46 @@ distributed_cleanup_remote() {
         fi
 
         if [ "$scope" == "all" ]; then
+            # Delete the tree before removing the worker containers so
+            # container-owned directories can be removed as root if the SSH
+            # user lacks permission.
+            distributed_force_rm "$name" "$temp" "$source" "$mount" || true
+
             if [ "$DIST_RUNTIME" == "container" ]; then
                 if ! ids=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                    "docker ps -aq --filter 'name=$DIST_CONTAINER_PREFIX-'" 2>&1); then
+                    "docker ps -aq --filter 'name=$DIST_CONTAINER_PREFIX-'" </dev/null 2>&1); then
                     ui_warn "Node $name: container lookup failed: $ids"
                 elif [ -n "$ids" ]; then
                     if ! output=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                        "docker rm -f $ids" 2>&1); then
+                        "docker rm -f $ids" </dev/null 2>&1); then
                         ui_warn "Node $name: container cleanup failed: $output"
                     fi
                 fi
             fi
-            if ! output=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                "rm -rf '$temp'" 2>&1); then
-                ui_warn "Node $name: remote cleanup failed: $output"
+
+            # Verify the temp tree is really gone; retry once through a
+            # helper container now that the workers have been removed.
+            if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
+                "test ! -e '$temp'" </dev/null >/dev/null 2>&1; then
+                distributed_force_rm "$name" "$temp" "$source" "$mount" || true
+            fi
+            if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
+                "test ! -e '$temp'" </dev/null >/dev/null 2>&1; then
+                ui_warn "Node $name: remote cleanup failed: $temp still exists"
             fi
         else
             for tag in "${cleanTags[@]}"; do
-                if ! output=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                    "rm -rf '$temp/jobs'/*/'$tag' '$temp/bases/$tag'" 2>&1); then
-                    ui_warn "Node $name: remote cleanup failed for tag $tag: $output"
-                fi
+                while IFS= read -r dir; do
+                    [ -n "$dir" ] || continue
+                    distributed_force_rm "$name" "$dir" "$source" "$mount" || \
+                        ui_warn "Node $name: remote cleanup failed for tag $tag: $dir"
+                done < <(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
+                    "ls -d '$temp/jobs'/*/'$tag' 2>/dev/null" </dev/null || true)
+                distributed_force_rm "$name" "$temp/bases/$tag" "$source" "$mount" || \
+                    ui_warn "Node $name: remote cleanup failed for tag $tag"
             done
         fi
-    done < "$file"
+    done 3< "$file"
 }
 
 # --------------------------------------------------

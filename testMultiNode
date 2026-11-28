@@ -354,6 +354,33 @@ if [ "$usedNodes" -lt "$requiredNodes" ]; then
     fail=1
 fi
 
+# Verify worker temp roots are removed after a successful run.
+while IFS= read -r line <&3 || [ -n "$line" ]; do
+    line=${line%%#*}
+    read -r nName nTransport nRank nCores nTemp nEnv nRest <<< "$line"
+    [ -z "${nName:-}" ] && continue
+    [ "${nTransport:-}" == "ssh" ] || continue
+
+    nHome=$(ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$nName" \
+        'printf "%s" "$HOME"' 2>/dev/null) || {
+        echo "[FAIL] $nName: cannot resolve HOME for temp check"
+        fail=1
+        continue
+    }
+    if [ "${nTemp:-}" == "auto" ]; then
+        if [ "$RUNTIME" == "container" ]; then
+            nTemp="$nHome/AM24D038/DAFoam/parametricStudy/.parametricWork"
+        else
+            nTemp="$nHome/.parametricStudy"
+        fi
+    fi
+    if ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$nName" \
+        "test -e '$nTemp'" >/dev/null 2>&1; then
+        echo "[FAIL] $nName: temp root still exists: $nTemp"
+        fail=1
+    fi
+done 3< "$NODES_FILE"
+
 echo
 if [ "$fail" -ne 0 ]; then
     echo "[FAIL] multi-node verification failed"

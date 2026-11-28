@@ -28,6 +28,12 @@
   active remote container workers instead of leaving Python/MPI processes behind.
 - Remote `.parametricWork` cleanup is now automatic: removed after a successful
   suite, before a `--delete` run, and by whole-suite `-x --yes` cleanup.
+- Fixed remote `.parametricWork` leftovers caused by container-created
+  directories that were not group-writable: workers now run with `umask 0002`,
+  cleanup removes the tree before stopping worker containers, and falls back to
+  `docker exec -u 0` or a one-shot root container when the SSH user lacks
+  permission.
+- `testMultiNode` now verifies that every slave temp root is removed.
 - Added tar fallbacks for local worker preparation and the `testMultiNode` copy
   path so a master running inside a container without `rsync` can launch both
   local and remote container workers.
