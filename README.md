@@ -1863,6 +1863,9 @@ Remote `.parametricWork` cleanup is automatic:
 - `--delete` removes stale slave `.parametricWork` before a new run starts
 - `allParametric -x --yes` removes the whole `.parametricWork` tree and the
   worker containers on every selected slave
+- every cleanup also removes orphaned worker containers left by earlier
+  interrupted suites; a worker that is still running would otherwise recreate
+  `.parametricWork` right after it is deleted
 - an interrupted run removes the remote `.parametricWork` tree as well
 
 Nothing needs to be deleted by hand for a normal suite.  `testMultiNode` also
@@ -1927,6 +1930,8 @@ A missing temp directory itself is not an error; `rm -rf` is idempotent.
 | `remote cleanup failed` | Slave offline, Docker permission, or temp permission | Run the manual SSH cleanup commands above |
 | `rm: cannot remove '...': Permission denied` | Container-created directories were not group-writable (umask 022) | Use current code (umask 0002 + root-container fallback), or run the root-container command above |
 | `.parametricWork` still on a slave | Cleanup ran without Docker access, or the slave went offline | Check `ssh pascal docker ps`; run the manual cleanup commands above |
+| `.parametricWork` reappears after cleanup | An orphaned worker container from an old interrupted suite is still running and writing into it | Use current code: `-x --yes` removes all `parametric-*` containers and verifies the tree is gone. Check with `ssh <node> 'docker ps --filter name=parametric-'` |
+| `docker cleanup failed: <id>` plus `<id>: command not found` | Old code passed a multi-line Docker ID list to the remote shell | Update to the current code; the IDs are collapsed to one line |
 
 ### 12.10 Minimal checklist for a new slave
 

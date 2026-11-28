@@ -34,6 +34,12 @@
   `docker exec -u 0` or a one-shot root container when the SSH user lacks
   permission.
 - `testMultiNode` now verifies that every slave temp root is removed.
+- Fixed removal of multiple worker containers per node: Docker returns one
+  ID per line, and passing that list unquoted made the remote shell treat every
+  ID after the first as a command.  The IDs are now collapsed to one line, and
+  cleanup verifies that no worker container is left running.  Orphaned workers
+  from earlier interrupted suites no longer keep writing into `.parametricWork`
+  and recreating it after cleanup.
 - Added tar fallbacks for local worker preparation and the `testMultiNode` copy
   path so a master running inside a container without `rsync` can launch both
   local and remote container workers.

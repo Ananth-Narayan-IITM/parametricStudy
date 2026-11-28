@@ -1590,10 +1590,23 @@ distributed_cleanup_remote() {
                 if ! ids=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
                     "docker ps -aq --filter 'name=$DIST_CONTAINER_PREFIX-'" </dev/null 2>&1); then
                     ui_warn "Node $name: container lookup failed: $ids"
-                elif [ -n "$ids" ]; then
-                    if ! output=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                        "docker rm -f $ids" </dev/null 2>&1); then
-                        ui_warn "Node $name: container cleanup failed: $output"
+                else
+                    # Docker prints one ID per line.  Collapse them onto a
+                    # single line, otherwise the remote shell treats the
+                    # second and later IDs as commands and leaves those
+                    # containers running.
+                    ids=$(printf '%s' "$ids" | tr -s '[:space:]' ' ' | sed 's/^ *//; s/ *$//')
+                    if [ -n "$ids" ]; then
+                        if ! output=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
+                            "docker rm -f $ids" </dev/null 2>&1); then
+                            ui_warn "Node $name: container cleanup failed: $output"
+                        fi
+                        ids=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
+                            "docker ps -aq --filter 'name=$DIST_CONTAINER_PREFIX-'" </dev/null 2>/dev/null || true)
+                        ids=$(printf '%s' "$ids" | tr -d '[:space:]')
+                        if [ -n "$ids" ]; then
+                            ui_warn "Node $name: worker containers still present after cleanup"
+                        fi
                     fi
                 fi
             fi
