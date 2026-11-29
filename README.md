@@ -252,9 +252,20 @@ sets
 - In distributed mode the scheduler samples `/proc/stat` on a node for 0.5 s
   before assigning a case.  A node is used only when it has at least
   `processors + nodeLoadMargin` free cores; otherwise the case waits and the
-  console prints `[INFO] Waiting for free cores ...`.  Set
-  `nodeLoadGuard false` only on dedicated machines.
+  console prints, for example,
+  `[INFO] Waiting for free cores (8 per case): local free 3.4/24`.
+  Free cores are measured across all CPUs on the node (not the configured
+  `cores` budget, which only limits concurrency through slots).
+- The message appears only when a free slot exists but the node is loaded.
+  When every slot is simply occupied by your own cases, the queue is working
+  normally and no message is printed.
+- Set `nodeLoadGuard false` only on dedicated machines.
 - The `Nodes` table shows `Free` cores sampled at the start of the suite.
+- `logTimeZone` controls every human-readable timestamp.  It is also exported
+  as `TZ` for the whole case process tree, so solver and `runScript.py`
+  headers such as `Info : Started on ...` use the same local time.  If the
+  container has no zoneinfo database, known zones such as `Asia/Kolkata` fall
+  back to a fixed offset (`IST-5:30`).
 - `coreScreening true` runs the core list sequentially and exits before the
   parametric matrix is generated.
 - Duplicate parameter combinations are skipped with a warning before a case is
@@ -2800,7 +2811,8 @@ Containers and cleanup:
 | `.parametricWork` reappears after cleanup | An orphaned worker is still running and writing into it | Current `-x --yes` removes all `parametric-*` containers; check `docker ps` |
 | `rm: cannot remove ... Permission denied` | Old container-created directories are not group-writable | Current code uses `umask 0002` and a root-container fallback |
 | `remote cleanup failed` | Slave offline or Docker permission changed | Run the manual commands in 12.8 |
-| `[INFO] Waiting for free cores ...` | The target nodes have fewer than `processors + nodeLoadMargin` idle cores | Expected on a busy machine. Wait, use another node, or set `nodeLoadGuard false` |
+| `[INFO] Waiting for free cores ...` | A free slot exists, but the node has fewer than `processors + nodeLoadMargin` idle cores | Expected on a busy machine. Wait, use another node, or set `nodeLoadGuard false` |
+| Solver/`runScript` timestamps show UTC but suite times are local | `TZ` was not exported to child processes, or the container has no tzdata | Current code exports `TZ` from `logTimeZone` and falls back to a fixed offset; check `logTimeZone` |
 | `another suite is running; keeping its temp` | Another suite owns the same temp root on that node | Informational. Only the current suite’s jobs/containers are removed |
 
 Suite and configuration:

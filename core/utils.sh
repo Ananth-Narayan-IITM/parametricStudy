@@ -1,5 +1,33 @@
 #!/bin/bash
 
+# Return a TZ value that works even when the zoneinfo database is missing
+# (common in slim containers).  Zone names are preferred; known zones fall
+# back to a fixed POSIX offset.
+parametric_resolve_timezone() {
+    local tz=${1:-Asia/Kolkata}
+
+    [ -n "$tz" ] || tz=Asia/Kolkata
+
+    if [ -e "/usr/share/zoneinfo/$tz" ]; then
+        printf '%s' "$tz"
+        return 0
+    fi
+
+    case "$tz" in
+        Asia/Kolkata|Asia/Calcutta) printf 'IST-5:30' ;;
+        Asia/Dubai)                 printf '<+04>-4' ;;
+        UTC|Etc/UTC|GMT|Etc/GMT)    printf 'UTC0' ;;
+        [+-][0-9][0-9]:[0-9][0-9])
+            if [ "${tz:0:1}" == "+" ]; then
+                printf 'UTC-%s:%s' "${tz:1:2}" "${tz:4:2}"
+            else
+                printf 'UTC+%s:%s' "${tz:1:2}" "${tz:4:2}"
+            fi
+            ;;
+        *) printf '%s' "$tz" ;;
+    esac
+}
+
 is_true() {
     case "${1,,}" in
         true|1|yes|on)

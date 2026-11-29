@@ -1507,6 +1507,15 @@ suite_write_cases_csv() {
     } > "$out"
 }
 
+suite_load_timezone() {
+    local tz
+
+    tz=$(foamDictionary "$CASE_DIR/system/paramDict" -entry logTimeZone -value 2>/dev/null | tr -d '"[:space:]')
+    LOG_TIMEZONE=$(parametric_resolve_timezone "${tz:-${LOG_TIMEZONE:-Asia/Kolkata}}")
+    TZ="$LOG_TIMEZONE"
+    export LOG_TIMEZONE TZ
+}
+
 suite_run() {
     local tag
     local start next maxInTag
@@ -1514,6 +1523,8 @@ suite_run() {
     local suiteRc=0
     SUITE_INTERRUPTED=0
     SUITE_LOCAL_PIDS=()
+
+    suite_load_timezone
 
     suite_lock || return 1
     trap 'suite_on_exit' EXIT
@@ -1825,7 +1836,7 @@ suite_delete_case_from_tag() {
         printf 'caseName,tag,deletedAt,reason\n' > "$SUITE_ROOT/deletedCases.csv"
     fi
     printf '%s,%s,%s,%s\n' \
-        "$caseName" "$tag" "$(date '+%Y-%m-%d %H:%M:%S')" "user request" \
+        "$caseName" "$tag" "$(fmt_wallclock "$(date +%s)")" "user request" \
         >> "$SUITE_ROOT/deletedCases.csv"
 
     # Rebuild this tag's result table.

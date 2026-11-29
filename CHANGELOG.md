@@ -63,6 +63,16 @@
   only the current suite's containers and job directory when another suite
   shares the temp root, and only removes its own containers when foreign
   workers are running.
+- Fixed the load-guard message: it now appears only when a free slot exists but
+  the node has fewer than `processors + nodeLoadMargin` free cores, and it
+  reports free cores instead of busy cores.  Saturated slots no longer produce
+  a misleading "Waiting for free cores" message.
+- Fixed free-core accounting when a node's configured `cores` budget is smaller
+  than `nproc`: the idle fraction is now scaled by `nproc`, not by the budget,
+  so external CPU load is detected correctly.
+- `logTimeZone` is now exported as `TZ` for the whole case process tree, so
+  solver and `runScript.py` timestamps are local time as well.  Known zones
+  fall back to a fixed offset when the container has no zoneinfo database.
 
 ## 2026-11-28 — Container worker runtime
 

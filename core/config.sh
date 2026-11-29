@@ -168,8 +168,9 @@ load_config() {
 
     # Human-readable log time zone.  Change this line or set
     # logTimeZone in paramDict.  Examples: Asia/Kolkata, UTC, Europe/London.
-    LOG_TIMEZONE=${paramTimeZone:-${LOG_TIMEZONE:-Asia/Kolkata}}
+    LOG_TIMEZONE=$(parametric_resolve_timezone "${paramTimeZone:-${LOG_TIMEZONE:-Asia/Kolkata}}")
     export LOG_TIMEZONE
+    export TZ="$LOG_TIMEZONE"
 
     availableCores=${availableCores:-$(nproc)}
     maxConcurrentCases=${maxConcurrentCases:-auto}

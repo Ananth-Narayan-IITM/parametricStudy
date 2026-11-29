@@ -6,6 +6,30 @@
 # here.  The actual case commands stay in AllrunSimple.
 # --------------------------------------------------
 
+resolve_time_zone() {
+    local tz=${1:-Asia/Kolkata}
+
+    [ -n "$tz" ] || tz=Asia/Kolkata
+
+    if [ -e "/usr/share/zoneinfo/$tz" ]; then
+        printf '%s' "$tz"
+        return 0
+    fi
+    case "$tz" in
+        Asia/Kolkata|Asia/Calcutta) printf 'IST-5:30' ;;
+        Asia/Dubai)                 printf '<+04>-4' ;;
+        UTC|Etc/UTC|GMT|Etc/GMT)    printf 'UTC0' ;;
+        [+-][0-9][0-9]:[0-9][0-9])
+            if [ "${tz:0:1}" == "+" ]; then
+                printf 'UTC-%s:%s' "${tz:1:2}" "${tz:4:2}"
+            else
+                printf 'UTC+%s:%s' "${tz:1:2}" "${tz:4:2}"
+            fi
+            ;;
+        *) printf '%s' "$tz" ;;
+    esac
+}
+
 log_timestamp() {
     TZ="${LOG_TIMEZONE:-Asia/Kolkata}" date '+%Y-%m-%d %H:%M:%S'
 }
@@ -107,8 +131,11 @@ run_detailed_case() {
 
     PARAM_DICT="${PARAM_DICT:-system/paramDict}"
     paramTimeZone=$(foamDictionary "$PARAM_DICT" -entry logTimeZone -value 2>/dev/null | tr -d '"[:space:]')
-    LOG_TIMEZONE=${paramTimeZone:-${LOG_TIMEZONE:-Asia/Kolkata}}
+    LOG_TIMEZONE=$(resolve_time_zone "${paramTimeZone:-${LOG_TIMEZONE:-Asia/Kolkata}}")
     export LOG_TIMEZONE
+    # Child commands (AllrunSimple, runScript.py, foamRun, ...) inherit TZ,
+    # so their own "Started on ..." lines are local time too.
+    export TZ="$LOG_TIMEZONE"
 
     solver=$(foamDictionary "$PARAM_DICT" -entry solver -value 2>/dev/null)
     cores=${NP:-$(foamDictionary "$PARAM_DICT" -entry processors -value 2>/dev/null)}

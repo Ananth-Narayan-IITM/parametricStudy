@@ -52,6 +52,7 @@ declare -gA DIST_NODE_CONTAINER_TEMP=()
 declare -gA DIST_NODE_CONTAINER=()
 declare -gA DIST_NODE_GID=()
 declare -gA DIST_NODE_FREE=()
+declare -gA DIST_NODE_NPROC=()
 declare -gA DIST_NODE_READY=()
 declare -gA DIST_NODE_CPU_IDLE=()
 declare -gA DIST_NODE_CPU_TOTAL=()
@@ -208,16 +209,19 @@ distributed_sample_node_cpu() {
 
 distributed_node_free_cores() {
     local node=$1
-    local cores=${DIST_NODE_CORES[$1]:-0}
+    local nproc=${DIST_NODE_NPROC[$1]:-${DIST_NODE_CORES[$1]:-0}}
     local idle total
 
     if ! distributed_sample_node_cpu "$node"; then
-        printf '%s' "$cores"
+        printf '%s' "$nproc"
         return 0
     fi
     idle=${DIST_NODE_CPU_IDLE[$node]}
     total=${DIST_NODE_CPU_TOTAL[$node]}
-    awk -v c="$cores" -v i="$idle" -v t="$total" \
+    # The idle fraction is measured over all CPUs on the node.  Scale it by
+    # nproc, not by the scheduling budget in nodes.conf, otherwise a node
+    # with a small configured budget looks idle while every CPU is busy.
+    awk -v c="$nproc" -v i="$idle" -v t="$total" \
         'BEGIN { if (t <= 0) { printf "%.1f", c; exit } printf "%.1f", c * i / t }'
 }
 
@@ -254,9 +258,7 @@ distributed_report_capacity_wait() {
     for node in "${DIST_RANK_ORDER[@]}"; do
         [ "${DIST_NODE_ONLINE[$node]:-0}" -eq 1 ] || continue
         free=$(distributed_node_free_cores "$node")
-        used=$(awk -v c="${DIST_NODE_CORES[$node]}" -v f="$free" \
-            'BEGIN { printf "%.0f", c - f }')
-        parts+="${parts:+, }$node ${used}/${DIST_NODE_CORES[$node]}"
+        parts+="${parts:+, }$node free ${free}/${DIST_NODE_NPROC[$node]:-${DIST_NODE_CORES[$node]}}"
     done
     ui_info "Waiting for free cores (${SUITE_PROCESSORS:-1} per case): ${parts:-no node}"
 }
@@ -301,7 +303,8 @@ distributed_preflight_node() {
         host=$(hostname 2>/dev/null || printf 'local')
         hostUser=$(id -un 2>/dev/null || printf '%s' "${USER:-unknown}")
         hostIp=$(hostname -I 2>/dev/null | awk '{print $1}')
-        [ "$cores" == "auto" ] && cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
+        DIST_NODE_NPROC[$node]=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
+        [ "$cores" == "auto" ] && cores=${DIST_NODE_NPROC[$node]}
         # Local workers always run under the case directory, so tempRoot is
         # informational for the local node.  Report the real location instead
         # of creating an unused ~/.parametricStudy.
@@ -364,6 +367,7 @@ distributed_preflight_node() {
             return 1
         fi
 
+        DIST_NODE_NPROC[$node]=$detectedCores
         [ "$cores" == "auto" ] && cores=$detectedCores
 
         if [ "$DIST_RUNTIME" == "container" ]; then
@@ -558,6 +562,7 @@ distributed_init() {
     DIST_NODE_CONTAINER=()
     DIST_NODE_GID=()
     DIST_NODE_FREE=()
+    DIST_NODE_NPROC=()
     DIST_NODE_READY=()
     DIST_NODE_CPU_IDLE=()
     DIST_NODE_CPU_TOTAL=()
@@ -1540,8 +1545,20 @@ distributed_run_queue() {
                     continue
                 fi
 
-                # Online nodes exist but all slots are busy or loaded.
-                distributed_report_capacity_wait
+                # Online nodes exist.  Only report load when a free slot
+                # exists but the node has too few free cores; if every slot
+                # is simply occupied, the queue is working normally.
+                slotFree=0
+                for node in "${DIST_RANK_ORDER[@]}"; do
+                    [ "${DIST_NODE_ONLINE[$node]:-0}" -eq 1 ] || continue
+                    if [ "${DIST_NODE_ACTIVE[$node]:-0}" -lt "${DIST_NODE_SLOTS[$node]:-0}" ]; then
+                        slotFree=1
+                        break
+                    fi
+                done
+                if [ "$slotFree" -eq 1 ] && [ "${DIST_LOAD_GUARD:-1}" -eq 1 ]; then
+                    distributed_report_capacity_wait
+                fi
                 stopLaunch=1
                 break
             fi

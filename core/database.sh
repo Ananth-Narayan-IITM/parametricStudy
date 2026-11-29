@@ -587,7 +587,7 @@ finalize_database() {
             {
                 printf '\n'
                 printf '%s\n' "======================================================================"
-                printf 'Run appended: %s\n' "${statusStamp:-$(date '+%Y-%m-%d %H:%M:%S')}"
+                printf 'Run appended: %s\n' "${statusStamp:-$(fmt_wallclock "$(date +%s)")}"
                 printf '%s\n' "======================================================================"
                 printf '\n'
                 cat "parametricStatus/dashboard.txt"
