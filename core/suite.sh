@@ -642,7 +642,11 @@ suite_run_queue() {
             SUITE_CASE_NODE[$key]=$node
             details=$(suite_case_parameters "$tag" "${SUITE_Q_VALUES[$i]}")
 
-            ui_info "Launching $tag/$caseName on $node${details:+  ($details)}"
+            PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/$tag/parametricStatus" \
+                status_set "$caseName" RUNNING "$(date +%s)" "" "" "" "" "$node"
+
+            read -r runCount queueCount <<< "$(suite_state_counts)"
+            ui_info "Launching $tag/$caseName on $node${details:+  ($details)}  [running $runCount, queued $queueCount]"
 
             suite_launch_case "$tag" "$caseName" "${SUITE_Q_VALUES[$i]}"
             SUITE_LOCAL_PIDS+=("$SUITE_LAST_PID")
@@ -1060,11 +1064,27 @@ suite_list_cases_in_state() {
     printf '%s' "$list"
 }
 
+suite_state_counts() {
+    local i tag caseName state r=0 q=0
+
+    for ((i=0;i<${#SUITE_Q_TAG[@]};i++)); do
+        tag=${SUITE_Q_TAG[$i]}
+        caseName=${SUITE_Q_CASE[$i]}
+        state=$(suite_case_state "$tag" "$caseName")
+        case "$state" in
+            RUNNING) r=$((r + 1)) ;;
+            QUEUED)  q=$((q + 1)) ;;
+        esac
+    done
+
+    printf '%d %d' "$r" "$q"
+}
+
 suite_report_case_result() {
     local tag=$1
     local caseName=$2
     local key="$tag|$caseName"
-    local node endTime elapsed running queued logLine logFile
+    local node endTime elapsed running queued runCount queueCount logLine logFile
 
     [ -n "${SUITE_REPORTED[$key]+x}" ] && return 0
 
@@ -1072,37 +1092,40 @@ suite_report_case_result() {
         status_load "$caseName"
 
     case "$ST_STATE" in
+        DONE|FAILED) ;;
+        *) return 0 ;;
+    esac
+
+    running=$(suite_list_cases_in_state RUNNING)
+    queued=$(suite_list_cases_in_state QUEUED)
+    read -r runCount queueCount <<< "$(suite_state_counts)"
+
+    case "$ST_STATE" in
         DONE)
             node=${ST_NODE:-$(suite_case_node "$tag" "$caseName")}
             endTime=$(fmt_wallclock "$ST_END")
             elapsed=$(fmt_duration "$ST_ELAPSED")
-            ui_ok "Completed $tag/$caseName at $endTime on $node  ($elapsed)"
+            ui_ok "Completed $tag/$caseName at $endTime on $node  ($elapsed)  [running $runCount, queued $queueCount]"
             logLine="[ OK ] Completed $tag/$caseName at $endTime on $node  ($elapsed)"
             ;;
         FAILED)
             node=${ST_NODE:-$(suite_case_node "$tag" "$caseName")}
             endTime=$(fmt_wallclock "$ST_END")
             elapsed=$(fmt_duration "$ST_ELAPSED")
-            ui_error "Failed $tag/$caseName at $endTime on $node after $elapsed (exit $ST_RC: $(rc_description "$ST_RC"); reason: ${ST_REASON:-unknown})"
+            ui_error "Failed $tag/$caseName at $endTime on $node after $elapsed (exit $ST_RC: $(rc_description "$ST_RC"); reason: ${ST_REASON:-unknown})  [running $runCount, queued $queueCount]"
             logLine="[FAIL] Failed $tag/$caseName at $endTime on $node after $elapsed (exit $ST_RC: $(rc_description "$ST_RC"); reason: ${ST_REASON:-unknown})"
-            ;;
-        *)
-            return 0
             ;;
     esac
 
-    running=$(suite_list_cases_in_state RUNNING)
-    queued=$(suite_list_cases_in_state QUEUED)
-
-    ui_kv "Running" "${running:-none}"
-    ui_kv "Queue" "${queued:-none}"
+    ui_kv "Running [$runCount]" "${running:-none}"
+    ui_kv "Queue [$queueCount]" "${queued:-none}"
 
     logFile="$CASE_DIR/tags/$tag/parametricLogs/run.log"
     mkdir -p "$(dirname "$logFile")" 2>/dev/null || true
     {
-        printf '%s\n' "$logLine"
-        printf '  Running: %s\n' "${running:-none}"
-        printf '  Queue  : %s\n' "${queued:-none}"
+        printf '%s  [running %s, queued %s]\n' "$logLine" "$runCount" "$queueCount"
+        printf '  Running [%s]: %s\n' "$runCount" "${running:-none}"
+        printf '  Queue   [%s]: %s\n' "$queueCount" "${queued:-none}"
         printf '%s\n' "----------------------------------------------------------------"
     } >> "$logFile"
 

@@ -51,6 +51,18 @@
   larger error table.
 - The local distributed node now reports `<caseDir>/parametricSuite/jobs` as
   its temp root and no longer creates an unused `~/.parametricStudy`.
+- Added live case counters to launch, completion, and progress lines, for
+  example `[running 2, queued 5]`, plus `Running [n]` / `Queue [m]` labels.
+- Added load-aware distributed admission control: the scheduler samples
+  `/proc/stat` on each node and skips a node with fewer than
+  `processors + nodeLoadMargin` free cores.  The Nodes table shows `Free`
+  cores, and the suite prints a rate-limited `Waiting for free cores` message
+  instead of oversubscribing a busy machine.  `nodeLoadGuard false` disables
+  the check.
+- Cleanup now treats other suites on the same node as protected: it removes
+  only the current suite's containers and job directory when another suite
+  shares the temp root, and only removes its own containers when foreign
+  workers are running.
 
 ## 2026-11-28 — Container worker runtime
 

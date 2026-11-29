@@ -16,6 +16,11 @@ DIST_SUITE_ID=""
 DIST_TOTAL_SLOTS=0
 DIST_MAX_PARALLEL=0
 
+DIST_LOAD_GUARD=1
+DIST_LOAD_MARGIN=0
+DIST_LOAD_INTERVAL=5
+DIST_LAST_CAPACITY_MSG=0
+
 DIST_RUNTIME="openfoam"
 DIST_CONTAINER_IMAGE=""
 DIST_CONTAINER_USER="dafoamuser"
@@ -46,6 +51,11 @@ declare -gA DIST_NODE_MOUNT=()
 declare -gA DIST_NODE_CONTAINER_TEMP=()
 declare -gA DIST_NODE_CONTAINER=()
 declare -gA DIST_NODE_GID=()
+declare -gA DIST_NODE_FREE=()
+declare -gA DIST_NODE_READY=()
+declare -gA DIST_NODE_CPU_IDLE=()
+declare -gA DIST_NODE_CPU_TOTAL=()
+declare -gA DIST_NODE_CPU_TS=()
 
 declare -gA DIST_ACTIVE=()
 declare -gA DIST_JOB_NODE=()
@@ -151,6 +161,104 @@ distributed_ssh() {
 
 distributed_node_temp() {
     printf '%s' "${DIST_NODE_TEMP[$1]:-}"
+}
+
+# Sample /proc/stat twice and keep the idle/total jiffy delta.  The result is
+# cached per node so the scheduler does not SSH for every pick.
+distributed_sample_node_cpu() {
+    local node=$1
+    local out i1 t1 i2 t2 now
+
+    now=$(date +%s)
+    if [ -n "${DIST_NODE_CPU_TS[$node]:-}" ] && \
+       [ $((now - ${DIST_NODE_CPU_TS[$node]})) -lt "$DIST_LOAD_INTERVAL" ] && \
+       [ -n "${DIST_NODE_CPU_TOTAL[$node]:-}" ]; then
+        return 0
+    fi
+
+    if [ "${DIST_NODE_TRANSPORT[$node]}" == "local" ]; then
+        out=$( {
+            awk '/^cpu /{print $5, $2+$3+$4+$5+$6+$7+$8}' /proc/stat
+            sleep 0.5
+            awk '/^cpu /{print $5, $2+$3+$4+$5+$6+$7+$8}' /proc/stat
+        } 2>/dev/null )
+    else
+        out=$(distributed_ssh "$node" \
+            "awk '/^cpu /{print \$5, \$2+\$3+\$4+\$5+\$6+\$7+\$8}' /proc/stat; sleep 0.5; awk '/^cpu /{print \$5, \$2+\$3+\$4+\$5+\$6+\$7+\$8}' /proc/stat" \
+            </dev/null 2>/dev/null)
+    fi
+
+    i1=$(printf '%s\n' "$out" | awk 'NR==1{print $1}')
+    t1=$(printf '%s\n' "$out" | awk 'NR==1{print $2}')
+    i2=$(printf '%s\n' "$out" | awk 'NR==2{print $1}')
+    t2=$(printf '%s\n' "$out" | awk 'NR==2{print $2}')
+
+    DIST_NODE_CPU_TS[$node]=$now
+    if [ -z "$i1" ] || [ -z "$t1" ] || [ -z "$i2" ] || [ -z "$t2" ] || \
+       [ "$t2" -le "$t1" ]; then
+        DIST_NODE_CPU_IDLE[$node]=""
+        DIST_NODE_CPU_TOTAL[$node]=""
+        return 1
+    fi
+
+    DIST_NODE_CPU_IDLE[$node]=$((i2 - i1))
+    DIST_NODE_CPU_TOTAL[$node]=$((t2 - t1))
+    return 0
+}
+
+distributed_node_free_cores() {
+    local node=$1
+    local cores=${DIST_NODE_CORES[$1]:-0}
+    local idle total
+
+    if ! distributed_sample_node_cpu "$node"; then
+        printf '%s' "$cores"
+        return 0
+    fi
+    idle=${DIST_NODE_CPU_IDLE[$node]}
+    total=${DIST_NODE_CPU_TOTAL[$node]}
+    awk -v c="$cores" -v i="$idle" -v t="$total" \
+        'BEGIN { if (t <= 0) { printf "%.1f", c; exit } printf "%.1f", c * i / t }'
+}
+
+distributed_node_has_capacity() {
+    local node=$1
+    local free
+    [ "${DIST_LOAD_GUARD:-1}" -eq 1 ] || return 0
+    free=$(distributed_node_free_cores "$node")
+    awk -v f="$free" -v p="${SUITE_PROCESSORS:-1}" -v m="${DIST_LOAD_MARGIN:-0}" \
+        'BEGIN { exit !(f >= p + m) }'
+}
+
+distributed_refresh_capacity() {
+    local node
+    [ "${DIST_LOAD_GUARD:-1}" -eq 1 ] || return 0
+    for node in "${DIST_RANK_ORDER[@]}"; do
+        [ "${DIST_NODE_ONLINE[$node]:-0}" -eq 1 ] || continue
+        if [ "${DIST_NODE_ACTIVE[$node]:-0}" -ge "${DIST_NODE_SLOTS[$node]:-0}" ]; then
+            DIST_NODE_READY[$node]=0
+        elif distributed_node_has_capacity "$node"; then
+            DIST_NODE_READY[$node]=1
+        else
+            DIST_NODE_READY[$node]=0
+        fi
+    done
+}
+
+distributed_report_capacity_wait() {
+    local now node free used parts=""
+    now=$(date +%s)
+    [ $((now - ${DIST_LAST_CAPACITY_MSG:-0})) -ge 10 ] || return 0
+    DIST_LAST_CAPACITY_MSG=$now
+
+    for node in "${DIST_RANK_ORDER[@]}"; do
+        [ "${DIST_NODE_ONLINE[$node]:-0}" -eq 1 ] || continue
+        free=$(distributed_node_free_cores "$node")
+        used=$(awk -v c="${DIST_NODE_CORES[$node]}" -v f="$free" \
+            'BEGIN { printf "%.0f", c - f }')
+        parts+="${parts:+, }$node ${used}/${DIST_NODE_CORES[$node]}"
+    done
+    ui_info "Waiting for free cores (${SUITE_PROCESSORS:-1} per case): ${parts:-no node}"
 }
 
 distributed_node_slots() {
@@ -397,7 +505,7 @@ distributed_init() {
     local file line name transport rank cores temp envScript extra
     local seen=""
     local total=0
-    local maxCases
+    local maxCases value
 
     DIST_ENABLED=0
     if ! distributed_enabled; then
@@ -406,6 +514,22 @@ distributed_init() {
 
     DIST_ENABLED=1
     distributed_load_runtime_config || return 1
+
+    value=$(foamDictionary "$CASE_DIR/system/paramDict" -entry nodeLoadGuard -value 2>/dev/null | tr -d '"[:space:]')
+    if [ -n "$value" ] && ! is_true "$value"; then
+        DIST_LOAD_GUARD=0
+    else
+        DIST_LOAD_GUARD=1
+    fi
+    value=$(foamDictionary "$CASE_DIR/system/paramDict" -entry nodeLoadMargin -value 2>/dev/null | tr -d '"[:space:]')
+    if [[ "$value" =~ ^[0-9]+$ ]]; then
+        DIST_LOAD_MARGIN=$value
+    fi
+    value=$(foamDictionary "$CASE_DIR/system/paramDict" -entry nodeLoadInterval -value 2>/dev/null | tr -d '"[:space:]')
+    if [[ "$value" =~ ^[0-9]+$ ]] && [ "$value" -ge 1 ]; then
+        DIST_LOAD_INTERVAL=$value
+    fi
+
     DIST_SUITE_ID=${SUITE_ID:-}
     [ -z "$DIST_SUITE_ID" ] && DIST_SUITE_ID="$(date +%Y%m%dT%H%M%S)-$$"
 
@@ -433,6 +557,11 @@ distributed_init() {
     DIST_NODE_CONTAINER_TEMP=()
     DIST_NODE_CONTAINER=()
     DIST_NODE_GID=()
+    DIST_NODE_FREE=()
+    DIST_NODE_READY=()
+    DIST_NODE_CPU_IDLE=()
+    DIST_NODE_CPU_TOTAL=()
+    DIST_NODE_CPU_TS=()
 
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%%#*}
@@ -499,6 +628,11 @@ distributed_init() {
     for name in "${DIST_RANK_ORDER[@]}"; do
         distributed_preflight_node "$name" || return 1
         total=$((total + ${DIST_NODE_SLOTS[$name]}))
+        DIST_NODE_FREE[$name]=$(distributed_node_free_cores "$name")
+        if awk -v f="${DIST_NODE_FREE[$name]}" -v p="${SUITE_PROCESSORS:-1}" \
+            'BEGIN { exit !(f < p) }'; then
+            ui_warn "Node $name: only ${DIST_NODE_FREE[$name]} free core(s); cases will wait for capacity"
+        fi
     done
 
     DIST_TOTAL_SLOTS=$total
@@ -532,13 +666,14 @@ distributed_print_plan() {
     [ "$DIST_ENABLED" -eq 1 ] || return 0
 
     ui_section "Nodes"
-    printf '  %-14s %-6s %-6s %-6s %-7s %s\n' \
-        "Node" "Rank" "Cores" "Slots" "Active" "Temp root"
+    printf '  %-14s %-6s %-6s %-6s %-7s %-7s %s\n' \
+        "Node" "Rank" "Cores" "Slots" "Free" "Active" "Temp root"
 
     for node in "${DIST_RANK_ORDER[@]}"; do
-        printf '  %-14s %-6s %-6s %-6s %-7s %s\n' \
+        printf '  %-14s %-6s %-6s %-6s %-7s %-7s %s\n' \
             "$node" "${DIST_NODE_RANK[$node]}" "${DIST_NODE_CORES[$node]}" \
-            "${DIST_NODE_SLOTS[$node]}" "${DIST_NODE_ACTIVE[$node]:-0}" \
+            "${DIST_NODE_SLOTS[$node]}" "${DIST_NODE_FREE[$node]:-?}" \
+            "${DIST_NODE_ACTIVE[$node]:-0}" \
             "${DIST_NODE_TEMP[$node]}"
     done
 }
@@ -1267,6 +1402,7 @@ distributed_pick_node() {
         [ "${DIST_NODE_ONLINE[$node]:-0}" -eq 1 ] || continue
         active=${DIST_NODE_ACTIVE[$node]:-0}
         [ "$active" -lt "${DIST_NODE_SLOTS[$node]:-0}" ] || continue
+        [ "${DIST_NODE_READY[$node]:-1}" -eq 1 ] || continue
 
         if [ -z "$best" ] || \
            [ "$active" -lt "$bestActive" ] || \
@@ -1357,6 +1493,7 @@ distributed_run_queue() {
             attempts=0
 
             while [ "$attempts" -lt "$nodeCount" ]; do
+                distributed_refresh_capacity
                 node=$(distributed_pick_node) || break
                 attempts=$((attempts + 1))
                 tag=${SUITE_Q_TAG[$i]}
@@ -1377,7 +1514,8 @@ distributed_run_queue() {
                     PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/$tag/parametricStatus" \
                         status_set "$caseName" RUNNING "$(date +%s)" "" "" "" "" "$node"
                     details=$(suite_case_parameters "$tag" "$values")
-                    ui_info "Launching $tag/$caseName on $node${details:+  ($details)}"
+                    read -r runCount queueCount <<< "$(suite_state_counts)"
+                    ui_info "Launching $tag/$caseName on $node${details:+  ($details)}  [running $runCount, queued $queueCount]"
                     launched=1
                     break
                 fi
@@ -1402,7 +1540,8 @@ distributed_run_queue() {
                     continue
                 fi
 
-                # Online nodes exist but all slots are currently busy.
+                # Online nodes exist but all slots are busy or loaded.
+                distributed_report_capacity_wait
                 stopLaunch=1
                 break
             fi
@@ -1460,7 +1599,7 @@ distributed_run_queue() {
             esac
         done
 
-        if [ "$activeTotal" -gt 0 ]; then
+        if [ "$activeTotal" -gt 0 ] || [ "$i" -lt "$total" ]; then
             sleep 1
         fi
     done
@@ -1497,6 +1636,25 @@ distributed_run_queue() {
     fi
 
     return 0
+}
+
+distributed_running_worker_names() {
+    local node=$1
+    [ "${DIST_RUNTIME:-openfoam}" == "container" ] || return 0
+    ssh -o BatchMode=yes -o ConnectTimeout=10 "$node" \
+        "docker ps --format '{{.Names}}' --filter 'name=$DIST_CONTAINER_PREFIX-'" \
+        </dev/null 2>/dev/null || true
+}
+
+# Worker containers on this node that do not belong to the current suite.
+distributed_foreign_workers() {
+    local node=$1
+    local names
+
+    names=$(distributed_running_worker_names "$node")
+    [ -n "$names" ] || return 0
+    [ -n "${DIST_SUITE_ID:-}" ] || return 0
+    printf '%s\n' "$names" | grep -v -- "-${DIST_SUITE_ID}-" || true
 }
 
 distributed_force_rm() {
@@ -1548,7 +1706,7 @@ distributed_cleanup_remote() {
     shift
     local -a cleanTags=("$@")
     local file line name transport rank cores temp envScript rest
-    local home tag source mount ids output dir
+    local home tag source mount ids output dir foreign cname foreignSuite sharedTemp filter
 
     distributed_enabled || return 0
     distributed_load_runtime_config || return 0
@@ -1584,14 +1742,43 @@ distributed_cleanup_remote() {
         fi
 
         if [ "$scope" == "all" ]; then
-            # Delete the tree before removing the worker containers so
-            # container-owned directories can be removed as root if the SSH
-            # user lacks permission.
-            distributed_force_rm "$name" "$temp" "$source" "$mount" || true
+            # A node can run more than one suite.  Never delete another
+            # suite's jobs, bases, engine, or containers.
+            foreign=""
+            sharedTemp=0
+            if [ "$DIST_RUNTIME" == "container" ] && [ -n "${DIST_SUITE_ID:-}" ]; then
+                foreign=$(distributed_foreign_workers "$name")
+                for cname in $foreign; do
+                    foreignSuite=${cname#"$DIST_CONTAINER_PREFIX"-}
+                    foreignSuite=${foreignSuite%-*}
+                    [ -n "$foreignSuite" ] || continue
+                    if ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
+                        "test -d '$temp/jobs/$foreignSuite'" </dev/null >/dev/null 2>&1; then
+                        sharedTemp=1
+                        break
+                    fi
+                done
+            fi
+
+            if [ "$sharedTemp" -eq 1 ]; then
+                ui_warn "Node $name: another suite is using $temp; keeping it in place"
+                distributed_force_rm "$name" "$temp/jobs/$DIST_SUITE_ID" \
+                    "$source" "$mount" || true
+            else
+                # Delete the tree before removing the worker containers so
+                # container-owned directories can be removed as root if the
+                # SSH user lacks permission.
+                distributed_force_rm "$name" "$temp" "$source" "$mount" || true
+            fi
 
             if [ "$DIST_RUNTIME" == "container" ]; then
+                local filter="name=$DIST_CONTAINER_PREFIX-"
+                if [ -n "$foreign" ]; then
+                    # Other suites are running here; only remove our own.
+                    filter="name=$DIST_CONTAINER_PREFIX-$DIST_SUITE_ID-"
+                fi
                 if ! ids=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                    "docker ps -aq --filter 'name=$DIST_CONTAINER_PREFIX-'" </dev/null 2>&1); then
+                    "docker ps -aq --filter '$filter'" </dev/null 2>&1); then
                     ui_warn "Node $name: container lookup failed: $ids"
                 else
                     # Docker prints one ID per line.  Collapse them onto a
@@ -1605,7 +1792,7 @@ distributed_cleanup_remote() {
                             ui_warn "Node $name: container cleanup failed: $output"
                         fi
                         ids=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                            "docker ps -aq --filter 'name=$DIST_CONTAINER_PREFIX-'" </dev/null 2>/dev/null || true)
+                            "docker ps -aq --filter '$filter'" </dev/null 2>/dev/null || true)
                         ids=$(printf '%s' "$ids" | tr -d '[:space:]')
                         if [ -n "$ids" ]; then
                             ui_warn "Node $name: worker containers still present after cleanup"
@@ -1614,15 +1801,17 @@ distributed_cleanup_remote() {
                 fi
             fi
 
-            # Verify the temp tree is really gone; retry once through a
-            # helper container now that the workers have been removed.
-            if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                "test ! -e '$temp'" </dev/null >/dev/null 2>&1; then
-                distributed_force_rm "$name" "$temp" "$source" "$mount" || true
-            fi
-            if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                "test ! -e '$temp'" </dev/null >/dev/null 2>&1; then
-                ui_warn "Node $name: remote cleanup failed: $temp still exists"
+            if [ "$sharedTemp" -eq 0 ]; then
+                # Verify the temp tree is really gone; retry once through a
+                # helper container now that the workers have been removed.
+                if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
+                    "test ! -e '$temp'" </dev/null >/dev/null 2>&1; then
+                    distributed_force_rm "$name" "$temp" "$source" "$mount" || true
+                fi
+                if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
+                    "test ! -e '$temp'" </dev/null >/dev/null 2>&1; then
+                    ui_warn "Node $name: remote cleanup failed: $temp still exists"
+                fi
             fi
         else
             for tag in "${cleanTags[@]}"; do

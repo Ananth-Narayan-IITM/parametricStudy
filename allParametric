@@ -80,6 +80,11 @@ Distributed suite:
       Synchronize code and tag templates with:
         ./copyToNodes <caseDir>
 
+      Load guard (default on):
+        nodeLoadGuard true;    // skip nodes without enough free cores
+        nodeLoadMargin 0;      // extra cores to keep free per launch
+        nodeLoadInterval 5;    // seconds between CPU samples
+
       Container worker mode:
         workerRuntime container;
         containerImage dafoam-stable:v6;

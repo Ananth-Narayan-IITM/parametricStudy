@@ -185,6 +185,7 @@ set_dict_value "$WORK/system/paramDict" tagMerge true
 set_dict_value "$WORK/system/paramDict" nodesFile system/nodes.conf
 set_dict_value "$WORK/system/paramDict" maxConcurrentCases auto
 set_dict_value "$WORK/system/paramDict" processors 1
+set_dict_value "$WORK/system/paramDict" nodeLoadGuard false
 set_dict_value "$WORK/system/paramDict" workerRuntime "$RUNTIME"
 
 if [ "$RUNTIME" == "container" ]; then

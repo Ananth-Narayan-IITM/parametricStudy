@@ -208,6 +208,9 @@ coreEffMin          0.8;
 
 availableCores      24;               // total cores on the machine
 maxConcurrentCases  auto;             // auto | positive integer
+nodeLoadGuard       true;             // distributed: skip nodes without free cores
+nodeLoadMargin      0;                // extra free cores to keep per launch
+nodeLoadInterval    5;                // seconds between CPU samples per node
 continueFromPrevious false;            // true = chain serially from previous result
 logTimeZone          Asia/Kolkata;     // IST by default; UTC, Europe/London, ...
 
@@ -246,6 +249,12 @@ sets
   maxConcurrentCases * processors <= availableCores
   ```
 
+- In distributed mode the scheduler samples `/proc/stat` on a node for 0.5 s
+  before assigning a case.  A node is used only when it has at least
+  `processors + nodeLoadMargin` free cores; otherwise the case waits and the
+  console prints `[INFO] Waiting for free cores ...`.  Set
+  `nodeLoadGuard false` only on dedicated machines.
+- The `Nodes` table shows `Free` cores sampled at the start of the suite.
 - `coreScreening true` runs the core list sequentially and exits before the
   parametric matrix is generated.
 - Duplicate parameter combinations are skipped with a warning before a case is
@@ -878,6 +887,15 @@ require the production solver.
   total number of running cases.
 - `availableCores` is the local-mode budget; distributed capacity comes from
   each node’s `cores`/`nproc`.
+- Before each launch the scheduler samples actual CPU idle on the target node.
+  A node with fewer than `processors + nodeLoadMargin` free cores is skipped
+  until capacity appears, so a machine that is already busy with someone
+  else’s work is not oversubscribed.
+- Every case report shows live counters, for example
+  `[running 2, queued 5]`, and the `Running [n]` / `Queue [m]` lines give the
+  same numbers.
+- Cleanup only removes the current suite’s containers and jobs when another
+  suite is running on the same node.  `-x --yes` still removes everything.
 
 Synchronize code and tag templates before a distributed run:
 
@@ -2782,6 +2800,8 @@ Containers and cleanup:
 | `.parametricWork` reappears after cleanup | An orphaned worker is still running and writing into it | Current `-x --yes` removes all `parametric-*` containers; check `docker ps` |
 | `rm: cannot remove ... Permission denied` | Old container-created directories are not group-writable | Current code uses `umask 0002` and a root-container fallback |
 | `remote cleanup failed` | Slave offline or Docker permission changed | Run the manual commands in 12.8 |
+| `[INFO] Waiting for free cores ...` | The target nodes have fewer than `processors + nodeLoadMargin` idle cores | Expected on a busy machine. Wait, use another node, or set `nodeLoadGuard false` |
+| `another suite is running; keeping its temp` | Another suite owns the same temp root on that node | Informational. Only the current suite’s jobs/containers are removed |
 
 Suite and configuration:
 
