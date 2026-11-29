@@ -194,7 +194,10 @@ distributed_preflight_node() {
         hostUser=$(id -un 2>/dev/null || printf '%s' "${USER:-unknown}")
         hostIp=$(hostname -I 2>/dev/null | awk '{print $1}')
         [ "$cores" == "auto" ] && cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
-        [ "$temp" == "auto" ] && temp="$HOME/.parametricStudy"
+        # Local workers always run under the case directory, so tempRoot is
+        # informational for the local node.  Report the real location instead
+        # of creating an unused ~/.parametricStudy.
+        temp="$CASE_DIR/parametricSuite/jobs"
         if ! mkdir -p "$temp" 2>/dev/null || [ ! -w "$temp" ]; then
             ui_error "Node $node: temp root is not writable: $temp"
             return 1

@@ -43,6 +43,14 @@
 - Added tar fallbacks for local worker preparation and the `testMultiNode` copy
   path so a master running inside a container without `rsync` can launch both
   local and remote container workers.
+- Rewrote and expanded the distributed/container documentation into a complete
+  runbook: full host and container SSH setup (`ssh-copy-id`, `~/.ssh/config`,
+  `.ssh-dafoam`, a complete `daFoamContainer` template), `envScript` creation
+  and testing, container parameters and `Allmake`, temporary paths and their
+  full cleanup lifecycle, abort behaviour, copy-paste diagnostics, and a much
+  larger error table.
+- The local distributed node now reports `<caseDir>/parametricSuite/jobs` as
+  its temp root and no longer creates an unused `~/.parametricStudy`.
 
 ## 2026-11-28 — Container worker runtime
 
