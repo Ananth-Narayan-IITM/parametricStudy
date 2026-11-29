@@ -1883,6 +1883,17 @@ line is the node that will fail the suite.
 
 #### 12.3.5 When SSH still asks for a password
 
+First decide which link is broken:
+
+```text
+ssh from the master host
+   ├── fails  -> host key or network      -> this section (12.3)
+   └── works
+        └── ssh from the master container
+               ├── fails  -> .ssh-dafoam / wrapper -> section 12.4
+               └── works  -> environment or case   -> sections 12.5, 12.6
+```
+
 Work from the master to the slave.  First see which stage fails:
 
 ```bash
@@ -1908,13 +1919,13 @@ ls -ld ~ ~/.ssh ~/.ssh/authorized_keys
 namei -l ~/.ssh/authorized_keys
 ```
 
-Correct values:
+Correct modes:
 
-```text
-drwxr-xr-x  ~                 (not group/world writable)
-drwx------  ~/.ssh
--rw-------  ~/.ssh/authorized_keys
-```
+| Path | Mode | Notes |
+|---|---|---|
+| `~` | `755` or `750` | Must not be group/world writable |
+| `~/.ssh` | `700` | Owned by the login user |
+| `~/.ssh/authorized_keys` | `600` | Owned by the login user |
 
 Fix them:
 
