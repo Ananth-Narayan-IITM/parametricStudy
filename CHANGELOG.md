@@ -76,6 +76,10 @@
   `tagAffinityFallback true` (default), keeping the cluster work-conserving.
 - The Nodes table now shows budget cores, physical cores, safe ranks, free
   CPUs, and active ranks; capacity messages report ranks and safe targets.
+- Added `storeAllTime yes|no` (default `no`).  With `yes`, a parallel case is
+  reconstructed for all written times (`reconstructPar -time '0:' -noZero
+  -newTimes`) before archiving, so every numbered transient folder is kept under
+  `parametricStudy/<case>/`.  `no` preserves the existing archive behaviour.
 - Fixed the load-guard message: it now appears only when a free slot exists but
   the node has fewer than `processors + nodeLoadMargin` free cores, and it
   reports free cores instead of busy cores.  Saturated slots no longer produce

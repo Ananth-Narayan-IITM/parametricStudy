@@ -467,6 +467,20 @@ run_case() {
 
         run_simulation "$caseName" || simRc=$?
 
+        # storeAllTime yes: the case scripts normally reconstruct only the
+        # latest time.  Reconstruct every processor time before archiving so
+        # the transient history is kept under parametricStudy/<case>/.
+        if is_true "${storeAllTime:-false}" && compgen -G "processor*" >/dev/null 2>&1; then
+            if command -v reconstructPar >/dev/null 2>&1; then
+                ui_info "storeAllTime: reconstructing all time directories"
+                reconstructPar -time '0:' -noZero -newTimes \
+                    >> "${RUN_LOG_FILE:-parametricLogs/full.${caseName}.log}" 2>&1 || \
+                    ui_warn "storeAllTime: reconstructPar failed; archiving available times"
+            else
+                ui_warn "storeAllTime: reconstructPar is not available; archiving available times"
+            fi
+        fi
+
         # Cache resolved calculationScript values for the result table.
         if foamDictionary calculationScript \
             > "$PARAMETRIC_LOG_DIR/${caseName}_calc.txt" 2>/dev/null; then

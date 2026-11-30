@@ -95,6 +95,9 @@ Distributed suite:
         all                    // every node
         tagAffinityFallback true;  // overflow to other nodes when preferred are full
 
+      Archive:
+        storeAllTime no;        // yes = keep every numbered time directory
+
       Container worker mode:
         workerRuntime container;
         containerImage dafoam-stable:v6;

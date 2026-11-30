@@ -1769,6 +1769,13 @@ suite_run() {
     else
         ui_kv "Processors / case" "$SUITE_MIN_PROCESSORS..$SUITE_MAX_PROCESSORS (per tag)"
     fi
+    local storeTags=""
+    for tag in "${SUITE_TAGS[@]}"; do
+        if is_true "$(suite_tag_value "$tag" storeAllTime | tr -d '[:space:]')"; then
+            storeTags+="${storeTags:+, }$tag"
+        fi
+    done
+    ui_kv "Store all time" "${storeTags:-no}"
     ui_kv "Concurrent cases" "$SUITE_MAX_PARALLEL"
     ui_kv "Execution" "$([ "$DIST_ENABLED" -eq 1 ] && printf 'distributed' || printf 'local')"
     if [ "$DIST_ENABLED" -eq 0 ]; then

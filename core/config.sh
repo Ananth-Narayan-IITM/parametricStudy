@@ -164,6 +164,8 @@ load_config() {
     availableCores=$(foamDictionary "$PARAM_DICT" -entry availableCores -value 2>/dev/null)
     maxConcurrentCases=$(foamDictionary "$PARAM_DICT" -entry maxConcurrentCases -value 2>/dev/null)
     continueFromPrevious=$(foamDictionary "$PARAM_DICT" -entry continueFromPrevious -value 2>/dev/null)
+    storeAllTime=$(foamDictionary "$PARAM_DICT" -entry storeAllTime -value 2>/dev/null | tr -d '"[:space:]')
+    storeAllTime=${storeAllTime:-false}
     paramTimeZone=$(foamDictionary "$PARAM_DICT" -entry logTimeZone -value 2>/dev/null | tr -d '"[:space:]')
 
     # Human-readable log time zone.  Change this line or set
@@ -205,6 +207,7 @@ load_config() {
     ui_kv "Concurrent cases" "$maxConcurrentCases"
     ui_kv "Continue from previous" "$continueFromPrevious"
     ui_kv "Log time zone" "$LOG_TIMEZONE"
+    ui_kv "Store all time" "${storeAllTime:-no}"
 
     if is_true "$coreScreening"; then
         ui_kv "Core screening" "enabled"

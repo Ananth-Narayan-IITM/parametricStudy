@@ -213,6 +213,7 @@ nodeLoadGuard       true;             // distributed: skip nodes without free co
 nodeLoadMargin      0;                // extra free cores to keep per launch
 nodeLoadInterval    5;                // seconds between CPU samples per node
 continueFromPrevious false;            // true = chain serially from previous result
+storeAllTime        no;               // yes = archive every numbered time dir
 logTimeZone          Asia/Kolkata;     // IST by default; UTC, Europe/London, ...
 
 meshFile            "Mesh/c0R6.geo";
@@ -363,6 +364,8 @@ The scheduler:
 - runs `Allrun` with `NP=processors`;
 - copies timing metadata back to the base `parametricLogs`;
 - archives the result into `parametricStudy/<caseName>`;
+- with `storeAllTime yes`, reconstructs all parallel time directories before
+  archiving, so every numbered time folder is kept (default `no`);
 - removes the worker directory on success;
 - keeps the worker directory on failure for debugging.
 
@@ -1086,6 +1089,25 @@ In tagged mode, the `tag` column records the source tag in every per-tag table.
 After a merge, the same column in the main table keeps the tag for filtering.
 
 The per-case transport-property `.txt` dumps are no longer produced.
+
+`<time directories>` depends on `storeAllTime`:
+
+- `no` (default) keeps the existing behaviour: the archive contains the time
+  folders the case script left.  A parallel OpenFOAM `AllrunSimple` normally
+  reconstructs only the latest time, so usually `0` plus the last write.
+- `yes` runs, after the solver and before archiving:
+
+  ```bash
+  reconstructPar -time '0:' -noZero -newTimes
+  ```
+
+  so every write time present in `processor*` is reconstructed and archived.
+  The solver's `writeControl`/`writeInterval` still decides which times exist;
+  `storeAllTime` cannot create times that were never written.
+
+Serial cases and DAFoam cases write time folders directly; the archive copies
+all of them that are present.  Set the key in the main `paramDict` for
+standalone runs and in each tag's `paramDict` for suite runs.
 
 `status` is `DONE`, `FAILED`, `SKIPPED`, or `UNKNOWN`.  `reason` contains the
 failure description, and `exitCode` keeps the exact process exit code.  Common
