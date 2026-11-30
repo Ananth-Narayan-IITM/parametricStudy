@@ -174,7 +174,16 @@ load_config() {
     export LOG_TIMEZONE
     export TZ="$LOG_TIMEZONE"
 
-    availableCores=${availableCores:-$(nproc)}
+    if [ "$availableCores" == "auto" ] || [ -z "$availableCores" ]; then
+        availableCores=$(parametric_detect_cores 2>/dev/null | awk '{print $1}')
+        if ! [[ "$availableCores" =~ ^[0-9]+$ ]] || [ "$availableCores" -lt 1 ]; then
+            availableCores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
+        fi
+    fi
+    availableCoresSafe=$(parametric_safe_ranks "$availableCores" "$(parametric_read_utilization)")
+    [ "$availableCoresSafe" -lt 1 ] && availableCoresSafe=1
+    [ "$availableCoresSafe" -gt "$availableCores" ] && availableCoresSafe=$availableCores
+
     maxConcurrentCases=${maxConcurrentCases:-auto}
     continueFromPrevious=${continueFromPrevious:-false}
 

@@ -83,6 +83,7 @@ Distributed suite:
         ./copyToNodes <caseDir>
 
       Capacity:
+        availableCores auto;   // physical cores for local/rerun runs
         utilizationTarget 0.9; // safe ranks = floor(cores * target)
         nodeLoadGuard true;    // skip nodes without enough free cores
         nodeLoadMargin 0;      // extra cores to keep free per launch

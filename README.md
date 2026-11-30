@@ -206,7 +206,7 @@ coreScreening       false;
 coreList            (1 2 4 6 8 12);
 coreEffMin          0.8;
 
-availableCores      24;               // total cores on the machine
+availableCores      auto;             // auto = physical cores; or an integer
 maxConcurrentCases  auto;             // auto | positive integer
 utilizationTarget   0.9;              // safe rank budget = floor(physical * this)
 nodeLoadGuard       true;             // distributed: skip nodes without free cores
@@ -1712,7 +1712,9 @@ and uncomment the `taylor ...` line.  The remote host must have Docker, the
   troubleshooting guide is
   [section 12](#12-distributed-and-container-troubleshooting).
 - `availableCores` is the local rank budget.  Set an explicit value, or use
-  `auto` to detect physical cores (clamped by affinity/quota).
+  `auto` to detect physical cores (clamped by affinity/quota).  `auto` also
+  works in standalone and `--rerun`/`--rerun-unfinished` runs, not only in
+  tagged suites.
 - `processors` is the number of MPI ranks per case and may differ per tag.
   The largest tag value must fit `availableCores` (local) or at least one node
   (distributed).

@@ -85,6 +85,10 @@
   parameter-table row, reusing the original case names and numbers.  `--dry-run`,
   `--yes`, and `--tag` are supported; missing case matrices are reported instead
   of rerunning with the wrong parameters.
+- `availableCores auto` now resolves in the normal (non-tagged) engine path and
+  in `--rerun`/`--rerun-unfinished` tag engines, not only in tagged suites.  This
+  fixes reruns failing with `availableCores must be a positive integer` after
+  the test cases switched to `availableCores auto`.
 - Fixed the load-guard message: it now appears only when a free slot exists but
   the node has fewer than `processors + nodeLoadMargin` free cores, and it
   reports free cores instead of busy cores.  Saturated slots no longer produce

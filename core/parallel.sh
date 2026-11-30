@@ -188,8 +188,12 @@ validate_core_budget() {
 compute_max_parallel() {
 
     local total=$1
-    local computed=$(( availableCores / processors ))
+    local budget=${availableCoresSafe:-$availableCores}
+    local computed
     local requested="$maxConcurrentCases"
+
+    [ "$budget" -lt "$processors" ] && budget=$processors
+    computed=$(( budget / processors ))
 
     if [ "$computed" -lt 1 ]; then
         ui_error "availableCores ($availableCores) < processors ($processors)"
