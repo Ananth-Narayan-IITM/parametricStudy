@@ -1,5 +1,148 @@
 #!/bin/bash
 
+# --------------------------------------------------
+# CPU capacity detection
+#
+# Physical cores are what matter for memory-bound solvers.  The probe is
+# deliberately dependency-free and is also sent to SSH nodes, so the same
+# parser is used for the local node and for remote workers.
+# --------------------------------------------------
+parametric_cores_script() {
+    cat <<'EOS'
+LANG=C; LC_ALL=C; export LANG LC_ALL
+if command -v lscpu >/dev/null 2>&1; then
+    if lscpu -p=CPU,CORE,SOCKET,ONLINE >/dev/null 2>&1; then
+        lscpu -p=CPU,CORE,SOCKET,ONLINE 2>/dev/null | sed 's/^/LSCPU /'
+    else
+        lscpu -p 2>/dev/null | awk -F, '!/^#/{print $1","$2","$3",Y"}' | sed 's/^/LSCPU /'
+    fi
+fi
+awk '/^Cpus_allowed_list:/{print "AFFINITY "$2}' /proc/self/status 2>/dev/null
+n=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
+echo "LOGICAL $n"
+if [ -r /sys/fs/cgroup/cpu.max ]; then
+    echo "CGROUP2 $(cat /sys/fs/cgroup/cpu.max 2>/dev/null)"
+fi
+if [ -r /sys/fs/cgroup/cpu/cpu.cfs_quota_us ]; then
+    echo "CGROUP1 $(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us 2>/dev/null) $(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us 2>/dev/null)"
+fi
+EOS
+}
+
+# Parse the probe output.  Prints: effective physical sockets cores_per_socket logical
+parametric_parse_cores() {
+    local out=$1
+    local lscpu_data affinity logical quota cores period
+    local physical="" sockets="" cores_per_socket=1
+    local quota_cores="" effective
+
+    lscpu_data=$(printf '%s
+' "$out" | sed -n 's/^LSCPU //p')
+    affinity=$(printf '%s
+' "$out" | sed -n 's/^AFFINITY //p' | head -1)
+    logical=$(printf '%s
+' "$out" | sed -n 's/^LOGICAL //p' | head -1)
+    [[ "$logical" =~ ^[0-9]+$ ]] && [ "$logical" -ge 1 ] || logical=1
+
+    if [ -n "$lscpu_data" ]; then
+        read -r physical sockets < <(
+            printf '%s
+' "$lscpu_data" | awk -F, -v allow="$affinity" '
+                BEGIN {
+                    if (allow != "") {
+                        n = split(allow, a, ",")
+                        for (i = 1; i <= n; i++) {
+                            if (a[i] ~ /-/) {
+                                split(a[i], r, "-")
+                                for (c = r[1] + 0; c <= r[2] + 0; c++) ok[c] = 1
+                            } else {
+                                ok[a[i]] = 1
+                            }
+                        }
+                    }
+                }
+                !/^#/ && $4 == "Y" && (allow == "" || ($1 in ok)) {
+                    key = $3 ":" $2
+                    if (!(key in seen)) { seen[key] = 1; phys++ }
+                    if (!($3 in sock)) { sock[$3] = 1 }
+                }
+                END { print phys + 0, length(sock) + 0 }
+            '
+        )
+    fi
+
+    if ! [[ "$physical" =~ ^[0-9]+$ ]] || [ "$physical" -lt 1 ]; then
+        physical=$(awk -F: '
+            /^physical id/ { gsub(/[ 	]/, "", $2); pid = $2 }
+            /^core id/     { gsub(/[ 	]/, "", $2); print pid ":" $2 }
+        ' /proc/cpuinfo 2>/dev/null | sort -u | wc -l | tr -d ' ')
+        sockets=$(awk -F: '
+            /^physical id/ { gsub(/[ 	]/, "", $2); print $2 }
+        ' /proc/cpuinfo 2>/dev/null | sort -u | wc -l | tr -d ' ')
+    fi
+    [[ "$physical" =~ ^[0-9]+$ ]] && [ "$physical" -ge 1 ] || physical=$logical
+    [[ "$sockets" =~ ^[0-9]+$ ]] && [ "$sockets" -ge 1 ] || sockets=1
+    cores_per_socket=$((physical / sockets))
+    [ "$cores_per_socket" -ge 1 ] || cores_per_socket=1
+
+    # Container quota
+    quota=$(printf '%s
+' "$out" | sed -n 's/^CGROUP2 //p' | head -1)
+    if [ -n "$quota" ]; then
+        read -r cores period <<< "$quota"
+        if [[ "$cores" =~ ^[0-9]+$ ]] && [[ "$period" =~ ^[0-9]+$ ]] && [ "$period" -gt 0 ]; then
+            quota_cores=$((cores / period))
+        fi
+    else
+        quota=$(printf '%s
+' "$out" | sed -n 's/^CGROUP1 //p' | head -1)
+        if [ -n "$quota" ]; then
+            read -r cores period <<< "$quota"
+            if [[ "$cores" =~ ^[0-9]+$ ]] && [ "$cores" -gt 0 ] &&                [[ "$period" =~ ^[0-9]+$ ]] && [ "$period" -gt 0 ]; then
+                quota_cores=$((cores / period))
+            fi
+        fi
+    fi
+
+    effective=$physical
+    if [ -n "$quota_cores" ] && [ "$quota_cores" -gt 0 ] && [ "$quota_cores" -lt "$effective" ]; then
+        effective=$quota_cores
+    fi
+
+    printf '%s %s %s %s %s\n' "$effective" "$physical" "$sockets" "$cores_per_socket" "$logical"
+}
+
+parametric_detect_cores() {
+    local out
+    out=$(parametric_cores_script | sh -s 2>/dev/null)
+    parametric_parse_cores "$out"
+}
+
+# Read utilizationTarget from the main paramDict (0 < value <= 1).
+parametric_read_utilization() {
+    local value
+    value=$(foamDictionary "$CASE_DIR/system/paramDict" -entry utilizationTarget -value 2>/dev/null | tr -d '"[:space:]')
+    if [ -z "$value" ]; then
+        printf '0.9'
+        return 0
+    fi
+    if awk -v v="$value" 'BEGIN{ exit !(v > 0 && v <= 1) }'; then
+        printf '%s' "$value"
+    else
+        printf '0.9'
+    fi
+}
+
+parametric_safe_ranks() {
+    local cores=$1
+    local target=$2
+    awk -v c="$cores" -v t="$target" 'BEGIN {
+        s = int(c * t)
+        if (s < 1) s = 1
+        print s
+    }'
+}
+
 # Return a TZ value that works even when the zoneinfo database is missing
 # (common in slim containers).  Zone names are preferred; known zones fall
 # back to a fixed POSIX offset.

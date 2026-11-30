@@ -74,16 +74,26 @@ Distributed suite:
         node1 ssh 1 auto auto /home/user/.parametricStudy.env
       transport : local or ssh
       rank      : lower number wins scheduling ties
-      cores     : auto (nproc) or a positive integer
+      cores     : auto (physical cores, affinity/quota clamped) or integer
       tempRoot  : auto or an absolute path on that node
       envScript : optional absolute path sourced before the worker starts
       Synchronize code and tag templates with:
         ./copyToNodes <caseDir>
 
-      Load guard (default on):
+      Capacity:
+        utilizationTarget 0.9; // safe ranks = floor(cores * target)
         nodeLoadGuard true;    // skip nodes without enough free cores
         nodeLoadMargin 0;      // extra cores to keep free per launch
         nodeLoadInterval 5;    // seconds between CPU samples
+
+      Per-tag processors (tags/<tag>/system/paramDict):
+        processors 4;          // each tag may use a different rank count
+
+      Optional tag placement (system/tagNodes.conf, positional):
+        line 1 -> tagCases[0], line 2 -> tagCases[1], ...
+        local pascal           // node names only
+        all                    // every node
+        tagAffinityFallback true;  // overflow to other nodes when preferred are full
 
       Container worker mode:
         workerRuntime container;

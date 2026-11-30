@@ -200,7 +200,7 @@ case keeps it as `log.Allrun.full`.  Standalone `./Allrun` writes
 solver              ehdFoam_b2R4;
 studyType           parametricStudy;   // parametricStudy | gridIndependence
 prefix              c0R6v;
-processors          8;                // cores per case
+processors          8;                // MPI ranks per case (per-tag allowed)
 
 coreScreening       false;
 coreList            (1 2 4 6 8 12);
@@ -208,6 +208,7 @@ coreEffMin          0.8;
 
 availableCores      24;               // total cores on the machine
 maxConcurrentCases  auto;             // auto | positive integer
+utilizationTarget   0.9;              // safe rank budget = floor(physical * this)
 nodeLoadGuard       true;             // distributed: skip nodes without free cores
 nodeLoadMargin      0;                // extra free cores to keep per launch
 nodeLoadInterval    5;                // seconds between CPU samples per node
@@ -237,30 +238,30 @@ sets
 
 ### Scheduling rules
 
-- `maxConcurrentCases auto` computes:
+- `maxConcurrentCases auto` lets the scheduler fill the capacity:
 
   ```text
-  maxParallel = min(totalCases, availableCores / processors)
+  local:      activeRanks + processors(tag) <= floor(availableCores * utilizationTarget)
+  distributed: activeRanks(node) + processors(tag) <= max(safeRanks(node), processors(tag))
   ```
 
-- An explicit `maxConcurrentCases` must satisfy:
-
-  ```text
-  maxConcurrentCases * processors <= availableCores
-  ```
+  `processors` is read per tag, so the old single-value formula no longer
+  applies.  An explicit `maxConcurrentCases` still caps the number of running
+  cases.
 
 - In distributed mode the scheduler samples `/proc/stat` on a node for 0.5 s
   before assigning a case.  A node is used only when it has at least
-  `processors + nodeLoadMargin` free cores; otherwise the case waits and the
+  `processors + nodeLoadMargin` free CPUs; otherwise the case waits and the
   console prints, for example,
-  `[INFO] Waiting for free cores (8 per case): local free 3.4/24`.
-  Free cores are measured across all CPUs on the node (not the configured
-  `cores` budget, which only limits concurrency through slots).
-- The message appears only when a free slot exists but the node is loaded.
-  When every slot is simply occupied by your own cases, the queue is working
-  normally and no message is printed.
+  `[INFO] Waiting for capacity (8 ranks): local free 3.4/24 ranks 2 (safe 10)`.
+  Free CPUs are measured across the whole node, independent of the `cores`
+  budget.
+- The message appears only when there is spare rank capacity but the node is
+  loaded.  When all rank capacity is occupied by your own cases, the queue is
+  working normally and no message is printed.
 - Set `nodeLoadGuard false` only on dedicated machines.
-- The `Nodes` table shows `Free` cores sampled at the start of the suite.
+- The `Nodes` table shows budget cores, physical cores, safe ranks, free CPUs,
+  and active ranks.
 - `logTimeZone` controls every human-readable timestamp.  It is also exported
   as `TZ` for the whole case process tree, so solver and `runScript.py`
   headers such as `Info : Started on ...` use the same local time.  If the
@@ -415,13 +416,63 @@ Each selected tag must contain its own complete `system/paramDict`. Tag
 The suite scheduler:
 
 - builds one global queue containing all cases from all selected tags;
-- uses the same `processors` value for every tag;
-- starts the next case as soon as a processor slot is free;
+- reads `processors` from each tag, so different tags may use different ranks;
+- starts the next case as soon as the node has enough free **ranks**;
 - runs cases in their own tag directory;
 - keeps per-tag `parametricStudy`, `paramDatabase`, logs, work and status;
 - prints the planned queue before starting;
 - reports each launch and each completion with the tag, case, node,
   end time, elapsed time, running cases, and queued cases.
+
+#### Per-tag processors
+
+Each tag may set its own `processors` in
+`tags/<tag>/system/paramDict`.  All tags must still use the same `prefix`;
+the case numbers remain global.
+
+The distributed scheduler tracks **active ranks per node**, not case counts:
+
+```text
+capacity(node) = floor(physical cores * utilizationTarget)
+case fits     = activeRanks(node) + processors(tag) <= max(capacity, processors(tag))
+```
+
+So a light tag can use 4 ranks while a heavy tag uses 16 on the same cluster,
+and a node only accepts a case whose rank count fits.
+
+#### Tag affinity
+
+`system/tagNodes.conf` is **positional**: line N belongs to the Nth tag in
+`tagCases`.  The tag names are not repeated, so they cannot drift out of sync.
+
+```text
+# line 1 -> tags[0]
+# line 2 -> tags[1]
+local pascal
+node4 node5
+all
+node1
+```
+
+- one line per tag, in `tagCases` order; if you reorder `tagCases`, reorder
+  this file at the same time;
+- node names only (no rank numbers);
+- `all` (or `*`) means every node;
+- comments and blank lines are ignored but not counted;
+- the number of data lines must equal the number of tags, otherwise the suite
+  stops and prints the expected mapping;
+- unknown node names are rejected at suite start.
+
+With `tagAffinityFallback true` (default) the scheduler is work-conserving:
+
+1. try the tag's preferred nodes first;
+2. if none has capacity, use any other node with capacity and mark the launch
+   `(overflow)`;
+3. when a node finishes its preferred work it is immediately available for
+   other tags.
+
+Set `tagAffinityFallback false` (or per-suite) for strict placement.  Affinity
+applies to distributed mode; local mode has a single node.
 
 At the start of a suite run the case table shows the tag, case name, state and
 parameter values.  The same table is printed again at the end, so the queue and
@@ -654,7 +705,8 @@ Requirements:
 - Passwordless, non-interactive SSH must work for every `transport=ssh` node.
 - `ssh` and `rsync` must be available on the master.
 - Each worker needs a writable `tempRoot`.
-- All nodes must be able to run the same `processors` ranks per case.
+- Every node must be able to run at least one selected tag's `processors`.
+  Tags may use different rank counts.
 
 #### Passwordless SSH setup
 
@@ -891,17 +943,25 @@ require the production solver.
 
 
 - The master keeps the authoritative queue and global case numbers.
-- Each node has `floor(cores / processors)` slots.
-- The scheduler prefers the node with the fewest active cases, so every node
-  with a free slot is used.  Node rank breaks ties, with rank 0 first.
-- `maxConcurrentCases auto` uses all node slots.  An explicit value caps the
-  total number of running cases.
-- `availableCores` is the local-mode budget; distributed capacity comes from
-  each node’s `cores`/`nproc`.
+- `cores auto` means **physical** cores (`lscpu` unique socket/core pairs),
+  clamped by CPU affinity and cgroup quota.  Logical hyperthreads are not used
+  as capacity.
+- A node's safe rank budget is `floor(cores * utilizationTarget)` (default
+  `0.9`).  A single case may still use up to `cores` ranks if it does not fit
+  the 90 % target.
+- The scheduler tracks active **ranks** per node and starts a case when
+  `activeRanks + processors(tag) <= max(safeRanks, processors(tag))`.
+  Node rank and load ratio break ties.
+- `maxConcurrentCases auto` is derived from rank capacity.  An explicit value
+  caps the number of running cases.
+- `availableCores` is the local-mode budget; `auto` uses the same physical
+  detector.  Distributed capacity comes from each node’s `cores`.
 - Before each launch the scheduler samples actual CPU idle on the target node.
   A node with fewer than `processors + nodeLoadMargin` free cores is skipped
   until capacity appears, so a machine that is already busy with someone
   else’s work is not oversubscribed.
+- Tag affinity (`system/tagNodes.conf`) is applied in the picker; with
+  fallback enabled the scheduler stays work-conserving.
 - Every case report shows live counters, for example
   `[running 2, queued 5]`, and the `Running [n]` / `Queue [m]` lines give the
   same numbers.
@@ -1578,10 +1638,11 @@ and uncomment the `taylor ...` line.  The remote host must have Docker, the
   [Distributed execution](#distributed-execution); the full setup and
   troubleshooting guide is
   [section 12](#12-distributed-and-container-troubleshooting).
-- `availableCores` is machine-specific.  Set it to the number of local cores you
-  want the local scheduler to use, not necessarily `nproc`.
-- `processors` is the number of MPI ranks per case.  It must not exceed
-  `availableCores`.
+- `availableCores` is the local rank budget.  Set an explicit value, or use
+  `auto` to detect physical cores (clamped by affinity/quota).
+- `processors` is the number of MPI ranks per case and may differ per tag.
+  The largest tag value must fit `availableCores` (local) or at least one node
+  (distributed).
 - If `maxConcurrentCases` is `auto`, the scheduler uses as many cases as the
   core budget allows.
 - For OpenMPI, concurrent cases use:
@@ -1603,7 +1664,7 @@ and uncomment the `taylor ...` line.  The remote host must have Docker, the
   directory, avoiding a false “No times selected” failure.
 - Scientific-notation time directories such as `1e-4` are archived correctly.
 - Tag `paramDict` files must not contain `tag` or `tagCases`, and all selected
-  tags must use the same `prefix` and `processors`.
+  tags must use the same `prefix`.  `processors` may differ per tag.
 - `tagMerge` is incremental.  It replaces a main row only when the same case was
   rerun in its tag; otherwise it appends new cases.
 - A merge never deletes tag results if a tag still has unfinished or failed
@@ -1692,7 +1753,7 @@ name transport rank cores tempRoot [envScript]
 | `name` | host alias | Must resolve through `~/.ssh/config` on the master.  `local` is special: it is the machine running `allParametric`. |
 | `transport` | `local` or `ssh` | `local` runs in the master container; `ssh` runs through SSH. |
 | `rank` | integer | Priority.  Lower rank is filled first.  The master is normally rank 0. |
-| `cores` | integer or `auto` | Physical cores on that node.  `auto` uses `nproc` over SSH. |
+| `cores` | integer or `auto` | CPU budget.  `auto` detects physical cores (`lscpu` unique socket/core pairs), clamped by affinity and cgroup quota. |
 | `tempRoot` | `auto` or absolute path | Work directory.  See the resolution table below. |
 | `envScript` | absolute path or `none` | Script sourced before a host worker starts.  Optional. |
 
@@ -1743,8 +1804,13 @@ Rules:
   node and `workerRuntime openfoam` SSH nodes).  Container workers use
   `containerEnvScript` instead.  For a `local` node the script must exist in
   the environment where the master runs, including inside the master container.
-- `cores` is physical cores, not MPI ranks.  Ranks per case come from
-  `processors` in `paramDict`.
+- `cores` is a CPU budget, not MPI ranks.  Ranks per case come from
+  `processors` in each tag's `paramDict`.
+- The safe rank budget is `floor(cores * utilizationTarget)`; a single case may
+  still use up to `cores` ranks.
+- Optional tag placement uses `system/tagNodes.conf` (positional, one line per
+  `tagCases` entry, node names only).  See
+  [Tag affinity](#tag-affinity).
 
 Copy the engine and node list to the slaves when you change only the engine:
 
@@ -2811,7 +2877,7 @@ Containers and cleanup:
 | `.parametricWork` reappears after cleanup | An orphaned worker is still running and writing into it | Current `-x --yes` removes all `parametric-*` containers; check `docker ps` |
 | `rm: cannot remove ... Permission denied` | Old container-created directories are not group-writable | Current code uses `umask 0002` and a root-container fallback |
 | `remote cleanup failed` | Slave offline or Docker permission changed | Run the manual commands in 12.8 |
-| `[INFO] Waiting for free cores ...` | A free slot exists, but the node has fewer than `processors + nodeLoadMargin` idle cores | Expected on a busy machine. Wait, use another node, or set `nodeLoadGuard false` |
+| `[INFO] Waiting for capacity ...` | No allowed node has enough free ranks or idle cores for the next case | Expected on a busy machine. Wait, use another node, or set `nodeLoadGuard false` |
 | Solver/`runScript` timestamps show UTC but suite times are local | `TZ` was not exported to child processes, or the container has no tzdata | Current code exports `TZ` from `logTimeZone` and falls back to a fixed offset; check `logTimeZone` |
 | `another suite is running; keeping its temp` | Another suite owns the same temp root on that node | Informational. Only the current suite’s jobs/containers are removed |
 

@@ -126,14 +126,97 @@ suite_read_tags() {
     return 0
 }
 
+suite_all_tag_names() {
+    local raw tag
+
+    raw=$(foamDictionary "$CASE_DIR/system/paramDict" -entry tagCases -value 2>/dev/null)
+    if [[ "$raw" == *"("* ]]; then
+        raw=$(printf '%s' "$raw" | grep -oE '\([^)]*\)' | tr -d '();')
+    else
+        raw=$(printf '%s' "$raw" | tr -d '();')
+    fi
+
+    for tag in $raw; do
+        [ -n "$tag" ] && printf '%s\n' "$tag"
+    done
+}
+
+# Positional tag -> node affinity.  Line N corresponds to the Nth tag in
+# tagCases; the tag names are never repeated in the file.
+suite_load_tag_affinity() {
+    local rel file value line tag node i n
+    local -a tags=() lines=()
+    local -a known=()
+
+    declare -gA SUITE_TAG_ALLOWED=()
+    SUITE_AFFINITY_ENABLED=0
+    SUITE_AFFINITY_FALLBACK=1
+
+    [ "${DIST_ENABLED:-0}" -eq 1 ] || return 0
+
+    rel=$(foamDictionary "$CASE_DIR/system/paramDict" -entry tagNodesFile -value 2>/dev/null | tr -d '"[:space:]')
+    [ -z "$rel" ] && rel=system/tagNodes.conf
+
+    if [ -f "$CASE_DIR/$rel" ]; then
+        file="$CASE_DIR/$rel"
+    elif [ -f "$rel" ]; then
+        file="$rel"
+    else
+        return 0
+    fi
+
+    mapfile -t tags < <(suite_all_tag_names)
+    mapfile -t lines < <(sed 's/#.*//' "$file" | sed 's/[[:space:]]*$//' | sed '/^[[:space:]]*$/d')
+
+    if [ ${#lines[@]} -ne ${#tags[@]} ]; then
+        ui_error "tagNodesFile $rel has ${#lines[@]} entries but tagCases has ${#tags[@]} tags"
+        ui_error "Each non-comment line must match one tag, in tagCases order:"
+        for ((i=0;i<${#tags[@]};i++)); do
+            printf '  line %-3s -> %s\n' "$((i+1))" "${tags[$i]}" >&2
+        done
+        return 1
+    fi
+
+    known=("${DIST_NODES[@]}")
+
+    for ((i=0;i<${#tags[@]};i++)); do
+        tag=${tags[$i]}
+        line=${lines[$i]}
+
+        if [ "$line" == "all" ] || [ "$line" == "*" ]; then
+            SUITE_TAG_ALLOWED[$tag]="__ALL__"
+            continue
+        fi
+
+        for node in $line; do
+            if ! printf '%s\n' "${known[@]}" | grep -qx -- "$node"; then
+                ui_error "tagNodesFile $rel line $((i+1)) (tag '$tag'): unknown node '$node'"
+                return 1
+            fi
+        done
+        SUITE_TAG_ALLOWED[$tag]="$line"
+    done
+
+    value=$(foamDictionary "$CASE_DIR/system/paramDict" -entry tagAffinityFallback -value 2>/dev/null | tr -d '"[:space:]')
+    if [ -n "$value" ] && ! is_true "$value"; then
+        SUITE_AFFINITY_FALLBACK=0
+    fi
+
+    SUITE_AFFINITY_ENABLED=1
+    return 0
+}
+
 suite_validate_tags() {
     local tag
     local firstPrefix=""
-    local firstProcessors=""
     local prefix processors
 
     declare -A SUITE_SEEN=()
     declare -gA SUITE_PARAM_LIST=()
+    declare -gA SUITE_TAG_PROCESSORS=()
+
+    SUITE_MIN_PROCESSORS=0
+    SUITE_MAX_PROCESSORS=0
 
     for tag in "${SUITE_TAGS[@]}"; do
 
@@ -197,23 +280,27 @@ suite_validate_tags() {
 
         if [ -z "$firstPrefix" ]; then
             firstPrefix=$prefix
-            firstProcessors=$processors
-        else
-            if [ "$prefix" != "$firstPrefix" ]; then
-                ui_error "All tags must use the same prefix (expected '$firstPrefix', got '$prefix' in '$tag')"
-                return 1
-            fi
-            if [ "$processors" -ne "$firstProcessors" ]; then
-                ui_error "Option A requires the same processors per case (expected $firstProcessors, got $processors in '$tag')"
-                return 1
-            fi
+        elif [ "$prefix" != "$firstPrefix" ]; then
+            ui_error "All tags must use the same prefix (expected '$firstPrefix', got '$prefix' in '$tag')"
+            return 1
+        fi
+
+        SUITE_TAG_PROCESSORS[$tag]=$processors
+        [ "$processors" -gt "$SUITE_MAX_PROCESSORS" ] && SUITE_MAX_PROCESSORS=$processors
+        if [ "$SUITE_MIN_PROCESSORS" -eq 0 ] || [ "$processors" -lt "$SUITE_MIN_PROCESSORS" ]; then
+            SUITE_MIN_PROCESSORS=$processors
         fi
     done
 
     SUITE_PREFIX=$firstPrefix
-    SUITE_PROCESSORS=$firstProcessors
+    SUITE_PROCESSORS=$SUITE_MAX_PROCESSORS
 
     return 0
+}
+
+suite_tag_processors_of() {
+    local tag=$1
+    printf '%s' "${SUITE_TAG_PROCESSORS[$tag]:-${SUITE_PROCESSORS:-1}}"
 }
 
 suite_highest_number() {
@@ -460,21 +547,36 @@ suite_rebuild_case_index() {
 }
 
 suite_available_cores() {
-    local cores maxCases
+    local cores maxCases detected target
+
     cores=$(foamDictionary "$CASE_DIR/system/paramDict" -entry availableCores -value 2>/dev/null | tr -d '[:space:]')
     maxCases=$(foamDictionary "$CASE_DIR/system/paramDict" -entry maxConcurrentCases -value 2>/dev/null | tr -d '[:space:]')
 
+    if [ "$cores" == "auto" ] || [ -z "$cores" ]; then
+        detected=$(parametric_detect_cores)
+        cores=${detected%% *}
+    fi
+
     if ! [[ "$cores" =~ ^[0-9]+$ ]] || [ "$cores" -lt 1 ]; then
-        ui_error "Tagged mode requires a valid availableCores in the main paramDict"
+        ui_error "Tagged mode requires a valid availableCores (integer or auto)"
         return 1
     fi
 
-    if [ "$cores" -lt "$SUITE_PROCESSORS" ]; then
-        ui_error "availableCores ($cores) is less than processors per case ($SUITE_PROCESSORS)"
+    if [ "$cores" -lt "$SUITE_MAX_PROCESSORS" ]; then
+        ui_error "availableCores ($cores) is less than the largest tag processors ($SUITE_MAX_PROCESSORS)"
         return 1
     fi
 
-    SUITE_MAX_PARALLEL=$((cores / SUITE_PROCESSORS))
+    target=$(parametric_read_utilization)
+    SUITE_LOCAL_SAFE_RANKS=$(parametric_safe_ranks "$cores" "$target")
+    [ "$SUITE_LOCAL_SAFE_RANKS" -lt "$SUITE_MAX_PROCESSORS" ] && \
+        SUITE_LOCAL_SAFE_RANKS=$SUITE_MAX_PROCESSORS
+    [ "$SUITE_LOCAL_SAFE_RANKS" -gt "$cores" ] && SUITE_LOCAL_SAFE_RANKS=$cores
+    SUITE_AVAILABLE_CORES=$cores
+
+    # Rank accounting enforces capacity, so auto is simply "no case cap".
+    SUITE_MAX_PARALLEL=${#SUITE_Q_TAG[@]}
+    [ "$SUITE_MAX_PARALLEL" -lt 1 ] && SUITE_MAX_PARALLEL=1
 
     if [ "$maxCases" != "auto" ] && [ -n "$maxCases" ]; then
         if ! [[ "$maxCases" =~ ^[0-9]+$ ]] || [ "$maxCases" -lt 1 ]; then
@@ -482,11 +584,6 @@ suite_available_cores() {
             return 1
         fi
         [ "$maxCases" -lt "$SUITE_MAX_PARALLEL" ] && SUITE_MAX_PARALLEL=$maxCases
-    fi
-
-    [ "$SUITE_MAX_PARALLEL" -lt 1 ] && SUITE_MAX_PARALLEL=1
-    if [ "${#SUITE_Q_TAG[@]}" -lt "$SUITE_MAX_PARALLEL" ]; then
-        SUITE_MAX_PARALLEL=${#SUITE_Q_TAG[@]}
     fi
 
     return 0
@@ -618,54 +715,105 @@ suite_launch_case() {
 }
 
 suite_run_queue() {
-    local i=0
-    local active=0
     local total=${#SUITE_Q_TAG[@]}
-    local reportAt=0
-    local tag caseName node details key
+    local i idx reportAt=0
+    local tag caseName node details key p state
+    local pendingCount activeCount activeRanks launched
+    local localSafe=${SUITE_LOCAL_SAFE_RANKS:-${SUITE_AVAILABLE_CORES:-1}}
+    local -a pending=()
+    local -a started=()
+
     SUITE_LOCAL_PIDS=()
+    for ((i=0;i<total;i++)); do
+        pending[i]=1
+        started[i]=0
+    done
+    pendingCount=$total
 
     if [ "$SUITE_MAX_PARALLEL" -gt 1 ]; then
         export OMPI_MCA_hwloc_base_binding_policy="${OMPI_MCA_hwloc_base_binding_policy:-none}"
     fi
 
-    while [ "$i" -lt "$total" ] || [ "$active" -gt 0 ]; do
+    activeCount=0
+    activeRanks=0
+
+    while [ "$pendingCount" -gt 0 ] || [ "$activeCount" -gt 0 ]; do
         if [ "${SUITE_INTERRUPTED:-0}" -eq 1 ]; then
             break
         fi
 
-        while [ "$active" -lt "$SUITE_MAX_PARALLEL" ] && [ "$i" -lt "$total" ]; do
-            tag=${SUITE_Q_TAG[$i]}
-            caseName=${SUITE_Q_CASE[$i]}
+        launched=0
+
+        while [ "$activeCount" -lt "$SUITE_MAX_PARALLEL" ] && [ "$pendingCount" -gt 0 ]; do
+            idx=-1
+            for ((i=0;i<total;i++)); do
+                [ "${pending[$i]:-0}" -eq 1 ] || continue
+                p=$(suite_tag_processors_of "${SUITE_Q_TAG[$i]}")
+                if [ $((activeRanks + p)) -le "$localSafe" ] || [ "$activeCount" -eq 0 ]; then
+                    idx=$i
+                    break
+                fi
+            done
+            [ "$idx" -lt 0 ] && break
+
+            tag=${SUITE_Q_TAG[$idx]}
+            caseName=${SUITE_Q_CASE[$idx]}
+            p=$(suite_tag_processors_of "$tag")
             node=$(suite_local_node_label)
             key="$tag|$caseName"
             SUITE_CASE_NODE[$key]=$node
-            details=$(suite_case_parameters "$tag" "${SUITE_Q_VALUES[$i]}")
+            details=$(suite_case_parameters "$tag" "${SUITE_Q_VALUES[$idx]}")
 
             PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/$tag/parametricStatus" \
                 status_set "$caseName" RUNNING "$(date +%s)" "" "" "" "" "$node"
 
             read -r runCount queueCount <<< "$(suite_state_counts)"
-            ui_info "Launching $tag/$caseName on $node${details:+  ($details)}  [running $runCount, queued $queueCount]"
+            ui_info "Launching $tag/$caseName on $node${details:+  ($details)}  ($p ranks)  [running $runCount, queued $queueCount]"
 
-            suite_launch_case "$tag" "$caseName" "${SUITE_Q_VALUES[$i]}"
+            suite_launch_case "$tag" "$caseName" "${SUITE_Q_VALUES[$idx]}"
             SUITE_LOCAL_PIDS+=("$SUITE_LAST_PID")
-            active=$((active + 1))
-            i=$((i + 1))
+
+            pending[$idx]=0
+            started[$idx]=1
+            pendingCount=$((pendingCount - 1))
+            activeCount=$((activeCount + 1))
+            activeRanks=$((activeRanks + p))
+            launched=1
         done
 
-        if [ "$active" -gt 0 ]; then
+        if [ "$activeCount" -gt 0 ]; then
             wait -n || true
-            active=$((active - 1))
-            suite_report_finished_cases
+        fi
 
-            reportAt=$((reportAt + 1))
-            if [ "$reportAt" -ge 5 ]; then
-                for tag in "${SUITE_TAGS[@]}"; do
-                    suite_update_tag_status "$tag"
-                done
-                reportAt=0
+        suite_report_finished_cases
+
+        # Recompute from the authoritative status files; wait -n does not say
+        # which child finished.
+        activeCount=0
+        activeRanks=0
+        for ((i=0;i<total;i++)); do
+            [ "${started[$i]:-0}" -eq 1 ] || continue
+            tag=${SUITE_Q_TAG[$i]}
+            caseName=${SUITE_Q_CASE[$i]}
+            state=$(suite_case_state "$tag" "$caseName")
+            if [ "$state" == "RUNNING" ]; then
+                p=$(suite_tag_processors_of "$tag")
+                activeCount=$((activeCount + 1))
+                activeRanks=$((activeRanks + p))
             fi
+        done
+
+        if [ "$launched" -eq 0 ] && [ "$activeCount" -eq 0 ] && [ "$pendingCount" -gt 0 ]; then
+            ui_error "No local capacity for the remaining cases (safe ranks: $localSafe)"
+            break
+        fi
+
+        reportAt=$((reportAt + 1))
+        if [ "$reportAt" -ge 5 ]; then
+            for tag in "${SUITE_TAGS[@]}"; do
+                suite_update_tag_status "$tag"
+            done
+            reportAt=0
         fi
     done
 
@@ -1590,6 +1738,10 @@ suite_run() {
             suite_unlock
             return 1
         }
+        suite_load_tag_affinity || {
+            suite_unlock
+            return 1
+        }
     else
         DIST_ENABLED=0
         if ! suite_available_cores; then
@@ -1612,9 +1764,17 @@ suite_run() {
     ui_kv "Tags" "${SUITE_TAGS[*]}"
     ui_kv "Suite ID" "$SUITE_ID"
     ui_kv "Cases" "${#SUITE_Q_TAG[@]}"
-    ui_kv "Processors / case" "$SUITE_PROCESSORS"
+    if [ "$SUITE_MIN_PROCESSORS" -eq "$SUITE_MAX_PROCESSORS" ]; then
+        ui_kv "Processors / case" "$SUITE_MAX_PROCESSORS"
+    else
+        ui_kv "Processors / case" "$SUITE_MIN_PROCESSORS..$SUITE_MAX_PROCESSORS (per tag)"
+    fi
     ui_kv "Concurrent cases" "$SUITE_MAX_PARALLEL"
     ui_kv "Execution" "$([ "$DIST_ENABLED" -eq 1 ] && printf 'distributed' || printf 'local')"
+    if [ "$DIST_ENABLED" -eq 0 ]; then
+        ui_kv "Available cores" "${SUITE_AVAILABLE_CORES:-?}"
+        ui_kv "Safe ranks" "${SUITE_LOCAL_SAFE_RANKS:-?}"
+    fi
     if [ "$DIST_ENABLED" -eq 1 ]; then
         ui_kv "Worker runtime" "$DIST_RUNTIME"
         if [ "$DIST_RUNTIME" == "container" ]; then
@@ -1624,6 +1784,22 @@ suite_run() {
         fi
     fi
     distributed_print_plan
+    if [ "$SUITE_MIN_PROCESSORS" -ne "$SUITE_MAX_PROCESSORS" ]; then
+        ui_section "Tag processors"
+        for tag in "${SUITE_TAGS[@]}"; do
+            printf '  %-24s %s\n' "$tag" "${SUITE_TAG_PROCESSORS[$tag]:-?}"
+        done
+    fi
+    if [ "${SUITE_AFFINITY_ENABLED:-0}" -eq 1 ]; then
+        ui_section "Tag affinity"
+        for tag in "${SUITE_TAGS[@]}"; do
+            value=${SUITE_TAG_ALLOWED[$tag]:-}
+            [ -z "$value" ] && value="all nodes"
+            [ "$value" == "__ALL__" ] && value="all nodes"
+            printf '  %-24s %s\n' "$tag" "$value"
+        done
+        ui_kv "Affinity fallback" "$([ "${SUITE_AFFINITY_FALLBACK:-1}" -eq 1 ] && echo yes || echo 'no (strict)')"
+    fi
     if [ ${#SUITE_Q_CASE[@]} -gt 0 ]; then
         ui_kv "First case" "${SUITE_Q_CASE[0]}"
         ui_kv "Last case" "${SUITE_Q_CASE[$((${#SUITE_Q_CASE[@]} - 1))]}"

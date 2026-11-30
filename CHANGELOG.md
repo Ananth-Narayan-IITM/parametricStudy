@@ -63,6 +63,19 @@
   only the current suite's containers and job directory when another suite
   shares the temp root, and only removes its own containers when foreign
   workers are running.
+- `cores auto` now resolves to **physical** cores (unique socket/core pairs
+  from `lscpu`, clamped by CPU affinity and cgroup quota) instead of `nproc`.
+  The safe rank budget is `floor(cores * utilizationTarget)` (default 0.9), so
+  the scheduler no longer fills every hyperthread.
+- Tags may use different `processors` values.  The scheduler tracks active
+  ranks per node instead of case slots, and the suite plan shows the per-tag
+  rank counts.
+- Added positional `system/tagNodes.conf` for tag placement: line N maps to the
+  Nth `tagCases` entry, node names only, `all` for every node.  The scheduler
+  tries preferred nodes first and overflows to any node with capacity when
+  `tagAffinityFallback true` (default), keeping the cluster work-conserving.
+- The Nodes table now shows budget cores, physical cores, safe ranks, free
+  CPUs, and active ranks; capacity messages report ranks and safe targets.
 - Fixed the load-guard message: it now appears only when a free slot exists but
   the node has fewer than `processors + nodeLoadMargin` free cores, and it
   reports free cores instead of busy cores.  Saturated slots no longer produce

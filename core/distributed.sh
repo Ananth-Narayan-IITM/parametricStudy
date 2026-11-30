@@ -20,6 +20,7 @@ DIST_LOAD_GUARD=1
 DIST_LOAD_MARGIN=0
 DIST_LOAD_INTERVAL=5
 DIST_LAST_CAPACITY_MSG=0
+DIST_UTILIZATION_TARGET=0.9
 
 DIST_RUNTIME="openfoam"
 DIST_CONTAINER_IMAGE=""
@@ -38,7 +39,6 @@ DIST_CONTAINER_PREFIX="parametric"
 declare -gA DIST_NODE_TRANSPORT=()
 declare -gA DIST_NODE_RANK=()
 declare -gA DIST_NODE_CORES=()
-declare -gA DIST_NODE_SLOTS=()
 declare -gA DIST_NODE_ACTIVE=()
 declare -gA DIST_NODE_ONLINE=()
 declare -gA DIST_NODE_TEMP=()
@@ -53,7 +53,14 @@ declare -gA DIST_NODE_CONTAINER=()
 declare -gA DIST_NODE_GID=()
 declare -gA DIST_NODE_FREE=()
 declare -gA DIST_NODE_NPROC=()
-declare -gA DIST_NODE_READY=()
+declare -gA DIST_NODE_PHYS=()
+declare -gA DIST_NODE_EFFECTIVE=()
+declare -gA DIST_NODE_SOCKETS=()
+declare -gA DIST_NODE_SAFE_RANKS=()
+declare -gA DIST_NODE_ACTIVE_RANKS=()
+declare -gA DIST_JOB_PROCESSORS=()
+DIST_PICKED_NODE=""
+DIST_PICKED_OVERFLOW=0
 declare -gA DIST_NODE_CPU_IDLE=()
 declare -gA DIST_NODE_CPU_TOTAL=()
 declare -gA DIST_NODE_CPU_TS=()
@@ -227,30 +234,29 @@ distributed_node_free_cores() {
 
 distributed_node_has_capacity() {
     local node=$1
-    local free
+    local processors=${2:-${SUITE_MIN_PROCESSORS:-1}}
+    local free cores safe active limit
+
+    [ "${DIST_NODE_ONLINE[$node]:-0}" -eq 1 ] || return 1
+
+    cores=${DIST_NODE_CORES[$node]:-0}
+    [ "$cores" -ge "$processors" ] || return 1
+
+    active=${DIST_NODE_ACTIVE_RANKS[$node]:-0}
+    safe=${DIST_NODE_SAFE_RANKS[$node]:-$cores}
+    limit=$safe
+    [ "$limit" -lt "$processors" ] && limit=$processors
+    [ $((active + processors)) -le "$limit" ] || return 1
+
     [ "${DIST_LOAD_GUARD:-1}" -eq 1 ] || return 0
     free=$(distributed_node_free_cores "$node")
-    awk -v f="$free" -v p="${SUITE_PROCESSORS:-1}" -v m="${DIST_LOAD_MARGIN:-0}" \
+    awk -v f="$free" -v p="$processors" -v m="${DIST_LOAD_MARGIN:-0}" \
         'BEGIN { exit !(f >= p + m) }'
 }
 
-distributed_refresh_capacity() {
-    local node
-    [ "${DIST_LOAD_GUARD:-1}" -eq 1 ] || return 0
-    for node in "${DIST_RANK_ORDER[@]}"; do
-        [ "${DIST_NODE_ONLINE[$node]:-0}" -eq 1 ] || continue
-        if [ "${DIST_NODE_ACTIVE[$node]:-0}" -ge "${DIST_NODE_SLOTS[$node]:-0}" ]; then
-            DIST_NODE_READY[$node]=0
-        elif distributed_node_has_capacity "$node"; then
-            DIST_NODE_READY[$node]=1
-        else
-            DIST_NODE_READY[$node]=0
-        fi
-    done
-}
-
 distributed_report_capacity_wait() {
-    local now node free used parts=""
+    local need=${1:-${SUITE_MIN_PROCESSORS:-1}}
+    local now node free parts=""
     now=$(date +%s)
     [ $((now - ${DIST_LAST_CAPACITY_MSG:-0})) -ge 10 ] || return 0
     DIST_LAST_CAPACITY_MSG=$now
@@ -258,13 +264,9 @@ distributed_report_capacity_wait() {
     for node in "${DIST_RANK_ORDER[@]}"; do
         [ "${DIST_NODE_ONLINE[$node]:-0}" -eq 1 ] || continue
         free=$(distributed_node_free_cores "$node")
-        parts+="${parts:+, }$node free ${free}/${DIST_NODE_NPROC[$node]:-${DIST_NODE_CORES[$node]}}"
+        parts+="${parts:+, }$node free ${free}/${DIST_NODE_NPROC[$node]:-${DIST_NODE_CORES[$node]}} ranks ${DIST_NODE_ACTIVE_RANKS[$node]:-0} (safe ${DIST_NODE_SAFE_RANKS[$node]:-?})"
     done
-    ui_info "Waiting for free cores (${SUITE_PROCESSORS:-1} per case): ${parts:-no node}"
-}
-
-distributed_node_slots() {
-    printf '%s' "${DIST_NODE_SLOTS[$1]:-0}"
+    ui_info "Waiting for capacity (${need} ranks): ${parts:-no node}"
 }
 
 distributed_container_path() {
@@ -298,13 +300,28 @@ distributed_preflight_node() {
     local home="" detectedCores="" host="" hostUser="" hostIp="" ipLine=""
     local source="" mount="$DIST_CONTAINER_MOUNT" containerTemp="" relative=""
     local gid="" containerName=""
+    local coreOut="" coreEff="" corePhys="" coreSocks="" coreCps="" logicalDetected=""
 
     if [ "$transport" == "local" ]; then
         host=$(hostname 2>/dev/null || printf 'local')
         hostUser=$(id -un 2>/dev/null || printf '%s' "${USER:-unknown}")
         hostIp=$(hostname -I 2>/dev/null | awk '{print $1}')
-        DIST_NODE_NPROC[$node]=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
-        [ "$cores" == "auto" ] && cores=${DIST_NODE_NPROC[$node]}
+
+        coreOut=$(parametric_detect_cores 2>/dev/null)
+        if [ -n "$coreOut" ]; then
+            read -r coreEff corePhys coreSocks coreCps logicalDetected <<< "$coreOut"
+        fi
+        : "${coreEff:=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
+        : "${corePhys:=$coreEff}"
+        : "${coreSocks:=1}"
+        : "${coreCps:=$coreEff}"
+        : "${logicalDetected:=$coreEff}"
+
+        DIST_NODE_NPROC[$node]=$logicalDetected
+        DIST_NODE_PHYS[$node]=$corePhys
+        DIST_NODE_EFFECTIVE[$node]=$coreEff
+        DIST_NODE_SOCKETS[$node]=$coreSocks
+        [ "$cores" == "auto" ] && cores=$coreEff
         # Local workers always run under the case directory, so tempRoot is
         # informational for the local node.  Report the real location instead
         # of creating an unused ~/.parametricStudy.
@@ -367,8 +384,21 @@ distributed_preflight_node() {
             return 1
         fi
 
-        DIST_NODE_NPROC[$node]=$detectedCores
-        [ "$cores" == "auto" ] && cores=$detectedCores
+        coreOut=$(parametric_cores_script | distributed_ssh "$node" 'sh -s' 2>/dev/null)
+        if [ -n "$coreOut" ]; then
+            read -r coreEff corePhys coreSocks coreCps logicalDetected <<< "$(parametric_parse_cores "$coreOut")"
+        fi
+        : "${coreEff:=$detectedCores}"
+        : "${corePhys:=$detectedCores}"
+        : "${coreSocks:=1}"
+        : "${coreCps:=$detectedCores}"
+        : "${logicalDetected:=$detectedCores}"
+
+        DIST_NODE_NPROC[$node]=$logicalDetected
+        DIST_NODE_PHYS[$node]=$corePhys
+        DIST_NODE_EFFECTIVE[$node]=$coreEff
+        DIST_NODE_SOCKETS[$node]=$coreSocks
+        [ "$cores" == "auto" ] && cores=$coreEff
 
         if [ "$DIST_RUNTIME" == "container" ]; then
             if ! distributed_ssh "$node" 'command -v docker >/dev/null 2>&1 && command -v tar >/dev/null 2>&1' >/dev/null 2>&1; then
@@ -485,8 +515,8 @@ distributed_preflight_node() {
         return 1
     fi
 
-    if [ "$cores" -lt "${SUITE_PROCESSORS:-1}" ]; then
-        ui_error "Node $node: cores ($cores) is less than processors per case (${SUITE_PROCESSORS:-1})"
+    if [ "$cores" -lt "${SUITE_MIN_PROCESSORS:-1}" ]; then
+        ui_error "Node $node: cores ($cores) is less than the smallest tag processors (${SUITE_MIN_PROCESSORS:-1})"
         return 1
     fi
 
@@ -500,8 +530,9 @@ distributed_preflight_node() {
     DIST_NODE_CONTAINER_TEMP[$node]=$containerTemp
     DIST_NODE_CONTAINER[$node]=$containerName
     DIST_NODE_GID[$node]=$gid
-    DIST_NODE_SLOTS[$node]=$((cores / ${SUITE_PROCESSORS:-1}))
+    DIST_NODE_SAFE_RANKS[$node]=$(parametric_safe_ranks "$cores" "$DIST_UTILIZATION_TARGET")
     DIST_NODE_ACTIVE[$node]=0
+    DIST_NODE_ACTIVE_RANKS[$node]=0
     DIST_NODE_ONLINE[$node]=1
 }
 
@@ -518,6 +549,7 @@ distributed_init() {
 
     DIST_ENABLED=1
     distributed_load_runtime_config || return 1
+    DIST_UTILIZATION_TARGET=$(parametric_read_utilization)
 
     value=$(foamDictionary "$CASE_DIR/system/paramDict" -entry nodeLoadGuard -value 2>/dev/null | tr -d '"[:space:]')
     if [ -n "$value" ] && ! is_true "$value"; then
@@ -548,7 +580,6 @@ distributed_init() {
     DIST_NODE_TRANSPORT=()
     DIST_NODE_RANK=()
     DIST_NODE_CORES=()
-    DIST_NODE_SLOTS=()
     DIST_NODE_ACTIVE=()
     DIST_NODE_ONLINE=()
     DIST_NODE_TEMP=()
@@ -563,7 +594,12 @@ distributed_init() {
     DIST_NODE_GID=()
     DIST_NODE_FREE=()
     DIST_NODE_NPROC=()
-    DIST_NODE_READY=()
+    DIST_NODE_PHYS=()
+    DIST_NODE_EFFECTIVE=()
+    DIST_NODE_SOCKETS=()
+    DIST_NODE_SAFE_RANKS=()
+    DIST_NODE_ACTIVE_RANKS=()
+    DIST_JOB_PROCESSORS=()
     DIST_NODE_CPU_IDLE=()
     DIST_NODE_CPU_TOTAL=()
     DIST_NODE_CPU_TS=()
@@ -630,17 +666,35 @@ distributed_init() {
         done | sort -n -k1,1 -k2,2 | cut -f2
     )
 
+    local slots minP=${SUITE_MIN_PROCESSORS:-1}
+    [ "$minP" -lt 1 ] && minP=1
+
     for name in "${DIST_RANK_ORDER[@]}"; do
         distributed_preflight_node "$name" || return 1
-        total=$((total + ${DIST_NODE_SLOTS[$name]}))
+        slots=$(( ${DIST_NODE_SAFE_RANKS[$name]} / minP ))
+        [ "$slots" -lt 1 ] && slots=1
+        total=$((total + slots))
         DIST_NODE_FREE[$name]=$(distributed_node_free_cores "$name")
-        if awk -v f="${DIST_NODE_FREE[$name]}" -v p="${SUITE_PROCESSORS:-1}" \
+        if awk -v f="${DIST_NODE_FREE[$name]}" -v p="$minP" \
             'BEGIN { exit !(f < p) }'; then
             ui_warn "Node $name: only ${DIST_NODE_FREE[$name]} free core(s); cases will wait for capacity"
         fi
     done
 
     DIST_TOTAL_SLOTS=$total
+
+    local tag2 p2 capable
+    for tag2 in "${SUITE_TAGS[@]}"; do
+        p2=$(suite_tag_processors_of "$tag2")
+        capable=0
+        for name in "${DIST_RANK_ORDER[@]}"; do
+            [ "${DIST_NODE_CORES[$name]}" -ge "$p2" ] && capable=1
+        done
+        if [ "$capable" -eq 0 ]; then
+            ui_error "Tag '$tag2' needs $p2 ranks but no node has that many cores"
+            return 1
+        fi
+    done
 
     maxCases=$(foamDictionary "$CASE_DIR/system/paramDict" -entry maxConcurrentCases -value 2>/dev/null | tr -d '[:space:]')
     if [ "$maxCases" == "auto" ] || [ -z "$maxCases" ]; then
@@ -671,14 +725,14 @@ distributed_print_plan() {
     [ "$DIST_ENABLED" -eq 1 ] || return 0
 
     ui_section "Nodes"
-    printf '  %-14s %-6s %-6s %-6s %-7s %-7s %s\n' \
-        "Node" "Rank" "Cores" "Slots" "Free" "Active" "Temp root"
+    printf '  %-14s %-6s %-6s %-6s %-6s %-7s %-7s %s\n' \
+        "Node" "Rank" "Cores" "Phys" "Safe" "FreeCPU" "Ranks" "Temp root"
 
     for node in "${DIST_RANK_ORDER[@]}"; do
-        printf '  %-14s %-6s %-6s %-6s %-7s %-7s %s\n' \
+        printf '  %-14s %-6s %-6s %-6s %-6s %-7s %-7s %s\n' \
             "$node" "${DIST_NODE_RANK[$node]}" "${DIST_NODE_CORES[$node]}" \
-            "${DIST_NODE_SLOTS[$node]}" "${DIST_NODE_FREE[$node]:-?}" \
-            "${DIST_NODE_ACTIVE[$node]:-0}" \
+            "${DIST_NODE_PHYS[$node]:-?}" "${DIST_NODE_SAFE_RANKS[$node]:-?}" \
+            "${DIST_NODE_FREE[$node]:-?}" "${DIST_NODE_ACTIVE_RANKS[$node]:-0}" \
             "${DIST_NODE_TEMP[$node]}"
     done
 }
@@ -1401,25 +1455,75 @@ distributed_remove_job() {
 }
 
 distributed_pick_node() {
-    local node active best="" bestActive=0 bestRank=0
+    local tag=$1
+    local processors=$2
+    local node best="" bestScore=0 bestRank=0 score safe
+    local allowed="__ALL__" pass
+    local -a first=()
+    local -a second=()
+    local -a candidates=()
 
-    for node in "${DIST_RANK_ORDER[@]}"; do
-        [ "${DIST_NODE_ONLINE[$node]:-0}" -eq 1 ] || continue
-        active=${DIST_NODE_ACTIVE[$node]:-0}
-        [ "$active" -lt "${DIST_NODE_SLOTS[$node]:-0}" ] || continue
-        [ "${DIST_NODE_READY[$node]:-1}" -eq 1 ] || continue
+    DIST_PICKED_NODE=""
+    DIST_PICKED_OVERFLOW=0
 
-        if [ -z "$best" ] || \
-           [ "$active" -lt "$bestActive" ] || \
-           { [ "$active" -eq "$bestActive" ] && [ "${DIST_NODE_RANK[$node]}" -lt "$bestRank" ]; }; then
-            best=$node
-            bestActive=$active
-            bestRank=${DIST_NODE_RANK[$node]}
+    if [ "${SUITE_AFFINITY_ENABLED:-0}" -eq 1 ]; then
+        allowed=${SUITE_TAG_ALLOWED[$tag]:-__ALL__}
+    fi
+
+    if [ "$allowed" == "__ALL__" ]; then
+        first=("${DIST_RANK_ORDER[@]}")
+    else
+        read -r -a first <<< "$allowed"
+        for node in "${DIST_RANK_ORDER[@]}"; do
+            case " $allowed " in
+                *" $node "*) ;;
+                *) second+=("$node") ;;
+            esac
+        done
+    fi
+
+    for pass in 1 2; do
+        if [ "$pass" -eq 2 ]; then
+            [ "${SUITE_AFFINITY_ENABLED:-0}" -eq 1 ] || break
+            [ "${SUITE_AFFINITY_FALLBACK:-1}" -eq 1 ] || break
+            [ ${#second[@]} -gt 0 ] || break
+        fi
+
+        if [ "$pass" -eq 1 ]; then
+            candidates=("${first[@]}")
+        else
+            candidates=("${second[@]}")
+        fi
+        [ ${#candidates[@]} -gt 0 ] || continue
+
+        best=""
+        bestScore=0
+        bestRank=0
+
+        for node in "${candidates[@]}"; do
+            [ "${DIST_NODE_ONLINE[$node]:-0}" -eq 1 ] || continue
+            distributed_node_has_capacity "$node" "$processors" || continue
+
+            safe=${DIST_NODE_SAFE_RANKS[$node]:-1}
+            [ "$safe" -lt 1 ] && safe=1
+            score=$(( ${DIST_NODE_ACTIVE_RANKS[$node]:-0} * 1000 / safe ))
+
+            if [ -z "$best" ] || [ "$score" -lt "$bestScore" ] || \
+               { [ "$score" -eq "$bestScore" ] && [ "${DIST_NODE_RANK[$node]}" -lt "$bestRank" ]; }; then
+                best=$node
+                bestScore=$score
+                bestRank=${DIST_NODE_RANK[$node]}
+            fi
+        done
+
+        if [ -n "$best" ]; then
+            DIST_PICKED_NODE=$best
+            [ "$pass" -eq 2 ] && DIST_PICKED_OVERFLOW=1
+            return 0
         fi
     done
 
-    [ -n "$best" ] || return 1
-    printf '%s' "$best"
+    return 1
 }
 
 distributed_mark_failed() {
@@ -1444,13 +1548,12 @@ distributed_mark_failed() {
 }
 
 distributed_run_queue() {
-    local i=0
     local total=${#SUITE_Q_TAG[@]}
-    local activeTotal=0
-    local node tag caseName values jobId job status details
-    local launched
-    local attempts
-    local nodeCount=${#DIST_RANK_ORDER[@]}
+    local i j idx
+    local activeTotal=0 pendingCount=$total
+    local node tag caseName values jobId job status details p overflow
+    local launchedAny anyOnline hasSpare maxParallel minP safe
+    local -a pending=()
 
     if [ "$DIST_ENABLED" -ne 1 ]; then
         return 1
@@ -1462,6 +1565,11 @@ distributed_run_queue() {
     DIST_JOB_CASE=()
     DIST_JOB_VALUES=()
     DIST_JOB_ROOT=()
+    DIST_JOB_PROCESSORS=()
+
+    for ((i=0;i<total;i++)); do
+        pending[i]=1
+    done
 
     if [ "${MODE:-}" == "--delete" ]; then
         distributed_cleanup_remote all
@@ -1486,84 +1594,76 @@ distributed_run_queue() {
         [ "${SUITE_INTERRUPTED:-0}" -eq 1 ] && return 130
     fi
 
-    while [ "$i" -lt "$total" ] || [ "$activeTotal" -gt 0 ]; do
+    maxParallel=${DIST_MAX_PARALLEL:-$total}
+    [ "$maxParallel" -lt 1 ] && maxParallel=$total
+    minP=${SUITE_MIN_PROCESSORS:-1}
+    [ "$minP" -lt 1 ] && minP=1
+
+    while [ "$pendingCount" -gt 0 ] || [ "$activeTotal" -gt 0 ]; do
         if [ "${SUITE_INTERRUPTED:-0}" -eq 1 ]; then
             break
         fi
 
-        local stopLaunch=0 anyOnline
-        while [ "$i" -lt "$total" ] && [ "$stopLaunch" -eq 0 ]; do
+        launchedAny=0
 
-            launched=0
-            attempts=0
+        while [ "$activeTotal" -lt "$maxParallel" ] && [ "$pendingCount" -gt 0 ]; do
 
-            while [ "$attempts" -lt "$nodeCount" ]; do
-                distributed_refresh_capacity
-                node=$(distributed_pick_node) || break
-                attempts=$((attempts + 1))
-                tag=${SUITE_Q_TAG[$i]}
-                caseName=${SUITE_Q_CASE[$i]}
-                values=${SUITE_Q_VALUES[$i]}
-                jobId="${DIST_SUITE_ID}-${caseName}"
-
-                if distributed_launch_case "$node" "$tag" "$caseName" "$values" "$jobId"; then
-                    DIST_ACTIVE[$jobId]=1
-                    DIST_JOB_NODE[$jobId]=$node
-                    DIST_JOB_TAG[$jobId]=$tag
-                    DIST_JOB_CASE[$jobId]=$caseName
-                    DIST_JOB_VALUES[$jobId]=$values
-                    DIST_JOB_ROOT[$jobId]=$JOB_ROOT
-                    DIST_NODE_ACTIVE[$node]=$(( ${DIST_NODE_ACTIVE[$node]:-0} + 1 ))
-                    activeTotal=$((activeTotal + 1))
-                    SUITE_CASE_NODE["$tag|$caseName"]=$node
-                    PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/$tag/parametricStatus" \
-                        status_set "$caseName" RUNNING "$(date +%s)" "" "" "" "" "$node"
-                    details=$(suite_case_parameters "$tag" "$values")
-                    read -r runCount queueCount <<< "$(suite_state_counts)"
-                    ui_info "Launching $tag/$caseName on $node${details:+  ($details)}  [running $runCount, queued $queueCount]"
-                    launched=1
+            idx=-1
+            for ((j=0;j<total;j++)); do
+                [ "${pending[$j]:-0}" -eq 1 ] || continue
+                tag=${SUITE_Q_TAG[$j]}
+                p=$(suite_tag_processors_of "$tag")
+                if distributed_pick_node "$tag" "$p"; then
+                    idx=$j
                     break
                 fi
-
-                DIST_NODE_ONLINE[$node]=0
-                ui_warn "Node $node failed to accept $tag/$caseName"
             done
+            [ "$idx" -lt 0 ] && break
 
-            if [ "$launched" -eq 0 ]; then
-                anyOnline=0
-                for node in "${DIST_RANK_ORDER[@]}"; do
-                    [ "${DIST_NODE_ONLINE[$node]:-0}" -eq 1 ] && anyOnline=1
-                done
+            tag=${SUITE_Q_TAG[$idx]}
+            caseName=${SUITE_Q_CASE[$idx]}
+            values=${SUITE_Q_VALUES[$idx]}
+            p=$(suite_tag_processors_of "$tag")
+            node=$DIST_PICKED_NODE
+            jobId="${DIST_SUITE_ID}-${caseName}"
 
-                if [ "$anyOnline" -eq 0 ]; then
-                    tag=${SUITE_Q_TAG[$i]}
-                    caseName=${SUITE_Q_CASE[$i]}
-                    values=${SUITE_Q_VALUES[$i]}
-                    distributed_mark_failed "$tag" "$caseName" "-" \
-                        "no online node accepted the job" "$values"
-                    i=$((i + 1))
-                    continue
-                fi
+            overflow=""
+            [ "${DIST_PICKED_OVERFLOW:-0}" -eq 1 ] && overflow=" (overflow)"
 
-                # Online nodes exist.  Only report load when a free slot
-                # exists but the node has too few free cores; if every slot
-                # is simply occupied, the queue is working normally.
-                slotFree=0
-                for node in "${DIST_RANK_ORDER[@]}"; do
-                    [ "${DIST_NODE_ONLINE[$node]:-0}" -eq 1 ] || continue
-                    if [ "${DIST_NODE_ACTIVE[$node]:-0}" -lt "${DIST_NODE_SLOTS[$node]:-0}" ]; then
-                        slotFree=1
-                        break
-                    fi
-                done
-                if [ "$slotFree" -eq 1 ] && [ "${DIST_LOAD_GUARD:-1}" -eq 1 ]; then
-                    distributed_report_capacity_wait
-                fi
-                stopLaunch=1
-                break
+            if distributed_launch_case "$node" "$tag" "$caseName" "$values" "$jobId"; then
+                DIST_ACTIVE[$jobId]=1
+                DIST_JOB_NODE[$jobId]=$node
+                DIST_JOB_TAG[$jobId]=$tag
+                DIST_JOB_CASE[$jobId]=$caseName
+                DIST_JOB_VALUES[$jobId]=$values
+                DIST_JOB_ROOT[$jobId]=$JOB_ROOT
+                DIST_JOB_PROCESSORS[$jobId]=$p
+                DIST_NODE_ACTIVE[$node]=$(( ${DIST_NODE_ACTIVE[$node]:-0} + 1 ))
+                DIST_NODE_ACTIVE_RANKS[$node]=$(( ${DIST_NODE_ACTIVE_RANKS[$node]:-0} + p ))
+                activeTotal=$((activeTotal + 1))
+
+                pending[$idx]=0
+                pendingCount=$((pendingCount - 1))
+                SUITE_CASE_NODE["$tag|$caseName"]=$node
+
+                PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/$tag/parametricStatus" \
+                    status_set "$caseName" RUNNING "$(date +%s)" "" "" "" "" "$node"
+
+                details=$(suite_case_parameters "$tag" "$values")
+                read -r runCount queueCount <<< "$(suite_state_counts)"
+                ui_info "Launching $tag/$caseName on $node${overflow}${details:+  ($details)}  ($p ranks)  [running $runCount, queued $queueCount]"
+                launchedAny=1
+                continue
             fi
 
-            i=$((i + 1))
+            DIST_NODE_ONLINE[$node]=0
+            ui_warn "Node $node failed to accept $tag/$caseName"
+
+            anyOnline=0
+            for node in "${DIST_RANK_ORDER[@]}"; do
+                [ "${DIST_NODE_ONLINE[$node]:-0}" -eq 1 ] && anyOnline=1
+            done
+            [ "$anyOnline" -eq 0 ] && break
         done
 
         for job in "${!DIST_ACTIVE[@]}"; do
@@ -1586,6 +1686,8 @@ distributed_run_queue() {
                     unset 'DIST_ACTIVE[$job]'
                     activeTotal=$((activeTotal - 1))
                     DIST_NODE_ACTIVE[$node]=$(( ${DIST_NODE_ACTIVE[$node]:-1} - 1 ))
+                    DIST_NODE_ACTIVE_RANKS[$node]=$(( ${DIST_NODE_ACTIVE_RANKS[$node]:-0} - ${DIST_JOB_PROCESSORS[$job]:-0} ))
+                    unset 'DIST_JOB_PROCESSORS[$job]'
                     ;;
                 failed)
                     distributed_pull_failure "$node" "${DIST_JOB_ROOT[$job]}" \
@@ -1595,6 +1697,8 @@ distributed_run_queue() {
                     unset 'DIST_ACTIVE[$job]'
                     activeTotal=$((activeTotal - 1))
                     DIST_NODE_ACTIVE[$node]=$(( ${DIST_NODE_ACTIVE[$node]:-1} - 1 ))
+                    DIST_NODE_ACTIVE_RANKS[$node]=$(( ${DIST_NODE_ACTIVE_RANKS[$node]:-0} - ${DIST_JOB_PROCESSORS[$job]:-0} ))
+                    unset 'DIST_JOB_PROCESSORS[$job]'
                     ;;
                 unreachable)
                     DIST_NODE_ONLINE[$node]=0
@@ -1603,6 +1707,8 @@ distributed_run_queue() {
                     unset 'DIST_ACTIVE[$job]'
                     activeTotal=$((activeTotal - 1))
                     DIST_NODE_ACTIVE[$node]=$(( ${DIST_NODE_ACTIVE[$node]:-1} - 1 ))
+                    DIST_NODE_ACTIVE_RANKS[$node]=$(( ${DIST_NODE_ACTIVE_RANKS[$node]:-0} - ${DIST_JOB_PROCESSORS[$job]:-0} ))
+                    unset 'DIST_JOB_PROCESSORS[$job]'
                     ;;
                 missing)
                     distributed_pull_failure "$node" "${DIST_JOB_ROOT[$job]}" \
@@ -1612,11 +1718,46 @@ distributed_run_queue() {
                     unset 'DIST_ACTIVE[$job]'
                     activeTotal=$((activeTotal - 1))
                     DIST_NODE_ACTIVE[$node]=$(( ${DIST_NODE_ACTIVE[$node]:-1} - 1 ))
+                    DIST_NODE_ACTIVE_RANKS[$node]=$(( ${DIST_NODE_ACTIVE_RANKS[$node]:-0} - ${DIST_JOB_PROCESSORS[$job]:-0} ))
+                    unset 'DIST_JOB_PROCESSORS[$job]'
                     ;;
             esac
         done
 
-        if [ "$activeTotal" -gt 0 ] || [ "$i" -lt "$total" ]; then
+        if [ "$launchedAny" -eq 0 ] && [ "$pendingCount" -gt 0 ]; then
+            anyOnline=0
+            hasSpare=0
+            for node in "${DIST_RANK_ORDER[@]}"; do
+                [ "${DIST_NODE_ONLINE[$node]:-0}" -eq 1 ] || continue
+                anyOnline=1
+                safe=${DIST_NODE_SAFE_RANKS[$node]:-0}
+                [ "$safe" -lt 1 ] && safe=1
+                if [ $(( ${DIST_NODE_ACTIVE_RANKS[$node]:-0} + minP )) -le "$safe" ]; then
+                    hasSpare=1
+                fi
+            done
+
+            if [ "$anyOnline" -eq 0 ]; then
+                for ((j=0;j<total;j++)); do
+                    [ "${pending[$j]:-0}" -eq 1 ] || continue
+                    distributed_mark_failed "${SUITE_Q_TAG[$j]}" "${SUITE_Q_CASE[$j]}" \
+                        "-" "no online node accepted the job" "${SUITE_Q_VALUES[$j]}"
+                done
+                pendingCount=0
+                break
+            fi
+
+            if [ "$hasSpare" -eq 1 ]; then
+                for ((j=0;j<total;j++)); do
+                    [ "${pending[$j]:-0}" -eq 1 ] || continue
+                    p=$(suite_tag_processors_of "${SUITE_Q_TAG[$j]}")
+                    break
+                done
+                distributed_report_capacity_wait "$p"
+            fi
+        fi
+
+        if [ "$pendingCount" -gt 0 ] || [ "$activeTotal" -gt 0 ]; then
             sleep 1
         fi
     done
@@ -1632,9 +1773,9 @@ distributed_run_queue() {
     rmdir "$SUITE_ROOT/pull" 2>/dev/null || true
 
     if [ "$DIST_RUNTIME" == "container" ]; then
-        local failures=0 idx caseState
-        for ((idx=0;idx<total;idx++)); do
-            caseState=$(suite_case_state "${SUITE_Q_TAG[$idx]}" "${SUITE_Q_CASE[$idx]}")
+        local failures=0 idx2 caseState
+        for ((idx2=0;idx2<total;idx2++)); do
+            caseState=$(suite_case_state "${SUITE_Q_TAG[$idx2]}" "${SUITE_Q_CASE[$idx2]}")
             [ "$caseState" == "FAILED" ] && failures=$((failures + 1))
         done
 
