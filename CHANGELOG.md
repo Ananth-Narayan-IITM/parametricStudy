@@ -80,6 +80,11 @@
   reconstructed for all written times (`reconstructPar -time '0:' -noZero
   -newTimes`) before archiving, so every numbered transient folder is kept under
   `parametricStudy/<case>/`.  `no` preserves the existing archive behaviour.
+- Added `--rerun-unfinished` (alias `--resume`) for tagged suites.  It scans the
+  case index and reruns every case that is not `DONE` with an archive and a
+  parameter-table row, reusing the original case names and numbers.  `--dry-run`,
+  `--yes`, and `--tag` are supported; missing case matrices are reported instead
+  of rerunning with the wrong parameters.
 - Fixed the load-guard message: it now appears only when a free slot exists but
   the node has fewer than `processors + nodeLoadMargin` free cores, and it
   reports free cores instead of busy cores.  Saturated slots no longer produce

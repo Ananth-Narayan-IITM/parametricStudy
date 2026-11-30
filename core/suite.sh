@@ -2355,35 +2355,211 @@ suite_seed_tag_matrix() {
     fi
 }
 
-suite_rerun() {
+suite_rerun_cases() {
     local query line tag caseName
-    suite_lock || return 1
-    trap 'suite_unlock' EXIT
+    local rc=0
+
     for query in "$@"; do
-        line=$(suite_resolve_case "$query") || {
+        if ! line=$(suite_resolve_case "$query"); then
             ui_error "Case not found or ambiguous: $query"
-            suite_unlock
-            return 1
-        }
+            rc=1
+            continue
+        fi
         IFS=$'\t' read -r tag caseName <<< "$line"
 
         if [ ! -d "$CASE_DIR/tags/$tag/parametricStudy/$caseName" ] && \
            [ -d "$CASE_DIR/parametricStudy/$caseName" ]; then
             if ! suite_seed_tag_matrix "$tag" "$caseName"; then
                 ui_error "Cannot prepare tag $tag for rerunning merged case $caseName"
-                suite_unlock
-                return 1
+                rc=1
+                continue
             fi
         fi
 
-        PARAMETRIC_TAG="$tag" "$(suite_engine)" "$CASE_DIR/tags/$tag" --rerun "$caseName" || {
-            suite_unlock
-            return 1
-        }
+        if ! PARAMETRIC_TAG="$tag" "$(suite_engine)" "$CASE_DIR/tags/$tag" --rerun "$caseName"; then
+            ui_error "Rerun failed for $tag/$caseName"
+            rc=1
+        fi
     done
+
+    return "$rc"
+}
+
+suite_rerun() {
+    local rc
+
+    suite_lock || return 1
+    trap 'suite_unlock' EXIT
+
+    suite_rerun_cases "$@"
+    rc=$?
+
     suite_unlock
     trap - EXIT
-    return 0
+    return "$rc"
+}
+
+# A case is complete only when the state says DONE, its archive exists, and a
+# row exists in the tag or merged parameter table.
+suite_case_complete() {
+    local tag=$1
+    local caseName=$2
+    local state
+
+    state=$(suite_case_state "$tag" "$caseName")
+    [ -n "$state" ] || state=QUEUED
+    [ "$state" == "DONE" ] || return 1
+
+    if [ ! -d "$CASE_DIR/tags/$tag/parametricStudy/$caseName" ] && \
+       [ ! -d "$CASE_DIR/parametricStudy/$caseName" ]; then
+        return 1
+    fi
+
+    if [ -f "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv" ] && \
+       grep -q "^$caseName," "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv"; then
+        return 0
+    fi
+    if [ -f "$CASE_DIR/paramDatabase/paramTable.csv" ] && \
+       grep -q "^$caseName," "$CASE_DIR/paramDatabase/paramTable.csv"; then
+        return 0
+    fi
+    return 1
+}
+
+suite_rerun_unfinished() {
+    local index tag caseName number state archive row matrix
+    local total=0 runnable=0 blocked=0
+    local -a rerunCases=()
+    local rc=0 answer mainMatrix
+
+    suite_lock || return 1
+    trap 'suite_unlock' EXIT
+
+    suite_load_timezone
+
+    if ! suite_read_tags; then
+        suite_unlock
+        return 1
+    fi
+    if ! suite_validate_tags; then
+        suite_unlock
+        return 1
+    fi
+
+    suite_rebuild_case_index
+    index="$SUITE_ROOT/caseIndex.csv"
+    if [ ! -f "$index" ]; then
+        ui_error "No case index found at $index"
+        suite_unlock
+        return 1
+    fi
+
+    mainMatrix="$CASE_DIR/paramDatabase/caseMatrix.csv"
+
+    ui_section "Unfinished cases"
+    printf '  %-24s %-14s %-6s %-9s %-8s %-4s %s\n' \
+        "Tag" "Case" "Number" "State" "Archive" "Row" "Matrix"
+
+    while IFS=, read -r tag caseName number <&3; do
+        [ "$tag" == "tag" ] && continue
+        [ -n "$tag" ] || continue
+        printf '%s\n' "${SUITE_TAGS[@]}" | grep -qx -- "$tag" || continue
+
+        if suite_case_complete "$tag" "$caseName"; then
+            continue
+        fi
+
+        total=$((total + 1))
+        state=$(suite_case_state "$tag" "$caseName")
+        [ -n "$state" ] || state=QUEUED
+
+        archive=no
+        if [ -d "$CASE_DIR/tags/$tag/parametricStudy/$caseName" ] || \
+           [ -d "$CASE_DIR/parametricStudy/$caseName" ]; then
+            archive=yes
+        fi
+
+        row=no
+        if [ -f "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv" ] && \
+           grep -q "^$caseName," "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv"; then
+            row=yes
+        elif [ -f "$CASE_DIR/paramDatabase/paramTable.csv" ] && \
+           grep -q "^$caseName," "$CASE_DIR/paramDatabase/paramTable.csv"; then
+            row=yes
+        fi
+
+        matrix=no
+        if [ -f "$CASE_DIR/tags/$tag/paramDatabase/caseMatrix.csv" ]; then
+            matrix=yes
+        elif [ -f "$mainMatrix" ] && grep -q "^$caseName," "$mainMatrix" && \
+             [ -d "$CASE_DIR/parametricStudy/$caseName" ]; then
+            matrix=seed
+        fi
+
+        printf '  %-24s %-14s %-6s %-9s %-8s %-4s %s\n' \
+            "$tag" "$caseName" "$number" "$state" "$archive" "$row" "$matrix"
+
+        if [ "$matrix" == "no" ]; then
+            blocked=$((blocked + 1))
+            continue
+        fi
+
+        rerunCases+=("$caseName")
+        runnable=$((runnable + 1))
+    done 3< "$index"
+
+    if [ "$total" -eq 0 ]; then
+        ui_ok "Nothing to rerun: every case is DONE with an archive and a table row"
+        suite_unlock
+        trap - EXIT
+        return 0
+    fi
+
+    ui_kv "Unfinished" "$total"
+    ui_kv "Runnable" "$runnable"
+    [ "$blocked" -gt 0 ] && ui_warn "$blocked case(s) cannot be rerun: missing case matrix (restore it from a backup)"
+
+    if [ "${DRY_RUN:-0}" -eq 1 ]; then
+        ui_info "Dry run; no cases were rerun"
+        suite_unlock
+        trap - EXIT
+        return 0
+    fi
+
+    if [ "$runnable" -eq 0 ]; then
+        ui_error "No unfinished case can be rerun"
+        suite_unlock
+        trap - EXIT
+        return 1
+    fi
+
+    if [ "${CLEAN_YES:-0}" -ne 1 ]; then
+        read -r -p "Rerun $runnable unfinished case(s)? [y/N] " answer
+        case "$answer" in
+            [yY]*) ;;
+            *) ui_info "Cancelled"; suite_unlock; trap - EXIT; return 0 ;;
+        esac
+    fi
+
+    suite_rerun_cases "${rerunCases[@]}"
+    rc=$?
+
+    if [ "$rc" -eq 0 ]; then
+        ui_ok "Rerun finished for $runnable case(s)"
+    else
+        ui_error "Some reruns failed; run --rerun-unfinished again to retry them"
+    fi
+
+    suite_rebuild_case_index
+    suite_write_cases_csv
+
+    if is_true "$(foamDictionary "$CASE_DIR/system/paramDict" -entry tagMerge -value 2>/dev/null | tr -d '[:space:]')"; then
+        ui_info "Run allParametric --merge-tags to update the main table"
+    fi
+
+    suite_unlock
+    trap - EXIT
+    return "$rc"
 }
 
 suite_case() {

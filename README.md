@@ -1374,6 +1374,57 @@ For existing studies without `caseMatrix.csv`, the engine tries to create it fro
 `paramTable.csv`. This works when every parameter name appears as a column in the
 old table.
 
+### Rerun only unfinished cases
+
+After an interruption, a master crash, or a node loss, use:
+
+```bash
+cd /path/to/case
+
+allParametric --rerun-unfinished --dry-run   # show the plan only
+allParametric --rerun-unfinished --yes       # rerun the listed cases
+# alias
+allParametric --resume --yes
+```
+
+A case is considered **complete** only when all three are true:
+
+1. its status is `DONE`;
+2. its archive exists (`tags/<tag>/parametricStudy/<case>` or the merged
+   `parametricStudy/<case>`);
+3. its row exists in the tag or merged `paramTable.csv`.
+
+Everything else is rerun: `FAILED`, `RUNNING` (stale after a master crash),
+`QUEUED`, and `DONE` cases whose archive or table row is missing.
+
+The plan prints one row per unfinished case with `State`, `Archive`, `Row`, and
+`Matrix`.  `Matrix` shows where the parameter values come from:
+
+- `yes` — the tag `caseMatrix.csv` exists;
+- `seed` — it can be rebuilt from the merged matrix and archive;
+- `no` — the matrix is missing.  Those cases are skipped and reported, because
+  rerunning them could assign the wrong parameters.  Restore the matrix from a
+  backup.
+
+Notes:
+
+- Reruns reuse the **same case names and numbers**; nothing is renumbered.
+- `--tag <name>` limits the scan to one tag; `--dry-run` and `--yes` work as
+  usual.
+- Reruns run on the master (sequential per case), not through the distributed
+  scheduler.
+- `--rerun-unfinished` requires `tag=true`; use `--rerun <case...>` for a
+  non-tagged study.
+- Do **not** use `-d`, `--append`, or `-x` before recovery.  `-d` deletes results
+  and status, `--append` creates new case numbers, and `-x` removes the state.
+- If the master was killed, stop any orphaned worker processes/containers before
+  rerunning, otherwise the old and new workers may both write the same case.
+- A `DONE` case with an archive but no table row was completed after a master
+  crash but never recorded; it is rerun for consistency.  For very long cases,
+  recover the archive/row manually if you want to avoid the duplicate work.
+- Reruns always start from time `0`.  OpenFOAM's `latestTime` resume remains a
+  manual procedure.
+
 ---
 
 ## 8. Console UI module

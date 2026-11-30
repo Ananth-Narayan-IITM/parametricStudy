@@ -50,6 +50,8 @@ Run modes:
 
 Case commands:
   -r, --rerun <case...>   Rerun cases from the base case
+      --rerun-unfinished  Rerun every case that is not DONE + archived + in the table
+      --resume            Alias for --rerun-unfinished
   -c, --case <caseName>   Show case details; follows the live log if running
   -D, --delete-cases <case...>
                           Delete selected cases and rebuild their databases
@@ -119,6 +121,8 @@ Examples:
   allParametric --delete
   allParametric /path/to/case --append
   allParametric --rerun h0R20v8 h0R20v9
+  allParametric --rerun-unfinished --dry-run
+  allParametric --rerun-unfinished --yes
   allParametric /path/to/case --rerun h0R20v8
   allParametric --case h0R20v8
   allParametric --delete-cases h0R20v4 h0R20v7 --dry-run
@@ -170,6 +174,9 @@ for arg in "$@"; do
     case "$arg" in
         rerun|--rerun|-r)
             COMMAND="rerun"
+            ;;
+        --rerun-unfinished|--resume)
+            COMMAND="rerun-unfinished"
             ;;
         --delete|-d)
             MODE="--delete"
@@ -467,6 +474,9 @@ if [ "$TAGGED_SUITE" -eq 1 ]; then
         rerun)
             suite_rerun "${RERUN_CASES[@]}" || exit 1
             ;;
+        rerun-unfinished)
+            suite_rerun_unfinished || exit 1
+            ;;
         case)
             suite_case "$CASE_QUERY" || exit 1
             ;;
@@ -482,6 +492,11 @@ if [ "$TAGGED_SUITE" -eq 1 ]; then
             ;;
     esac
     exit 0
+fi
+
+if [ "$COMMAND" == "rerun-unfinished" ]; then
+    ui_error "--rerun-unfinished requires a tagged suite (tag=true in system/paramDict)"
+    exit 1
 fi
 
 load_config
