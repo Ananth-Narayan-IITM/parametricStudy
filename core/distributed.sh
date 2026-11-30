@@ -1552,7 +1552,7 @@ distributed_run_queue() {
     local i j idx
     local activeTotal=0 pendingCount=$total
     local node tag caseName values jobId job status details p overflow
-    local launchedAny anyOnline hasSpare maxParallel minP safe
+    local launchedAny anyOnline hasSpare completedAny maxParallel minP safe
     local -a pending=()
 
     if [ "$DIST_ENABLED" -ne 1 ]; then
@@ -1605,6 +1605,7 @@ distributed_run_queue() {
         fi
 
         launchedAny=0
+        completedAny=0
 
         while [ "$activeTotal" -lt "$maxParallel" ] && [ "$pendingCount" -gt 0 ]; do
 
@@ -1683,6 +1684,7 @@ distributed_run_queue() {
                         distributed_mark_failed "$tag" "$caseName" "$node" \
                             "result pull failed" "$values"
                     fi
+                    completedAny=1
                     unset 'DIST_ACTIVE[$job]'
                     activeTotal=$((activeTotal - 1))
                     DIST_NODE_ACTIVE[$node]=$(( ${DIST_NODE_ACTIVE[$node]:-1} - 1 ))
@@ -1694,6 +1696,7 @@ distributed_run_queue() {
                         "$tag" "$caseName" "$job"
                     suite_report_case_result "$tag" "$caseName"
                     suite_update_tag_status "$tag" >/dev/null 2>&1 || true
+                    completedAny=1
                     unset 'DIST_ACTIVE[$job]'
                     activeTotal=$((activeTotal - 1))
                     DIST_NODE_ACTIVE[$node]=$(( ${DIST_NODE_ACTIVE[$node]:-1} - 1 ))
@@ -1704,6 +1707,7 @@ distributed_run_queue() {
                     DIST_NODE_ONLINE[$node]=0
                     distributed_mark_failed "$tag" "$caseName" "$node" \
                         "node unreachable" "$values"
+                    completedAny=1
                     unset 'DIST_ACTIVE[$job]'
                     activeTotal=$((activeTotal - 1))
                     DIST_NODE_ACTIVE[$node]=$(( ${DIST_NODE_ACTIVE[$node]:-1} - 1 ))
@@ -1715,6 +1719,7 @@ distributed_run_queue() {
                         "$tag" "$caseName" "$job"
                     distributed_mark_failed "$tag" "$caseName" "$node" \
                         "worker exited without PULL_COMPLETE" "$values"
+                    completedAny=1
                     unset 'DIST_ACTIVE[$job]'
                     activeTotal=$((activeTotal - 1))
                     DIST_NODE_ACTIVE[$node]=$(( ${DIST_NODE_ACTIVE[$node]:-1} - 1 ))
@@ -1724,7 +1729,7 @@ distributed_run_queue() {
             esac
         done
 
-        if [ "$launchedAny" -eq 0 ] && [ "$pendingCount" -gt 0 ]; then
+        if [ "$launchedAny" -eq 0 ] && [ "$pendingCount" -gt 0 ] && [ "$completedAny" -eq 0 ]; then
             anyOnline=0
             hasSpare=0
             for node in "${DIST_RANK_ORDER[@]}"; do

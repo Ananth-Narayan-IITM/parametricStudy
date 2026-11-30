@@ -167,6 +167,11 @@ fi
 
 cp "$NODES_FILE" "$WORK/system/nodes.conf" || exit 1
 
+# The harness may run with a different node set than the example's
+# tagNodes.conf.  Disable the positional affinity map here; affinity itself is
+# covered by the dedicated tests.
+rm -f "$WORK/system/tagNodes.conf"
+
 # Force distributed, merge, and one processor per case.
 set_dict_value() {
     local file=$1
