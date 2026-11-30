@@ -20,9 +20,11 @@ prefix      c0R6v;
 tag   true;
 tagCases (coarse fine);
 tagMerge false;
-distributed false; // true = use the node list below
+distributed true; // true = use the node list below
 nodesFile   system/nodes.conf;
-processors  8; // Parallel Processors per case
+tagNodesFile system/tagNodes.conf; // positional tag -> preferred nodes
+tagAffinityFallback true; // overflow when preferred nodes are full
+processors 8; // default for standalone runs; tags may override
 
 // PARALLEL SCREENING * * * * * * * * * * * * * * * *//
 
@@ -32,9 +34,11 @@ coreEffMin      0.8; // Minimum required parallel efficiency
 
 // PARALLEL EXECUTION * * * * * * * * * * * * * * * * * *//
 
-availableCores      24; // Total cores available on this machine
-maxConcurrentCases  2; // 'auto' or maximum number of cases to run at once
+availableCores auto; // auto = physical cores (affinity/quota clamped)
+maxConcurrentCases auto; // auto uses the rank capacity
+utilizationTarget 0.9; // safe ranks = floor(physical cores * target)
 continueFromPrevious false; // true = chain cases serially from previous result
+storeAllTime no; // yes = keep every numbered time dir in the archive
 logTimeZone         Asia/Kolkata; // time zone for human-readable logs (UTC, Europe/London, ...)
 
 // MESH FILES * * * * * * * * * * * * * * * * * * * *//
@@ -76,4 +80,7 @@ sets
     (20 100)
     (20 30)
 );
+
+
+
 

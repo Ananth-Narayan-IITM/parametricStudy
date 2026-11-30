@@ -94,6 +94,14 @@
   load guard, and `maxConcurrentCases`) instead of rerunning cases one by one on
   the master.  Only unfinished cases are queued; case numbers are preserved and
   affected tags are finalized/merged afterwards.
+  Added a complete CLI reference to the README and refreshed `--help`: run
+  modes, case commands, recovery, tagged-suite options, cleanup, an
+  availability matrix, workflows, paramDict keys that change CLI behaviour,
+  companion commands, and exit status.
+- Documented and finalized the example test cases for the current model:
+  `availableCores auto`, `utilizationTarget`, per-tag `processors`,
+  positional `system/tagNodes.conf`, `storeAllTime`, and
+  `--rerun-unfinished`.
 - Fixed the load-guard message: it now appears only when a free slot exists but
   the node has fewer than `processors + nodeLoadMargin` free cores, and it
   reports free cores instead of busy cores.  Saturated slots no longer produce

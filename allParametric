@@ -36,6 +36,7 @@ usage() {
 Usage:
   allParametric [caseDir] [options]
   allParametric [caseDir] --rerun <case1> <case2> ...
+  allParametric [caseDir] --rerun-unfinished [--dry-run] [--yes]
   allParametric [caseDir] --case <caseName>
   allParametric [caseDir] --delete-cases <case1> <case2> ...
   allParametric [caseDir] --reset-sequence
@@ -50,17 +51,21 @@ Run modes:
 
 Case commands:
   -r, --rerun <case...>   Rerun cases from the base case
-      --rerun-unfinished  Rerun unfinished cases through the normal scheduler
-      --resume            Alias for --rerun-unfinished
   -c, --case <caseName>   Show case details; follows the live log if running
   -D, --delete-cases <case...>
                           Delete selected cases and rebuild their databases
   -R, --reset-sequence    Recompute next case from the highest existing case
-      --dry-run           Show the --delete-cases plan without changing files
+      --dry-run           Show the plan for --delete-cases or --rerun-unfinished
 
-Tagged suite:
-      --tag <name>        Limit tagged run/append/merge/clean to one tag
-      --tags "<list>"     Limit tagged run/append/merge/clean to several tags
+Recovery (tagged suites):
+      --rerun-unfinished  Rerun every case that is not DONE with an archive and a
+                          table row; uses the normal local/distributed scheduler
+      --resume            Alias for --rerun-unfinished
+                          Accepts --dry-run, --yes, --tag, --tags
+
+Tagged suite (requires tag=true in the main paramDict):
+      --tag <name>        Limit run/append/merge/clean/rerun-unfinished to one tag
+      --tags "<list>"     Limit to several tags
       --suite-status      Show tag status, suite summary, and case index
       --merge-tags        Copy tag results into the main parametricStudy/
                           and paramDatabase/, then remove tag result folders
@@ -92,7 +97,7 @@ Distributed suite:
       Per-tag processors (tags/<tag>/system/paramDict):
         processors 4;          // each tag may use a different rank count
 
-      Optional tag placement (system/tagNodes.conf, positional):
+      Optional tag placement (tagNodesFile, default system/tagNodes.conf):
         line 1 -> tagCases[0], line 2 -> tagCases[1], ...
         local pascal           // node names only
         all                    // every node
@@ -124,6 +129,7 @@ Examples:
   allParametric --rerun h0R20v8 h0R20v9
   allParametric --rerun-unfinished --dry-run
   allParametric --rerun-unfinished --yes
+  allParametric --rerun-unfinished --tag coarse --yes
   allParametric /path/to/case --rerun h0R20v8
   allParametric --case h0R20v8
   allParametric --delete-cases h0R20v4 h0R20v7 --dry-run

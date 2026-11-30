@@ -122,7 +122,7 @@ radiusFracContinuation = createContinuation(nContinuation,3.5,0.0,"linear",0,nCo
 daOptions = {
     "designSurfaces": ["topWall"],
     "solverName": "ehdFoam_b4R11",
-    "primalMinResTol": 1.0e-7,
+    "primalMinResTol": 1.0e-5,
     "primalMinResTolDiff": 1.0e2,
     "primalBC": {
         "useWallFunction": False,

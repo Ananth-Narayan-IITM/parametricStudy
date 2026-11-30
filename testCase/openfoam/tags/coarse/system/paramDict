@@ -17,7 +17,7 @@ FoamFile
 solver      ehdFoam_b2R4; // Solver name
 studyType   parametricStudy; //parametricStudy, gridIndependence
 prefix      c0R6v; // Folder prefix to store results
-processors  8; // Parallel Processors per case
+processors 4; // coarse mesh: 4 ranks per case
 
 // PARALLEL SCREENING * * * * * * * * * * * * * * * *//
 
@@ -27,9 +27,11 @@ coreEffMin      0.8; // Minimum required parallel efficiency
 
 // PARALLEL EXECUTION * * * * * * * * * * * * * * * * * *//
 
-availableCores      24; // Total cores available on this machine
-maxConcurrentCases  auto; // 'auto' or maximum number of cases to run at once
+availableCores auto; // auto = physical cores
+maxConcurrentCases auto;
+utilizationTarget 0.9;
 continueFromPrevious false; // true = chain cases serially from previous result
+storeAllTime no; // yes = keep every numbered time dir in the archive
 logTimeZone         Asia/Kolkata; // time zone for human-readable logs (UTC, Europe/London, ...)
 
 // MESH FILES * * * * * * * * * * * * * * * * * * * *//
@@ -69,4 +71,5 @@ sets
     (10 30)
     (20 30)
 );
+
 

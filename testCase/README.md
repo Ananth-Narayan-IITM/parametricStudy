@@ -21,6 +21,26 @@ It is configured for one local node by default.  Add SSH nodes in
 `testCase/openfoam/system/nodes.conf` and set `distributed true` in
 `testCase/openfoam/system/paramDict` for multi-node host execution.
 
+Both examples set `storeAllTime no`.  Set it to `yes` in the tag
+`system/paramDict` (and in the main one for standalone runs) to reconstruct and
+archive every written time directory.  This is useful for transient analysis;
+the case script's `writeControl`/`writeInterval` still decides which times are
+written.
+
+The example demonstrates the current capacity model:
+
+- `cores auto` means **physical** cores, not `nproc`; hyperthreads are not
+  counted as scheduling capacity.
+- `utilizationTarget 0.9` sets the safe rank budget to
+  `floor(physical cores * 0.9)`.
+- `availableCores auto` uses the same detector for the local scheduler.
+- the two tags use different rank counts: `coarse` = 4, `fine` = 8, read from
+  each tag's `system/paramDict`.
+- `system/tagNodes.conf` is **positional**: line 1 belongs to `coarse`, line 2
+  to `fine`.  Node names only; use `all` for every node.  With
+  `tagAffinityFallback true`, work overflows to any free node when the
+  preferred nodes are full.
+
 ## Container example
 
 `testCase/container` is a reduced DAFoam topology-optimization case based on
@@ -54,8 +74,14 @@ cd /home/dafoamuser/mount
 ./Allmake
 ```
 
-`testCase/container/system/nodes.conf` starts with only the local container node.
-Uncomment the `taylor` entry to add a remote container worker.
+`testCase/container/system/nodes.conf` starts with the local container node and
+`pascal` as a remote worker.  `cores auto` uses physical cores and the safe
+budget is 90 % of them.  The single tag `h0R20` uses 8 ranks; change the value in
+`testCase/container/tags/h0R20/system/paramDict` if the node is smaller.
+
+`testCase/container/system/tagNodes.conf` has one positional line for `h0R20`.
+It currently says `all`; replace it with node names to keep that tag on specific
+workers.
 
 The case uses the custom DAFoam solver `ehdFoam_b4R11` through `runScript.py`.
 That solver must exist after `./Allmake` inside the container.
@@ -78,3 +104,51 @@ For container workers:
 
 `testMultiNode` replaces the real solver with a short node-reporting run, so it
 does not test the production solver itself.
+
+## Recovering unfinished cases
+
+If a case was cancelled or a node disappeared, do not restart with `-d`.
+Instead:
+
+```bash
+./allParametric <case> --rerun-unfinished --dry-run
+./allParametric <case> --rerun-unfinished --yes
+```
+
+This reruns only cases that are not `DONE` with an archive and a table row,
+reusing their original case numbers and parameter values.  It builds a resume
+queue and uses the normal scheduler (parallel locally, or across the configured
+nodes), including per-tag `processors`, affinity, and the load guard.
+`--tag <name>` limits it to one tag.
+
+## Failure and scheduling checks
+
+These are the checks used while developing the scheduler.  Run them on a copy,
+not on a production case directory.
+
+```bash
+# 1. Abort: start, then Ctrl-C (or SIGTERM) while a case is running.
+#    No worker process trees or containers may remain.
+./allParametric <case> --delete --yes
+# press Ctrl-C after the first "Launching" line
+pgrep -af 'AllrunSimple|mpirun|python runScript'      # must be empty
+
+# 2. CPU guard: saturate the node, then start a case whose rank count no
+#    longer fits.  Expect "Waiting for capacity" and no launch.
+#    Free the node and rerun; the case must start.
+
+# 3. Solver failure: make one tag's AllrunSimple exit 1.
+#    The suite must mark that tag FAILED and keep the other tags running.
+#    Fix the script and rerun only the failed cases:
+./allParametric <case> --rerun c0R6v1 c0R6v2
+
+# 4. Positional affinity: a wrong line count must stop the suite and print
+#    the line -> tag mapping; an unknown node name must be rejected.
+
+# 5. Affinity fallback: map a tag to one node and run more cases than it can
+#    hold.  With tagAffinityFallback true, the extra cases must show
+#    "(overflow)" and use another node.
+```
+
+The `tagNodes.conf` file is positional.  If `tagCases` is reordered, reorder
+this file at the same time.

@@ -22,6 +22,7 @@ run locally or on multiple nodes through passwordless SSH.
 10. [Reproducing the changes](#10-reproducing-the-changes)
 11. [Notes](#11-notes)
 12. [Distributed and container troubleshooting](#12-distributed-and-container-troubleshooting)
+13. [CLI reference](#13-cli-reference)
 
 ---
 
@@ -3080,3 +3081,211 @@ ssh pascal 'ls -ld "$HOME/AM24D038/DAFoam/parametricStudy/.parametricWork"'
 ```
 
 ---
+---
+
+## 13. CLI reference
+
+Every option below is the one implemented by `allParametric --help`.  The first
+positional argument is the case directory; if it is omitted, the current
+directory is used.
+
+```bash
+allParametric [caseDir] [command or option ...]
+```
+
+Options are order-independent.  `--rerun` collects case names until the next
+option, so put the case list last or quote it.
+
+### 13.1 Run modes
+
+| Option | Meaning | Effect on existing results |
+|---|---|---|
+| `-b`, `--backup` | Default. Back up previous results, then run | moves `parametricStudy`, `paramDatabase`, `coreScalingLogs` to `[backupN]…` |
+| `-d`, `--delete` | Delete previous results, then run | removes main and tag results, databases, status, and renumbers from 1 |
+| `-a`, `--append` | Continue numbering after the highest existing case | keeps old results; creates new case numbers for the current parameter lists |
+
+`--append` is for adding a **new batch** of parameter combinations.  It is not a
+resume mechanism: it creates new case numbers instead of rerunning unfinished
+ones.
+
+### 13.2 Case commands
+
+| Option | Meaning | Tagged suite |
+|---|---|---|
+| `-r`, `--rerun <case...>` | Rerun named cases from the base case | yes; resolves `tag/case` or a unique case name |
+| `--rerun-unfinished`, `--resume` | Rerun every case that is not `DONE` + archived + tabled | yes; requires `tag=true` |
+| `-c`, `--case <caseName>` | Show archived/run details; follows the live log while running | yes |
+| `-D`, `--delete-cases <case...>` | Delete selected cases and rebuild the databases | yes |
+| `-R`, `--reset-sequence` | Recompute the next case number from existing results | yes |
+| `--dry-run` | Show the plan for `--delete-cases` or `--rerun-unfinished` | yes |
+
+#### `--rerun-unfinished` / `--resume`
+
+This is the recovery command after a cancellation, a master crash, or a node
+loss:
+
+```bash
+allParametric --rerun-unfinished --dry-run
+allParametric --rerun-unfinished --yes
+allParametric --resume --yes
+allParametric --rerun-unfinished --tag coarse --yes
+```
+
+A case is considered complete only when:
+
+1. status is `DONE`;
+2. its archive exists in the tag or merged result tree;
+3. its row exists in the tag or merged `paramTable.csv`.
+
+Everything else is queued again: `FAILED`, stale `RUNNING`, `QUEUED`, and
+`DONE` cases with a missing archive or table row.
+
+The command:
+
+- reads the parameter values from each tag's `caseMatrix.csv`;
+- preserves case names and numbers (only `suiteId` metadata changes);
+- runs the queue through the **normal scheduler** (local parallel or
+  distributed, with per-tag `processors`, tag affinity, load guard, and
+  `maxConcurrentCases`);
+- resets only the selected cases to `QUEUED`;
+- finalizes affected tags, rebuilds `summary.csv`/`cases.csv`, and merges tags
+  when `tagMerge` is enabled;
+- reports `Matrix no` and skips cases when the matrix is missing, rather than
+  rerunning them with wrong parameters.
+
+`--dry-run` exits before changing any status.  `--tag`/`--tags` limit the scan.
+
+Do not use `-d`, `--append`, or `-x` to recover: `-d` deletes results and
+status, `--append` creates new numbers, and `-x` removes the state.
+
+### 13.3 Tagged suite options
+
+These require `tag true;` in the main `system/paramDict`.
+
+| Option | Meaning |
+|---|---|
+| `--tag <name>` | Limit run/append/merge/clean/rerun-unfinished to one tag |
+| `--tags "<list>"` | Limit to several tags, e.g. `--tags "coarse fine"` |
+| `--suite-status` | Print tag status, suite summary, and the case index |
+| `--merge-tags` | Copy tag results into the main result tree and databases |
+
+### 13.4 Cleanup and safety
+
+| Option | Meaning |
+|---|---|
+| `-x`, `--clean` | Remove generated results.  In a suite it asks for whole-suite or per-tag scope; `--yes` chooses whole-suite |
+| `-y`, `--yes` | Assume yes for confirmations: whole-suite clean and `--rerun-unfinished` |
+| `-s`, `--save-on-failure` | Write partial databases and remove work directories after failures |
+| `-e`, `--export` | Add this `parametricStudy` directory to `PATH` in `~/.bashrc` |
+| `-h`, `--help` | Show the help text |
+
+`--clean` removes results; it does not resume anything.  `-x --yes` is the
+whole-suite cleanup and also removes `parametricSuite/`.
+
+### 13.5 Which options apply where
+
+| Option | Plain study | Tagged suite |
+|---|---|---|
+| `--backup`, `--delete`, `--append` | yes | yes |
+| `--rerun` | yes | yes |
+| `--rerun-unfinished` / `--resume` | no | yes |
+| `--case` | yes | yes |
+| `--delete-cases`, `--reset-sequence` | no | yes |
+| `--suite-status`, `--merge-tags` | no | yes |
+| `--tag`, `--tags` | no effect | yes |
+| `--clean`, `--yes`, `--save-on-failure` | yes | yes |
+| `--export`, `--help` | yes | yes |
+
+### 13.6 Common workflows
+
+First run:
+
+```bash
+allParametric /path/to/case --delete
+```
+
+Append a new parameter batch:
+
+```bash
+allParametric /path/to/case --append
+```
+
+Rerun one case after changing a script:
+
+```bash
+allParametric /path/to/case --rerun h0R20v8
+```
+
+Recover after a crash or a node loss:
+
+```bash
+cd /path/to/case
+allParametric --rerun-unfinished --dry-run
+allParametric --rerun-unfinished --yes
+```
+
+Tagged suite:
+
+```bash
+allParametric --tag coarse --delete
+allParametric --suite-status
+allParametric --merge-tags
+```
+
+Distributed:
+
+```bash
+# system/paramDict: distributed true; nodesFile system/nodes.conf;
+allParametric /path/to/case --delete
+```
+
+Container workers:
+
+```bash
+# system/paramDict: workerRuntime container; containerAllmake true; ...
+# run from inside daFoamContainer
+allParametric /path/to/case --delete
+```
+
+Clean:
+
+```bash
+allParametric /path/to/case --clean --yes
+```
+
+### 13.7 ParamDict keys that change CLI behaviour
+
+| Key | Effect |
+|---|---|
+| `tag`, `tagCases`, `tagMerge` | Enable suite mode; select tags; merge after runs |
+| `distributed`, `nodesFile` | Use the node scheduler |
+| `availableCores` | Local rank budget; `auto` detects physical cores |
+| `utilizationTarget` | Safe rank budget = `floor(cores × target)` |
+| `maxConcurrentCases` | Global case cap; `auto` follows capacity |
+| `nodeLoadGuard`, `nodeLoadMargin`, `nodeLoadInterval` | Runtime CPU admission control |
+| `tagNodesFile`, `tagAffinityFallback` | Positional tag placement and overflow |
+| `storeAllTime` | `yes` reconstructs and archives every written time |
+| `workerRuntime`, `container*` | Container worker execution |
+
+Detailed descriptions are in
+[section 3](#3-systemparamdict-reference),
+[section 6](#6-tagged-studies--suite-mode), and
+[section 12](#12-distributed-and-container-troubleshooting).
+
+### 13.8 Companion commands
+
+| Command | Purpose |
+|---|---|
+| `copyToNodes [caseDir] [--nodes-file FILE] [--yes] [--dry-run]` | Copy the engine and tag bases to worker temp roots (needs `rsync`) |
+| `testMultiNode [--nodes-file FILE] [--runtime openfoam\|container] [--case-source DIR] [--image IMG] [--no-allmake] [--keep]` | Throwaway multi-node verification |
+
+### 13.9 Exit status
+
+- `0`: the requested operation completed; for a suite, every tag is `DONE`.
+- `1`: an error, a failed case, or a failed tag finalization.
+- An interrupted queue exits non-zero; the CLI wrapper reports `1` even though
+  the internal suite return is `130`.
+
+Use `--suite-status` to inspect the recorded state and `--case <name>` to inspect
+one case without rerunning anything.
+
