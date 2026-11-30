@@ -101,6 +101,10 @@
 - Free-core totals are now scaled by the node's effective CPU capacity and
   clamped to its configured `cores` budget, so a container-quota node no longer
   reports more free CPUs than it can use.
+- Capacity-wait messages are now suppressed while the suite has active cases.
+  They appear only when the suite has nothing running and still cannot launch
+  (external load or another job/suite), and can be disabled with
+  `capacityWaitReport false`.
 - `Ctrl-C` now stops the scheduler fill loop immediately instead of launching
   another batch of cases before the interrupt is noticed.
   Added a complete CLI reference to the README and refreshed `--help`: run

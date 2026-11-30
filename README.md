@@ -213,6 +213,7 @@ utilizationTarget   0.9;              // safe rank budget = floor(physical * thi
 nodeLoadGuard       true;             // distributed: skip nodes without free cores
 nodeLoadMargin      0;                // extra free cores to keep per launch
 nodeLoadInterval    5;                // seconds between CPU samples per node
+capacityWaitReport  true;             // warn only when this suite has nothing running
 continueFromPrevious false;            // true = chain serially from previous result
 storeAllTime        no;               // yes = archive every numbered time dir
 logTimeZone          Asia/Kolkata;     // IST by default; UTC, Europe/London, ...
@@ -258,9 +259,12 @@ sets
   `[INFO] Waiting for capacity (8 ranks): local free 3.4/24 ranks 2 (safe 10)`.
   Free CPUs are measured across the whole node, independent of the `cores`
   budget.
-- The message appears only when there is spare rank capacity but the node is
-  loaded.  When all rank capacity is occupied by your own cases, the queue is
-  working normally and no message is printed.
+- The message appears only when this suite has **no active case** and a node
+  still cannot take the next case.  During normal saturation (your own cases
+  are running) the `[running n, queued m]` counters are enough and no warning
+  is printed.  This also makes the warning useful when a second job or suite is
+  using the nodes: the stalled suite reports it.
+- Set `capacityWaitReport false` to silence the warning completely.
 - Set `nodeLoadGuard false` only on dedicated machines.
 - The `Nodes` table shows budget cores, physical cores, safe ranks, free CPUs,
   and active ranks.

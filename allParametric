@@ -93,6 +93,7 @@ Distributed suite:
         nodeLoadGuard true;    // skip nodes without enough free cores
         nodeLoadMargin 0;      // extra cores to keep free per launch
         nodeLoadInterval 5;    // seconds between CPU samples
+        capacityWaitReport true; // warn only when this suite has nothing running
 
       Per-tag processors (tags/<tag>/system/paramDict):
         processors 4;          // each tag may use a different rank count
