@@ -218,20 +218,29 @@ distributed_sample_node_cpu() {
 
 distributed_node_free_cores() {
     local node=$1
-    local nproc=${DIST_NODE_NPROC[$1]:-${DIST_NODE_CORES[$1]:-0}}
+    local capacity=${DIST_NODE_EFFECTIVE[$1]:-${DIST_NODE_CORES[$1]:-0}}
+    local budget=${DIST_NODE_CORES[$1]:-$capacity}
     local idle total
 
+    [ "$capacity" -ge 1 ] 2>/dev/null || capacity=${DIST_NODE_NPROC[$1]:-1}
+    [ "$budget" -ge 1 ] 2>/dev/null || budget=$capacity
+
     if ! distributed_sample_node_cpu "$node"; then
-        printf '%s' "$nproc"
+        printf '%s' "$capacity"
         return 0
     fi
     idle=${DIST_NODE_CPU_IDLE[$node]}
     total=${DIST_NODE_CPU_TOTAL[$node]}
-    # The idle fraction is measured over all CPUs on the node.  Scale it by
-    # nproc, not by the scheduling budget in nodes.conf, otherwise a node
-    # with a small configured budget looks idle while every CPU is busy.
-    awk -v c="$nproc" -v i="$idle" -v t="$total" \
-        'BEGIN { if (t <= 0) { printf "%.1f", c; exit } printf "%.1f", c * i / t }'
+    # Scale the machine-wide idle fraction by the node's effective CPU
+    # capacity (physical cores, clamped by affinity/quota), then never report
+    # more free CPUs than the configured scheduling budget.
+    awk -v c="$capacity" -v b="$budget" -v i="$idle" -v t="$total" \
+        'BEGIN {
+            if (t <= 0) { printf "%.1f", c; exit }
+            f = c * i / t
+            if (f > b) f = b
+            printf "%.1f", f
+        }'
 }
 
 distributed_node_has_capacity() {
