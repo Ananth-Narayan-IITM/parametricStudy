@@ -94,6 +94,12 @@
   load guard, and `maxConcurrentCases`) instead of rerunning cases one by one on
   the master.  Only unfinished cases are queued; case numbers are preserved and
   affected tags are finalized/merged afterwards.
+- Fixed CPU sampling for nodes with large `/proc/stat` jiffy counters.  `awk`
+  printed values such as `2.52973e+10` in scientific notation, which caused
+  `integer expression expected` errors and empty or incorrect free-core counts.
+  The sampler now emits plain integers with `printf "%.0f"`.
+- `Ctrl-C` now stops the scheduler fill loop immediately instead of launching
+  another batch of cases before the interrupt is noticed.
   Added a complete CLI reference to the README and refreshed `--help`: run
   modes, case commands, recovery, tagged-suite options, cleanup, an
   availability matrix, workflows, paramDict keys that change CLI behaviour,

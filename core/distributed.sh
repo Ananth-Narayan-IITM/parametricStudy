@@ -186,13 +186,15 @@ distributed_sample_node_cpu() {
 
     if [ "${DIST_NODE_TRANSPORT[$node]}" == "local" ]; then
         out=$( {
-            awk '/^cpu /{print $5, $2+$3+$4+$5+$6+$7+$8}' /proc/stat
+            # printf avoids awk's default %.6g, which turns large jiffy
+            # counters into scientific notation (e.g. 2.52973e+10).
+            awk '/^cpu /{printf "%.0f %.0f\n", $5, $2+$3+$4+$5+$6+$7+$8}' /proc/stat
             sleep 0.5
-            awk '/^cpu /{print $5, $2+$3+$4+$5+$6+$7+$8}' /proc/stat
+            awk '/^cpu /{printf "%.0f %.0f\n", $5, $2+$3+$4+$5+$6+$7+$8}' /proc/stat
         } 2>/dev/null )
     else
         out=$(distributed_ssh "$node" \
-            "awk '/^cpu /{print \$5, \$2+\$3+\$4+\$5+\$6+\$7+\$8}' /proc/stat; sleep 0.5; awk '/^cpu /{print \$5, \$2+\$3+\$4+\$5+\$6+\$7+\$8}' /proc/stat" \
+            "awk '/^cpu /{printf \"%.0f %.0f\\n\", \$5, \$2+\$3+\$4+\$5+\$6+\$7+\$8}' /proc/stat; sleep 0.5; awk '/^cpu /{printf \"%.0f %.0f\\n\", \$5, \$2+\$3+\$4+\$5+\$6+\$7+\$8}' /proc/stat" \
             </dev/null 2>/dev/null)
     fi
 
@@ -1607,7 +1609,8 @@ distributed_run_queue() {
         launchedAny=0
         completedAny=0
 
-        while [ "$activeTotal" -lt "$maxParallel" ] && [ "$pendingCount" -gt 0 ]; do
+        while [ "$activeTotal" -lt "$maxParallel" ] && [ "$pendingCount" -gt 0 ] && \
+              [ "${SUITE_INTERRUPTED:-0}" -eq 0 ]; do
 
             idx=-1
             for ((j=0;j<total;j++)); do

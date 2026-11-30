@@ -746,7 +746,8 @@ suite_run_queue() {
 
         launched=0
 
-        while [ "$activeCount" -lt "$SUITE_MAX_PARALLEL" ] && [ "$pendingCount" -gt 0 ]; do
+        while [ "$activeCount" -lt "$SUITE_MAX_PARALLEL" ] && [ "$pendingCount" -gt 0 ] && \
+              [ "${SUITE_INTERRUPTED:-0}" -eq 0 ]; do
             idx=-1
             for ((i=0;i<total;i++)); do
                 [ "${pending[$i]:-0}" -eq 1 ] || continue
