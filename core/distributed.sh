@@ -21,6 +21,7 @@ DIST_LOAD_MARGIN=0
 DIST_LOAD_INTERVAL=5
 DIST_LAST_CAPACITY_MSG=0
 DIST_UTILIZATION_TARGET=0.9
+DIST_CAPACITY_REPORT=1
 
 DIST_RUNTIME="openfoam"
 DIST_CONTAINER_IMAGE=""
@@ -267,6 +268,7 @@ distributed_node_has_capacity() {
 
 distributed_report_capacity_wait() {
     local need=${1:-${SUITE_MIN_PROCESSORS:-1}}
+    local idle=${2:-0}
     local now node free parts=""
     now=$(date +%s)
     [ $((now - ${DIST_LAST_CAPACITY_MSG:-0})) -ge 10 ] || return 0
@@ -277,7 +279,12 @@ distributed_report_capacity_wait() {
         free=$(distributed_node_free_cores "$node")
         parts+="${parts:+, }$node free ${free}/${DIST_NODE_NPROC[$node]:-${DIST_NODE_CORES[$node]}} ranks ${DIST_NODE_ACTIVE_RANKS[$node]:-0} (safe ${DIST_NODE_SAFE_RANKS[$node]:-?})"
     done
-    ui_info "Waiting for capacity (${need} ranks): ${parts:-no node}"
+
+    if [ "$idle" -eq 1 ]; then
+        ui_warn "Waiting for capacity (${need} ranks): ${parts:-no node} [no active case in this suite; the nodes may be busy with another job]"
+    else
+        ui_info "Waiting for capacity (${need} ranks): ${parts:-no node}"
+    fi
 }
 
 distributed_container_path() {
@@ -575,6 +582,13 @@ distributed_init() {
     value=$(foamDictionary "$CASE_DIR/system/paramDict" -entry nodeLoadInterval -value 2>/dev/null | tr -d '"[:space:]')
     if [[ "$value" =~ ^[0-9]+$ ]] && [ "$value" -ge 1 ]; then
         DIST_LOAD_INTERVAL=$value
+    fi
+
+    value=$(foamDictionary "$CASE_DIR/system/paramDict" -entry capacityWaitReport -value 2>/dev/null | tr -d '"[:space:]')
+    if [ -n "$value" ] && ! is_true "$value"; then
+        DIST_CAPACITY_REPORT=0
+    else
+        DIST_CAPACITY_REPORT=1
     fi
 
     DIST_SUITE_ID=${SUITE_ID:-}
@@ -1764,13 +1778,18 @@ distributed_run_queue() {
                 break
             fi
 
-            if [ "$hasSpare" -eq 1 ]; then
+            # Only surface this when the suite itself has nothing running.
+            # During normal saturation the [running n, queued m] counters are
+            # enough; a stall with zero active cases means external load or a
+            # second job/suite is using the nodes.
+            if [ "${DIST_CAPACITY_REPORT:-1}" -eq 1 ] && [ "$activeTotal" -eq 0 ] && \
+               [ "$hasSpare" -eq 1 ]; then
                 for ((j=0;j<total;j++)); do
                     [ "${pending[$j]:-0}" -eq 1 ] || continue
                     p=$(suite_tag_processors_of "${SUITE_Q_TAG[$j]}")
                     break
                 done
-                distributed_report_capacity_wait "$p"
+                distributed_report_capacity_wait "$p" 1
             fi
         fi
 
