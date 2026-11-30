@@ -414,6 +414,8 @@ suite_generate_tag_cases() {
 
     mkdir -p "$SUITE_ROOT/logs"
 
+    mkdir -p "$tagDir/parametricLogs" "$tagDir/parametricStatus" "$tagDir/parametricWork" 2>/dev/null || true
+
     (
         cd "$tagDir" || exit 1
 
@@ -1144,9 +1146,12 @@ suite_case_node() {
     local tag=$1
     local caseName=$2
     local key="$tag|$caseName"
-    local table
+    local state table
 
-    if [ -n "${SUITE_CASE_NODE[$key]:-}" ]; then
+    state=$(suite_case_state "$tag" "$caseName")
+
+    # The in-memory map is only authoritative while a case is running.
+    if [ "$state" == "RUNNING" ] && [ -n "${SUITE_CASE_NODE[$key]:-}" ]; then
         printf '%s' "${SUITE_CASE_NODE[$key]}"
         return 0
     fi
@@ -1187,6 +1192,11 @@ suite_case_node() {
             return 0
         fi
     done
+
+    if [ -n "${SUITE_CASE_NODE[$key]:-}" ]; then
+        printf '%s' "${SUITE_CASE_NODE[$key]}"
+        return 0
+    fi
 
     printf '%s' "-"
 }
@@ -2426,35 +2436,73 @@ suite_case_complete() {
     return 1
 }
 
+suite_case_values_from_matrix() {
+    local tag=$1
+    local caseName=$2
+    local file="$CASE_DIR/tags/$tag/paramDatabase/caseMatrix.csv"
+
+    [ -f "$file" ] || return 1
+
+    awk -F, -v c="$caseName" '
+        NR == 1 { next }
+        $1 == c {
+            out = ""
+            for (i = 2; i <= NF; i++) {
+                out = out (i > 2 ? " " : "") $i
+            }
+            print out
+            found = 1
+            exit
+        }
+        END { if (!found) exit 1 }
+    ' "$file"
+}
+
 suite_rerun_unfinished() {
-    local index tag caseName number state archive row matrix
+    local index tag caseName number state archive row matrix values
     local total=0 runnable=0 blocked=0
-    local -a rerunCases=()
-    local rc=0 answer mainMatrix
+    local rc=0 answer mainMatrix highest totalCases
+    local -A tagTotal=()
 
     suite_lock || return 1
-    trap 'suite_unlock' EXIT
+    trap 'suite_on_exit' EXIT
+    trap 'SUITE_INTERRUPTED=1' INT TERM
+    SUITE_INTERRUPTED=0
+    SUITE_LOCAL_PIDS=()
 
     suite_load_timezone
 
     if ! suite_read_tags; then
         suite_unlock
+        trap - EXIT INT TERM
         return 1
     fi
     if ! suite_validate_tags; then
         suite_unlock
+        trap - EXIT INT TERM
         return 1
     fi
 
+    mkdir -p "$SUITE_ROOT/logs" "$SUITE_ROOT/tags"
     suite_rebuild_case_index
     index="$SUITE_ROOT/caseIndex.csv"
     if [ ! -f "$index" ]; then
         ui_error "No case index found at $index"
         suite_unlock
+        trap - EXIT INT TERM
         return 1
     fi
 
     mainMatrix="$CASE_DIR/paramDatabase/caseMatrix.csv"
+
+    SUITE_Q_TAG=()
+    SUITE_Q_CASE=()
+    SUITE_Q_VALUES=()
+    declare -gA SUITE_COUNTS=()
+    for tag in "${SUITE_TAGS[@]}"; do
+        SUITE_COUNTS[$tag]=0
+        tagTotal[$tag]=$(awk -F, -v t="$tag" 'NR>1 && $1==t {n++} END {print n+0}' "$index")
+    done
 
     ui_section "Unfinished cases"
     printf '  %-24s %-14s %-6s %-9s %-8s %-4s %s\n' \
@@ -2484,7 +2532,7 @@ suite_rerun_unfinished() {
            grep -q "^$caseName," "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv"; then
             row=yes
         elif [ -f "$CASE_DIR/paramDatabase/paramTable.csv" ] && \
-           grep -q "^$caseName," "$CASE_DIR/paramDatabase/paramTable.csv"; then
+             grep -q "^$caseName," "$CASE_DIR/paramDatabase/paramTable.csv"; then
             row=yes
         fi
 
@@ -2504,14 +2552,31 @@ suite_rerun_unfinished() {
             continue
         fi
 
-        rerunCases+=("$caseName")
+        if [ "$matrix" == "seed" ]; then
+            if ! suite_seed_tag_matrix "$tag" "$caseName"; then
+                ui_warn "Cannot rebuild the tag matrix for $tag/$caseName"
+                blocked=$((blocked + 1))
+                continue
+            fi
+        fi
+
+        if ! values=$(suite_case_values_from_matrix "$tag" "$caseName"); then
+            ui_warn "Cannot read parameter values for $tag/$caseName"
+            blocked=$((blocked + 1))
+            continue
+        fi
+
+        SUITE_Q_TAG+=("$tag")
+        SUITE_Q_CASE+=("$caseName")
+        SUITE_Q_VALUES+=("$values")
+        SUITE_COUNTS[$tag]=$(( ${SUITE_COUNTS[$tag]:-0} + 1 ))
         runnable=$((runnable + 1))
     done 3< "$index"
 
     if [ "$total" -eq 0 ]; then
         ui_ok "Nothing to rerun: every case is DONE with an archive and a table row"
         suite_unlock
-        trap - EXIT
+        trap - EXIT INT TERM
         return 0
     fi
 
@@ -2522,43 +2587,184 @@ suite_rerun_unfinished() {
     if [ "${DRY_RUN:-0}" -eq 1 ]; then
         ui_info "Dry run; no cases were rerun"
         suite_unlock
-        trap - EXIT
+        trap - EXIT INT TERM
         return 0
     fi
 
     if [ "$runnable" -eq 0 ]; then
         ui_error "No unfinished case can be rerun"
         suite_unlock
-        trap - EXIT
+        trap - EXIT INT TERM
         return 1
     fi
 
     if [ "${CLEAN_YES:-0}" -ne 1 ]; then
-        read -r -p "Rerun $runnable unfinished case(s)? [y/N] " answer
+        read -r -p "Rerun $runnable unfinished case(s) using the normal scheduler? [y/N] " answer
         case "$answer" in
             [yY]*) ;;
-            *) ui_info "Cancelled"; suite_unlock; trap - EXIT; return 0 ;;
+            *)
+                ui_info "Cancelled"
+                suite_unlock
+                trap - EXIT INT TERM
+                return 0
+                ;;
         esac
     fi
 
-    suite_rerun_cases "${rerunCases[@]}"
-    rc=$?
+    # Only the selected cases restart from QUEUED.  All other cases keep their
+    # archives, tables, and statuses.
+    for tag in "${SUITE_TAGS[@]}"; do
+        mkdir -p "$CASE_DIR/tags/$tag/parametricWork" \
+                 "$CASE_DIR/tags/$tag/parametricLogs" \
+                 "$CASE_DIR/tags/$tag/parametricStatus"
+    done
+    suite_init_tag_statuses
 
-    if [ "$rc" -eq 0 ]; then
-        ui_ok "Rerun finished for $runnable case(s)"
+    SUITE_ID="${SUITE_ID:-$(date +%Y%m%dT%H%M%S)-$$-$RANDOM}"
+    export SUITE_ID
+    SUITE_LOCAL_NODE="${SUITE_LOCAL_NODE:-$(parametric_node_label)}"
+    export SUITE_LOCAL_NODE
+
+    SUITE_SAVE_FAILED_TAGS=0
+    [ "${SAVE_ON_FAILURE:-0}" -eq 1 ] && SUITE_SAVE_FAILED_TAGS=1
+
+    declare -gA SUITE_TAG_DONE=()
+    declare -gA SUITE_TAG_FAILED=()
+
+    if distributed_enabled; then
+        distributed_init || {
+            suite_unlock
+            trap - EXIT INT TERM
+            return 1
+        }
+        suite_load_tag_affinity || {
+            suite_unlock
+            trap - EXIT INT TERM
+            return 1
+        }
     else
-        ui_error "Some reruns failed; run --rerun-unfinished again to retry them"
+        DIST_ENABLED=0
+        if ! suite_available_cores; then
+            suite_unlock
+            trap - EXIT INT TERM
+            return 1
+        fi
     fi
 
     suite_rebuild_case_index
-    suite_write_cases_csv
 
-    if is_true "$(foamDictionary "$CASE_DIR/system/paramDict" -entry tagMerge -value 2>/dev/null | tr -d '[:space:]')"; then
-        ui_info "Run allParametric --merge-tags to update the main table"
+    ui_section "Resume plan"
+    ui_kv "Tags" "${SUITE_TAGS[*]}"
+    ui_kv "Suite ID" "$SUITE_ID"
+    ui_kv "Cases" "${#SUITE_Q_TAG[@]}"
+    if [ "$SUITE_MIN_PROCESSORS" -eq "$SUITE_MAX_PROCESSORS" ]; then
+        ui_kv "Processors / case" "$SUITE_MAX_PROCESSORS"
+    else
+        ui_kv "Processors / case" "$SUITE_MIN_PROCESSORS..$SUITE_MAX_PROCESSORS (per tag)"
+    fi
+    ui_kv "Concurrent cases" "$SUITE_MAX_PARALLEL"
+    ui_kv "Execution" "$([ "$DIST_ENABLED" -eq 1 ] && printf 'distributed' || printf 'local')"
+    if [ "$DIST_ENABLED" -eq 1 ]; then
+        ui_kv "Worker runtime" "$DIST_RUNTIME"
+        if [ "$DIST_RUNTIME" == "container" ]; then
+            ui_kv "Container image" "$DIST_CONTAINER_IMAGE"
+            ui_kv "Container mount" "$DIST_CONTAINER_MOUNT"
+            ui_kv "Allmake" "$([ "$DIST_CONTAINER_ALLMAKE" -eq 1 ] && printf 'yes' || printf 'no')"
+        fi
+        distributed_print_plan
+        if [ "${SUITE_AFFINITY_ENABLED:-0}" -eq 1 ]; then
+            ui_section "Tag affinity"
+            for tag in "${SUITE_TAGS[@]}"; do
+                value=${SUITE_TAG_ALLOWED[$tag]:-}
+                [ -z "$value" ] && value="all nodes"
+                [ "$value" == "__ALL__" ] && value="all nodes"
+                printf '  %-24s %s\n' "$tag" "$value"
+            done
+            ui_kv "Affinity fallback" "$([ "${SUITE_AFFINITY_FALLBACK:-1}" -eq 1 ] && echo yes || echo 'no (strict)')"
+        fi
+    else
+        ui_kv "Available cores" "${SUITE_AVAILABLE_CORES:-?}"
+        ui_kv "Safe ranks" "${SUITE_LOCAL_SAFE_RANKS:-?}"
+    fi
+    suite_print_case_table
+
+    if [ "$DIST_ENABLED" -eq 1 ]; then
+        if ! distributed_run_queue; then
+            ui_error "Distributed resume failed"
+            rc=1
+        fi
+    else
+        suite_run_queue
     fi
 
+    if [ "${SUITE_INTERRUPTED:-0}" -eq 1 ]; then
+        ui_warn "Interrupted; stopping active cases"
+        suite_cancel_active
+        suite_unlock
+        trap - EXIT INT TERM
+        return 130
+    fi
+
+    local qdone qfailed
+
+    for tag in "${SUITE_TAGS[@]}"; do
+        [ "${SUITE_COUNTS[$tag]:-0}" -gt 0 ] || continue
+
+        # Count this batch first; the tag table may still contain old rows if
+        # the tag cannot be finalized because of a failure.
+        suite_update_tag_status "$tag"
+        qdone=${SUITE_TAG_DONE[$tag]:-0}
+        qfailed=${SUITE_TAG_FAILED[$tag]:-0}
+
+        suite_finalize_tag "$tag" || true
+
+        if [ "$qfailed" -gt 0 ]; then
+            failedCount=$qfailed
+            doneCount=$(( ${tagTotal[$tag]:-0} - qfailed ))
+        else
+            read -r doneCount failedCount < <(suite_tag_counts_from_table "$tag")
+            [ "${doneCount:-0}" -lt "$qdone" ] && doneCount=$qdone
+            [ "${failedCount:-0}" -lt "$qfailed" ] && failedCount=$qfailed
+        fi
+
+        SUITE_TAG_DONE[$tag]=${doneCount:-0}
+        SUITE_TAG_FAILED[$tag]=${failedCount:-0}
+        SUITE_COUNTS[$tag]=${tagTotal[$tag]:-0}
+        suite_write_tag_final_status "$tag"
+    done
+
+    suite_rebuild_case_index
+    suite_write_summary_all
+    suite_write_cases_csv
+    suite_print_case_table
+
+    if suite_merge_enabled; then
+        if ! suite_merge_tags; then
+            ui_error "Tag merge failed; tag outputs were kept"
+            rc=1
+        fi
+    fi
+
+    highest=$(suite_highest_number "$SUITE_PREFIX")
+    {
+        printf 'prefix=%s\n' "$SUITE_PREFIX"
+        printf 'lastCase=%s\n' "$highest"
+        printf 'nextCase=%s\n' "$((highest + 1))"
+    } > "$SUITE_ROOT/sequence"
+
+    ui_section "Resume summary"
+    ui_kv "Tags" "${SUITE_TAGS[*]}"
+    ui_kv "Rerun cases" "${#SUITE_Q_TAG[@]}"
+    ui_kv "Highest case" "${SUITE_PREFIX}${highest}"
+    ui_kv "Next case" "${SUITE_PREFIX}$((highest + 1))"
+    suite_print_summary_rows
+
+    for tag in "${SUITE_TAGS[@]}"; do
+        [ "${SUITE_TAG_FAILED[$tag]:-0}" -gt 0 ] && rc=1
+    done
+
     suite_unlock
-    trap - EXIT
+    trap - EXIT INT TERM
     return "$rc"
 }
 

@@ -1411,10 +1411,18 @@ Notes:
 - Reruns reuse the **same case names and numbers**; nothing is renumbered.
 - `--tag <name>` limits the scan to one tag; `--dry-run` and `--yes` work as
   usual.
-- Reruns run on the master (sequential per case), not through the distributed
-  scheduler.
+- The unfinished cases are placed in a **resume queue** and run through the
+  normal scheduler: local parallel execution, or distributed execution with the
+  configured nodes, per-tag `processors`, tag affinity, load guard, and
+  `maxConcurrentCases`.  Only the unfinished cases are queued; completed cases
+  keep their archives, tables, and statuses.
+- The resume run gets a new `suiteId` in the metadata; case names and numbers
+  are unchanged.
+- After the queue, the affected tags are finalized, the summary and `cases.csv`
+  are rebuilt, and `tagMerge` runs if enabled.
 - `--rerun-unfinished` requires `tag=true`; use `--rerun <case...>` for a
-  non-tagged study.
+  non-tagged study.  The explicit `--rerun` command still runs cases through the
+  tag engine; `--rerun-unfinished` uses the normal suite scheduler.
 - Do **not** use `-d`, `--append`, or `-x` before recovery.  `-d` deletes results
   and status, `--append` creates new case numbers, and `-x` removes the state.
 - If the master was killed, stop any orphaned worker processes/containers before

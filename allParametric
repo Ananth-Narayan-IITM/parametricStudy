@@ -50,7 +50,7 @@ Run modes:
 
 Case commands:
   -r, --rerun <case...>   Rerun cases from the base case
-      --rerun-unfinished  Rerun every case that is not DONE + archived + in the table
+      --rerun-unfinished  Rerun unfinished cases through the normal scheduler
       --resume            Alias for --rerun-unfinished
   -c, --case <caseName>   Show case details; follows the live log if running
   -D, --delete-cases <case...>

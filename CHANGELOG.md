@@ -89,6 +89,11 @@
   in `--rerun`/`--rerun-unfinished` tag engines, not only in tagged suites.  This
   fixes reruns failing with `availableCores must be a positive integer` after
   the test cases switched to `availableCores auto`.
+- `--rerun-unfinished` now builds a resume queue and runs it through the normal
+  scheduler (local parallel or distributed, with per-tag processors, affinity,
+  load guard, and `maxConcurrentCases`) instead of rerunning cases one by one on
+  the master.  Only unfinished cases are queued; case numbers are preserved and
+  affected tags are finalized/merged afterwards.
 - Fixed the load-guard message: it now appears only when a free slot exists but
   the node has fewer than `processors + nodeLoadMargin` free cores, and it
   reports free cores instead of busy cores.  Saturated slots no longer produce
