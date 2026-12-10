@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-10 — Deletion safety questions
+
+- `-d` / `--delete` now asks for confirmation before removing previous results.
+  An empty or wrong answer exits without deleting anything.
+- `--delete-cases`, `--merge-tags`, and `--clean` now ask a simple addition
+  question instead of a y/N prompt.  `--yes` skips the question for automation.
+- `--clean` now also asks before removing generated work, log, status, scaling
+  folders, and temporary files.
+- Non-interactive deletion without `--yes` is refused.
+- Existing database and archive formats are unchanged.  Old tables without a
+  `tag` column are still accepted and are upgraded during the next merge.
+- `--delete-cases` on a merged case now removes the matrix and table rows
+  directly, so it also works when a later tag batch added parameters that the
+  main `paramDict` does not list.
+- `--clean --yes` now skips the interactive scope question and uses whole-suite
+  cleanup as documented.
+
 ## 2026-12-10 — Run metadata, safer deletes, and second-batch tag merge
 
 - Added `--metadata` (alias `--run-info`) to print the main `runTag`,

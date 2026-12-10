@@ -449,6 +449,24 @@ suite_prepare_tag() {
     mkdir -p "$tagDir/parametricWork" "$tagDir/parametricLogs" "$tagDir/parametricStatus" || return 1
 }
 
+suite_has_existing_results() {
+    local tag
+
+    [ -d "$CASE_DIR/parametricStudy" ] && return 0
+    [ -d "$CASE_DIR/paramDatabase" ] && return 0
+    [ -d "$CASE_DIR/coreScalingLogs" ] && return 0
+    ls -d "$CASE_DIR"/\[backup*\]* >/dev/null 2>&1 && return 0
+
+    for tag in "${SUITE_TAGS[@]}"; do
+        [ -d "$CASE_DIR/tags/$tag/parametricStudy" ] && return 0
+        [ -d "$CASE_DIR/tags/$tag/paramDatabase" ] && return 0
+        [ -d "$CASE_DIR/tags/$tag/coreScalingLogs" ] && return 0
+        ls -d "$CASE_DIR/tags/$tag"/\[backup*\]* >/dev/null 2>&1 && return 0
+    done
+
+    return 1
+}
+
 suite_prepare_main_results() {
     local hadData=0
 
@@ -1432,26 +1450,41 @@ suite_merge_table_by_name() {
     local -a srcCols=() dstCols=() unionCols=() order=()
     local -A data=()
     local -A seen=()
-    local srcStart dstStart i
+    local -A srcIndex=() dstIndex=()
+    local srcTagIndex=-1 dstTagIndex=-1
+    local i
 
     [ -f "$src" ] || return 1
 
     IFS= read -r line < "$src" || return 1
     IFS=, read -r -a fields <<< "$line"
     [ "${fields[0]:-}" == "caseName" ] || return 1
-    srcStart=1
-    [ "${fields[1]:-}" == "tag" ] && srcStart=2
-    for ((i=srcStart;i<${#fields[@]};i++)); do srcCols+=("${fields[$i]}"); done
+    for ((i=1;i<${#fields[@]};i++)); do
+        if [ "${fields[$i]}" == "tag" ]; then
+            srcTagIndex=$i
+        else
+            srcCols+=("${fields[$i]}")
+            srcIndex["${fields[$i]}"]=$i
+        fi
+    done
 
     if [ -f "$dst" ]; then
         IFS= read -r line < "$dst" || return 1
         IFS=, read -r -a fields <<< "$line"
         [ "${fields[0]:-}" == "caseName" ] || return 1
-        dstStart=1
-        [ "${fields[1]:-}" == "tag" ] && dstStart=2
-        for ((i=dstStart;i<${#fields[@]};i++)); do dstCols+=("${fields[$i]}"); done
+        for ((i=1;i<${#fields[@]};i++)); do
+            if [ "${fields[$i]}" == "tag" ]; then
+                dstTagIndex=$i
+            else
+                dstCols+=("${fields[$i]}")
+                dstIndex["${fields[$i]}"]=$i
+            fi
+        done
     else
         dstCols=("${srcCols[@]}")
+        for col in "${srcCols[@]}"; do
+            dstIndex["$col"]=${srcIndex["$col"]}
+        done
     fi
 
     unionCols=("${dstCols[@]}")
@@ -1470,13 +1503,13 @@ suite_merge_table_by_name() {
             [ -z "$caseName" ] && continue
             [ "$caseName" == "caseName" ] && continue
             if [ -z "${seen[$caseName]:-}" ]; then order+=("$caseName"); seen[$caseName]=1; fi
-            for ((i=0;i<${#dstCols[@]};i++)); do
-                key="$caseName"$'\x1f'"${dstCols[$i]}"
-                data["$key"]=${fields[$((dstStart+i))]:-}
+            for col in "${dstCols[@]}"; do
+                key="$caseName"$'\x1f'"$col"
+                data["$key"]=${fields[${dstIndex[$col]}]:-}
             done
             key="$caseName"$'\x1f'"tag"
-            if [ "$dstStart" -eq 2 ]; then
-                data["$key"]=${fields[1]:-}
+            if [ "$dstTagIndex" -ge 0 ]; then
+                data["$key"]=${fields[$dstTagIndex]:-}
             else
                 data["$key"]=""
             fi
@@ -1490,12 +1523,16 @@ suite_merge_table_by_name() {
         [ -z "$caseName" ] && continue
         [ "$caseName" == "caseName" ] && continue
         if [ -z "${seen[$caseName]:-}" ]; then order+=("$caseName"); seen[$caseName]=1; fi
-        for ((i=0;i<${#srcCols[@]};i++)); do
-            key="$caseName"$'\x1f'"${srcCols[$i]}"
-            data["$key"]=${fields[$((srcStart+i))]:-}
+        for col in "${srcCols[@]}"; do
+            key="$caseName"$'\x1f'"$col"
+            data["$key"]=${fields[${srcIndex[$col]}]:-}
         done
         key="$caseName"$'\x1f'"tag"
-        data["$key"]=$tag
+        if [ "$srcTagIndex" -ge 0 ] && [ -n "${fields[$srcTagIndex]:-}" ]; then
+            data["$key"]=${fields[$srcTagIndex]}
+        else
+            data["$key"]=$tag
+        fi
     done < <(tail -n +2 "$src")
 
     {
@@ -1778,6 +1815,14 @@ suite_run() {
     SUITE_LOCAL_NODE="${SUITE_LOCAL_NODE:-$(parametric_node_label)}"
     export SUITE_LOCAL_NODE
 
+    if [ "$MODE" == "--delete" ] && suite_has_existing_results; then
+        if ! confirm_delete "Delete previous tag and main results, backups, and temporary work/log/status folders for this suite?"; then
+            ui_info "Aborted"
+            suite_unlock
+            return 1
+        fi
+    fi
+
     suite_prepare_main_results
 
     if ! suite_prepare_tags; then
@@ -2029,6 +2074,22 @@ suite_resolve_case() {
     printf '%s\t%s\n' "$tag" "$caseName"
 }
 
+suite_remove_table_row() {
+    local table=$1
+    local caseName=$2
+    local tag=$3
+    local tmp="${table}.tmp"
+
+    [ -f "$table" ] || return 0
+
+    if [ -n "$tag" ] && [ "$(head -n 1 "$table" | cut -d, -f2)" == "tag" ]; then
+        awk -F, -v c="$caseName" -v t="$tag" \
+            'NR==1 || !($1==c && $2==t)' "$table" > "$tmp" && mv "$tmp" "$table"
+    else
+        awk -F, -v c="$caseName" 'NR==1 || $1 != c' "$table" > "$tmp" && mv "$tmp" "$table"
+    fi
+}
+
 suite_delete_case_from_tag() {
     local tag=$1
     local caseName=$2
@@ -2052,26 +2113,11 @@ suite_delete_case_from_tag() {
         rm -f "$CASE_DIR/parametricStatus/${caseName}.status"
         rm -f "$CASE_DIR"/parametricLogs/*"${caseName}"* 2>/dev/null || true
 
-        if [ -f "$CASE_DIR/paramDatabase/caseMatrix.csv" ]; then
-            awk -F, -v c="$caseName" -v t="$tag" \
-                'NR==1 || !($1==c && $2==t)' \
-                "$CASE_DIR/paramDatabase/caseMatrix.csv" > \
-                "$CASE_DIR/paramDatabase/caseMatrix.csv.tmp" && \
-                mv "$CASE_DIR/paramDatabase/caseMatrix.csv.tmp" \
-                   "$CASE_DIR/paramDatabase/caseMatrix.csv"
-        fi
-
-        (
-            cd "$CASE_DIR" || exit 1
-            CASE_DIR="$CASE_DIR"
-            PARAMETRIC_STUDY_DIR="$CASE_DIR/parametricStudy"
-            PARAMETRIC_WORK_DIR="$CASE_DIR/parametricWork"
-            PARAMETRIC_LOG_DIR="$CASE_DIR/parametricLogs"
-            PARAMETRIC_STATUS_DIR="$CASE_DIR/parametricStatus"
-            unset PARAMETRIC_TAG
-            load_config >/dev/null 2>&1 || exit 1
-            build_param_table >>/dev/null 2>&1 || exit 1
-        ) || return 1
+        # Remove the rows directly.  Rebuilding the table from the main
+        # paramDict can fail when later tag batches added parameters that the
+        # main paramDict does not list.
+        suite_remove_table_row "$CASE_DIR/paramDatabase/caseMatrix.csv" "$caseName" "$tag"
+        suite_remove_table_row "$CASE_DIR/paramDatabase/paramTable.csv" "$caseName" "$tag"
 
         return 0
     fi
@@ -2080,10 +2126,8 @@ suite_delete_case_from_tag() {
     rm -f "$tagDir/parametricStatus/${caseName}.status"
     rm -f "$tagDir"/parametricLogs/*"${caseName}"* 2>/dev/null || true
 
-    if [ -f "$matrix" ]; then
-        awk -F, -v c="$caseName" 'NR==1 || $1 != c' \
-            "$matrix" > "${matrix}.tmp" && mv "${matrix}.tmp" "$matrix"
-    fi
+    suite_remove_table_row "$matrix" "$caseName" ""
+    suite_remove_table_row "$tagDir/paramDatabase/paramTable.csv" "$caseName" "$tag"
 
     if [ -f "$SUITE_ROOT/queue.csv" ]; then
         awk -F, -v t="$tag" -v c="$caseName" \
@@ -2100,21 +2144,7 @@ suite_delete_case_from_tag() {
         "$caseName" "$tag" "$(fmt_wallclock "$(date +%s)")" "user request" \
         >> "$SUITE_ROOT/deletedCases.csv"
 
-    # Rebuild this tag's result table.
-    (
-        cd "$tagDir" || exit 1
-        CASE_DIR="$tagDir"
-        PARAMETRIC_STUDY_DIR="$tagDir/parametricStudy"
-        PARAMETRIC_WORK_DIR="$tagDir/parametricWork"
-        PARAMETRIC_LOG_DIR="$tagDir/parametricLogs"
-        PARAMETRIC_STATUS_DIR="$tagDir/parametricStatus"
-        export PARAMETRIC_TAGGED_CHILD=1
-        export PARAMETRIC_TAG="$tag"
-        load_config >/dev/null 2>&1 || exit 1
-        build_param_table >>/dev/null 2>&1 || exit 1
-    )
-
-    return $?
+    return 0
 }
 
 suite_delete_cases_main() {
@@ -2154,19 +2184,9 @@ suite_delete_cases_main() {
         return 0
     fi
 
-    if [ "${CLEAN_YES:-0}" -eq 0 ] && [ ! -t 0 ]; then
-        ui_error "Case deletion needs confirmation; use --yes"
+    if ! confirm_delete "Delete these cases, their logs, and update their databases?"; then
         suite_unlock
         return 1
-    fi
-
-    if [ "${CLEAN_YES:-0}" -eq 0 ] && [ -t 0 ]; then
-        local answer
-        read -r -p "Delete these cases and update their databases? [y/N]: " answer
-        case "$answer" in
-            y|Y|yes|YES) ;;
-            *) ui_info "Aborted"; suite_unlock; return 1 ;;
-        esac
     fi
 
     matrix="$CASE_DIR/paramDatabase/caseMatrix.csv"
@@ -2177,23 +2197,10 @@ suite_delete_cases_main() {
         rm -f "$CASE_DIR/parametricStatus/${caseName}.status"
         rm -f "$CASE_DIR"/parametricLogs/*"${caseName}"* 2>/dev/null || true
 
-        if [ -f "$matrix" ]; then
-            awk -F, -v c="$caseName" 'NR==1 || $1 != c' \
-                "$matrix" > "${matrix}.tmp" && mv "${matrix}.tmp" "$matrix"
-        fi
+        suite_remove_table_row "$matrix" "$caseName" ""
+        suite_remove_table_row "$CASE_DIR/paramDatabase/paramTable.csv" "$caseName" ""
         ui_ok "Deleted $caseName"
     done
-
-    (
-        cd "$CASE_DIR" || exit 1
-        CASE_DIR="$CASE_DIR"
-        PARAMETRIC_STUDY_DIR="$CASE_DIR/parametricStudy"
-        PARAMETRIC_WORK_DIR="$CASE_DIR/parametricWork"
-        PARAMETRIC_LOG_DIR="$CASE_DIR/parametricLogs"
-        PARAMETRIC_STATUS_DIR="$CASE_DIR/parametricStatus"
-        load_config >/dev/null 2>&1 || exit 1
-        build_param_table >>/dev/null 2>&1 || exit 1
-    )
 
     suite_unlock
     trap - EXIT
@@ -2258,12 +2265,6 @@ suite_delete_cases() {
         resolvedCases+=("$caseName")
     done
 
-    if [ "${DRY_RUN:-0}" -eq 0 ] && [ "${CLEAN_YES:-0}" -eq 0 ] && [ ! -t 0 ]; then
-        ui_error "Case deletion needs confirmation; use --yes"
-        suite_unlock
-        return 1
-    fi
-
     suite_print_delete_cases
 
     if [ "${DRY_RUN:-0}" -eq 1 ]; then
@@ -2272,13 +2273,9 @@ suite_delete_cases() {
         return 0
     fi
 
-    if [ "${CLEAN_YES:-0}" -eq 0 ] && [ -t 0 ]; then
-        local answer
-        read -r -p "Delete these cases and update their databases? [y/N]: " answer
-        case "$answer" in
-            y|Y|yes|YES) ;;
-            *) ui_info "Aborted"; suite_unlock; return 1 ;;
-        esac
+    if ! confirm_delete "Delete these cases, their logs, and update their databases?"; then
+        suite_unlock
+        return 1
     fi
 
     for ((i=0;i<${#resolvedCases[@]};i++)); do
@@ -2344,6 +2341,8 @@ suite_reset_sequence() {
 
 suite_merge_command() {
     local highest
+    local tag
+    local hasResults=0
 
     suite_lock || return 1
     trap 'suite_unlock' EXIT
@@ -2355,6 +2354,22 @@ suite_merge_command() {
     if ! suite_validate_tags; then
         suite_unlock
         return 1
+    fi
+
+    for tag in "${SUITE_TAGS[@]}"; do
+        if [ -d "$CASE_DIR/tags/$tag/paramDatabase" ] || \
+           [ -d "$CASE_DIR/tags/$tag/parametricStudy" ]; then
+            hasResults=1
+            break
+        fi
+    done
+
+    if [ "$hasResults" -eq 1 ]; then
+        if ! confirm_delete "Merge tag results into main and remove tag result folders?"; then
+            ui_info "Aborted"
+            suite_unlock
+            return 1
+        fi
     fi
 
     if ! suite_merge_tags; then
@@ -2986,14 +3001,14 @@ suite_clean() {
         return 1
     fi
 
-    if [ -t 0 ]; then
+    if [ "${CLEAN_YES:-0}" -eq 1 ]; then
+        scope=whole
+    elif [ -t 0 ]; then
         echo "Cleanup scope:"
         echo "  1) whole suite: remove all tag results and merged main results"
         echo "  2) individual tag: clean each selected tag and its merged main cases"
         read -r -p "Choose [1/2] (default 2): " answer
         [ "$answer" == "1" ] && scope=whole
-    elif [ "${CLEAN_YES:-0}" -eq 1 ]; then
-        scope=whole
     else
         ui_error "Cleanup needs confirmation; use --yes for whole-suite cleanup"
         suite_unlock
@@ -3002,23 +3017,19 @@ suite_clean() {
 
     suite_print_run_metadata
 
-    if [ "$scope" == "individual" ] && [ "${CLEAN_YES:-0}" -eq 0 ] && [ -t 0 ]; then
-        read -r -p "Clean these tags and their merged main cases? [y/N]: " answer
-        case "$answer" in
-            y|Y|yes|YES) ;;
-            *) ui_info "Aborted"; suite_unlock; return 1 ;;
-        esac
+    if [ "$scope" == "individual" ]; then
+        if ! confirm_delete "Clean these tags, their merged main cases, and generated work/log/status folders?"; then
+            suite_unlock
+            return 1
+        fi
+    else
+        if ! confirm_delete "Remove the selected tag results, merged main results, and generated work/log/status folders?"; then
+            suite_unlock
+            return 1
+        fi
     fi
 
     if [ "$scope" == "whole" ]; then
-        if [ "${CLEAN_YES:-0}" -eq 0 ]; then
-            read -r -p "Remove all tag results and merged main results? [y/N]: " answer
-            case "$answer" in
-                y|Y|yes|YES) ;;
-                *) ui_info "Aborted"; suite_unlock; return 1 ;;
-            esac
-        fi
-
         if [ ${#TAG_FILTER[@]} -eq 0 ]; then
             rm -rf \
                 "$CASE_DIR/parametricStudy" \
@@ -3044,7 +3055,8 @@ suite_clean() {
         done
     else
         for tag in "${SUITE_TAGS[@]}"; do
-            PARAMETRIC_TAG="$tag" "$(suite_engine)" "$CASE_DIR/tags/$tag" --clean || true
+            # The suite-level confirmation above covers every selected tag.
+            PARAMETRIC_TAG="$tag" "$(suite_engine)" "$CASE_DIR/tags/$tag" --clean --yes || true
         done
         suite_clean_main_tags "${SUITE_TAGS[@]}"
     fi

@@ -228,25 +228,15 @@ parametric_node_label() {
 
 delete_backup_dirs() {
     local dir=$1
-    local answer=y
 
     if ! ls -d "$dir"/\[backup*\]* >/dev/null 2>&1; then
         return 0
     fi
 
-    if [ -t 0 ]; then
-        read -r -p "Delete backup folders under $dir? [Y/n]: " answer
-    fi
-
-    case "$answer" in
-        n|N|no|NO)
-            ui_info "Kept backup folders"
-            ;;
-        *)
-            rm -rf "$dir"/\[backup*\]*
-            ui_info "Removed backup folders"
-            ;;
-    esac
+    # The caller has already confirmed the delete operation.  Keeping the
+    # backup prompt here would ask twice for the same --delete run.
+    rm -rf "$dir"/\[backup*\]*
+    ui_info "Removed backup folders"
 }
 
 handle_existing_data() {
@@ -263,6 +253,10 @@ handle_existing_data() {
 
     case "$MODE" in
         --delete)
+            if ! confirm_delete "Delete previous results (parametricStudy, paramDatabase, coreScalingLogs, backups, and temporary work/log/status folders)?"; then
+                ui_info "Aborted"
+                return 1
+            fi
             ui_info "Deleting previous results"
             rm -rf "$dbDir" "$studyDir" "$coreScaleDir"
             delete_backup_dirs "$CASE_DIR"

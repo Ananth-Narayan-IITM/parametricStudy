@@ -119,3 +119,38 @@ ui_debug() {
             printf '%s[DEBUG]%s %s\n' "$UI_DIM" "$UI_RESET" "$*"
     fi
 }
+
+confirm_delete() {
+    local prompt=$1
+    local a b expected answer
+
+    if [ "${CLEAN_YES:-0}" -eq 1 ]; then
+        return 0
+    fi
+
+    if [ ! -t 0 ]; then
+        ui_error "Deletion needs confirmation; run interactively or use --yes"
+        return 1
+    fi
+
+    a=$((RANDOM % 8 + 2))
+    b=$((RANDOM % 8 + 2))
+    expected=$((a + b))
+
+    printf '\n'
+    printf '  %s\n' "$prompt"
+    printf '  Safety check: what is %d + %d? ' "$a" "$b"
+    read -r answer
+
+    if [ -z "$answer" ]; then
+        ui_info "Cancelled"
+        return 1
+    fi
+
+    if [[ "$answer" =~ ^[0-9]+$ ]] && [ "$answer" -eq "$expected" ]; then
+        return 0
+    fi
+
+    ui_error "Incorrect answer; cancelled"
+    return 1
+}

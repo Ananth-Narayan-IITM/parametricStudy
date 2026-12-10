@@ -47,7 +47,7 @@ Usage:
 
 Run modes:
   -a, --append    Append new cases after the highest existing case
-  -d, --delete    Delete previous results before running
+  -d, --delete    Delete previous results before running (asks for confirmation)
   -b, --backup    Back up previous results before running (default)
 
 Case commands:
@@ -57,6 +57,7 @@ Case commands:
       --run-info          Alias for --metadata
   -D, --delete-cases <case...>
                           Delete selected cases and rebuild their databases
+                          (asks for confirmation)
   -R, --reset-sequence    Recompute next case from the highest existing case
       --dry-run           Show the plan for --delete-cases or --rerun-unfinished
 
@@ -72,6 +73,7 @@ Tagged suite (requires tag=true in the main paramDict):
       --suite-status      Show tag status, suite summary, and case index
       --merge-tags        Copy tag results into the main parametricStudy/
                           and paramDatabase/, then remove tag result folders
+                          (asks for confirmation)
 
 Distributed suite:
       Set in the main system/paramDict:
@@ -119,10 +121,14 @@ Distributed suite:
         containerEnvScript /home/dafoamuser/dafoam/loadDAFoam.sh;
         containerAllmake true;
 
+Deletion safety:
+  Destructive commands ask a simple addition question.  An empty or wrong
+  answer cancels.  Use --yes to skip the question in scripts.
+
 Cleanup and automation:
-  -x, --clean     Remove generated results
+  -x, --clean     Remove generated results (asks for confirmation)
                   Tagged mode asks: whole suite or individual tag
-  -y, --yes       Assume yes for confirmations; with --clean use whole suite
+  -y, --yes       Skip deletion safety questions; with --clean use whole suite
   -s, --save-on-failure
                   Write partial results and remove work dirs after failure
   -e, --export    Add this parametricStudy directory to PATH
@@ -428,8 +434,10 @@ if [ "$TAGGED_SUITE" -eq 0 ] && \
    [ "$COMMAND" != "rerun" ] && [ "$COMMAND" != "case" ] && [ "$COMMAND" != "clean" ] && \
    [ "$COMMAND" != "delete-cases" ] && [ "$COMMAND" != "reset-sequence" ] && \
    [ "$COMMAND" != "suite-status" ] && [ "$COMMAND" != "merge-tags" ] && \
-   [ "$COMMAND" != "worker" ]; then
-    handle_existing_data "$CASE_DIR" "$MODE"
+   [ "$COMMAND" != "metadata" ] && [ "$COMMAND" != "worker" ]; then
+    if ! handle_existing_data "$CASE_DIR" "$MODE"; then
+        exit 1
+    fi
 fi
 
 cd "$CASE_DIR" || exit

@@ -99,6 +99,11 @@ allParametric --delete
 ./allParametric testCase/openfoam --append
 ```
 
+Destructive commands such as `--delete`, `--delete-cases`, `--merge-tags`, and
+`--clean` ask a simple addition question before removing anything.  An empty or
+wrong answer cancels the operation.  Use `--yes` to skip the question in
+non-interactive scripts.
+
 `testCase/openfoam` includes a tagged example under `testCase/openfoam/tags` (`coarse` and `fine`)
 and has `tag true` in its main `system/paramDict`.  To run it as the
 original single study instead, set:
@@ -323,6 +328,7 @@ mesh is kept from the previous case.
 1. Resolve `CASE_DIR` to an absolute path.
 2. Load `paramDict`.
 3. Handle existing results according to `--delete`, `--append`, or `--backup`.
+   `--delete` asks for confirmation before removing results.
 4. Validate the core budget.
 5. Run core screening if enabled; otherwise set the per-case core count.
 6. Detect the append start index.
@@ -608,7 +614,8 @@ allParametric --merge-tags
 `--delete-cases` removes the selected archives, matrix rows and table rows; it
 rebuilds each affected tag’s `paramTable.csv` and updates the suite index and
 summary. Before deleting, it prints the affected case, tag, `runTag`,
-`runComment`, and `authorNote`, then asks for confirmation. A suite lock
+`runComment`, and `authorNote`, then asks a simple addition question.  An empty
+or wrong answer cancels the deletion; `--yes` skips the question.  A suite lock
 prevents concurrent append/delete operations.
 
 `parametricSuite` is coordination/reporting only:
@@ -636,7 +643,9 @@ Per-case results stay in each tag’s own `paramDatabase` unless
 `tagMerge true` is set.  In that case the suite copies archives and merges the
 matrix/table into the main `parametricStudy/` and `paramDatabase/`, adds the
 `tag` column, and removes the tag result folders after a successful merge.
-The merge can also be run explicitly with `--merge-tags`.
+The merge can also be run explicitly with `--merge-tags`; that command asks for
+confirmation before removing the tag result folders.  The automatic merge at the
+end of a `tagMerge true` run does not prompt, because it is part of the run.
 
 Merging is incremental.  Running `--append` later and merging again keeps the
 existing main cases and adds the new ones.  A second batch of tags may introduce
@@ -1244,7 +1253,7 @@ allParametric --append
 
 ```bash
 allParametric --help
-allParametric --delete       # or -d
+allParametric --delete       # or -d; asks before deleting previous results
 allParametric --append       # or -a
 allParametric --backup       # or -b
 allParametric --rerun <case...>   # or -r
@@ -1253,13 +1262,14 @@ allParametric --metadata        # runTag, runComment, authorNote (main and tags)
 allParametric --run-info        # alias for --metadata
 allParametric --append --tag <tag> # limit a tagged run to one tag
 allParametric --append --tags "coarse fine"  # limit to several tags
-allParametric --delete-cases <case...>  # or -D; remove selected cases
+allParametric --delete-cases <case...>  # or -D; asks before removing cases
 allParametric --delete-cases <case...> --dry-run
 allParametric --reset-sequence  # or -R; default highest+1 behaviour
 allParametric --suite-status    # tag status, suite summary, and cases
-allParametric --merge-tags      # collect tag results into the main folders
+allParametric --merge-tags      # collect tag results; asks before cleanup
 allParametric --clean           # or -x; asks before deleting generated results
 allParametric --clean --yes     # non-interactive whole-suite cleanup
+allParametric --yes             # skip deletion safety questions
 allParametric --tag <tag> --clean --yes  # clean one tag and its merged cases
 allParametric --save-on-failure  # or -s; write partial results automatically
 allParametric --export       # add this directory to PATH
@@ -1331,12 +1341,14 @@ allParametric -x
 - `calculationScript.backup`
 - leftover `<prefix><number>.txt` files
 
-It asks for confirmation before deleting:
+It asks a simple addition question before deleting:
 
 - `parametricStudy/`
 - `paramDatabase/`
+- generated work, log, status, scaling folders, and temporary files
 
-Default answer is `N`.  Use `--clean --yes` for non-interactive cleanup.
+An empty or wrong answer cancels that part of the cleanup.  Use
+`--clean --yes` for non-interactive cleanup.
 
 In tagged mode, `--clean` asks for a cleanup scope:
 
@@ -1356,8 +1368,8 @@ scripts, and other configuration files are kept.
 tags remain and `parametricSuite/` is kept.
 
 Both cleanup scopes print the main and per-tag `runTag`, `runComment`, and
-`authorNote` before asking for confirmation, so a destructive command shows
-which study it is about to remove.
+`authorNote` before asking the safety question, so a destructive command shows
+which study it is about to remove.  `--yes` skips the question.
 
 `--suite-status` needs `parametricSuite/` while results exist. It is recreated
 automatically by the next suite run after cleanup.
@@ -1621,7 +1633,9 @@ git diff --check -- parametricStudy
 
 ### 10.3 Tagged suite smoke test
 
-`testCase/openfoam` has `tag true`, so it runs the `coarse` and `fine` examples:
+`testCase/openfoam` has `tag true`, so it runs the `coarse` and `fine` examples.
+The `--delete` commands below ask the deletion safety question; add `--yes` when
+running them non-interactively.
 
 ```bash
 rm -rf /tmp/opencode/testCase-run
@@ -3132,7 +3146,7 @@ option, so put the case list last or quote it.
 | Option | Meaning | Effect on existing results |
 |---|---|---|
 | `-b`, `--backup` | Default. Back up previous results, then run | moves `parametricStudy`, `paramDatabase`, `coreScalingLogs` to `[backupN]…` |
-| `-d`, `--delete` | Delete previous results, then run | removes main and tag results, databases, status, and renumbers from 1 |
+| `-d`, `--delete` | Delete previous results, then run; asks for confirmation | removes main and tag results, databases, status, and renumbers from 1 |
 | `-a`, `--append` | Continue numbering after the highest existing case | keeps old results; creates new case numbers for the current parameter lists |
 
 `--append` is for adding a **new batch** of parameter combinations.  It is not a
@@ -3146,7 +3160,7 @@ ones.
 | `-r`, `--rerun <case...>` | Rerun named cases from the base case | yes; resolves `tag/case` or a unique case name |
 | `--rerun-unfinished`, `--resume` | Rerun every case that is not `DONE` + archived + tabled | yes; requires `tag=true` |
 | `-c`, `--case <caseName>` | Show archived/run details; follows the live log while running | yes |
-| `-D`, `--delete-cases <case...>` | Delete selected cases and rebuild the databases | yes |
+| `-D`, `--delete-cases <case...>` | Delete selected cases and rebuild the databases; asks for confirmation | yes |
 | `-R`, `--reset-sequence` | Recompute the next case number from existing results | yes |
 | `--dry-run` | Show the plan for `--delete-cases` or `--rerun-unfinished` | yes |
 
@@ -3198,17 +3212,31 @@ These require `tag true;` in the main `system/paramDict`.
 | `--tag <name>` | Limit run/append/merge/clean/rerun-unfinished to one tag |
 | `--tags "<list>"` | Limit to several tags, e.g. `--tags "coarse fine"` |
 | `--suite-status` | Print tag status, suite summary, and the case index |
-| `--merge-tags` | Copy tag results into the main result tree and databases |
+| `--merge-tags` | Copy tag results into the main result tree and databases; asks before removing tag result folders |
 
 ### 13.4 Cleanup and safety
 
 | Option | Meaning |
 |---|---|
 | `-x`, `--clean` | Remove generated results.  In a suite it asks for whole-suite or per-tag scope; `--yes` chooses whole-suite |
-| `-y`, `--yes` | Assume yes for confirmations: whole-suite clean and `--rerun-unfinished` |
+| `-y`, `--yes` | Skip deletion safety questions and the `--rerun-unfinished` prompt; with `--clean` choose whole-suite cleanup |
 | `-s`, `--save-on-failure` | Write partial databases and remove work directories after failures |
 | `-e`, `--export` | Add this `parametricStudy` directory to `PATH` in `~/.bashrc` |
 | `-h`, `--help` | Show the help text |
+
+#### Deletion safety
+
+Every command that removes data asks a simple addition question, for example:
+
+```text
+  Delete previous results (parametricStudy, paramDatabase, coreScalingLogs, and backups)?
+  Safety check: what is 7 + 4?
+```
+
+Type the sum to continue.  An empty answer, a wrong answer, or a non-interactive
+shell without `--yes` cancels the deletion.  This applies to `-d`,
+`--delete-cases`, `--merge-tags`, and `--clean`.  `--yes` skips the question for
+automation and is required when stdin is not a terminal.
 
 `--clean` removes results; it does not resume anything.  `-x --yes` is the
 whole-suite cleanup and also removes `parametricSuite/`.
