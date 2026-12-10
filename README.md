@@ -467,7 +467,9 @@ node1
 - node names only (no rank numbers);
 - `all` (or `*`) means every node;
 - comments and blank lines are ignored but not counted;
-- the number of data lines must equal the number of tags, otherwise the suite
+- a missing line is allowed: the tag defaults to `all` and the suite prints a
+  warning, so adding tags does not require editing this file first;
+- extra data lines are rejected, because they no longer map to a tag; the suite
   stops and prints the expected mapping;
 - unknown node names are rejected at suite start.
 
@@ -605,7 +607,9 @@ allParametric --merge-tags
 
 `--delete-cases` removes the selected archives, matrix rows and table rows; it
 rebuilds each affected tag’s `paramTable.csv` and updates the suite index and
-summary. A suite lock prevents concurrent append/delete operations.
+summary. Before deleting, it prints the affected case, tag, `runTag`,
+`runComment`, and `authorNote`, then asks for confirmation. A suite lock
+prevents concurrent append/delete operations.
 
 `parametricSuite` is coordination/reporting only:
 
@@ -635,7 +639,10 @@ matrix/table into the main `parametricStudy/` and `paramDatabase/`, adds the
 The merge can also be run explicitly with `--merge-tags`.
 
 Merging is incremental.  Running `--append` later and merging again keeps the
-existing main cases and adds the new ones.  If a case was rerun in a tag, its
+existing main cases and adds the new ones.  A second batch of tags may introduce
+new parameters or `calculationScript` keys; the main `caseMatrix.csv` and
+`paramTable.csv` are expanded by column name, so the new columns are added and
+existing rows receive empty values for them.  If a case was rerun in a tag, its
 new archive and table row replace the older main row.  Rerunning or inspecting a
 merged case works from the main result tree when the tag result has already been
 removed.
@@ -1242,6 +1249,8 @@ allParametric --append       # or -a
 allParametric --backup       # or -b
 allParametric --rerun <case...>   # or -r
 allParametric --case <caseName>    # or -c
+allParametric --metadata        # runTag, runComment, authorNote (main and tags)
+allParametric --run-info        # alias for --metadata
 allParametric --append --tag <tag> # limit a tagged run to one tag
 allParametric --append --tags "coarse fine"  # limit to several tags
 allParametric --delete-cases <case...>  # or -D; remove selected cases
@@ -1266,6 +1275,20 @@ allParametric --case h0R20v8
 # or
 allParametric -c h0R20v8
 ```
+
+The case view prints the stored `runTag`, `runComment`, and `authorNote` when
+they are available.  To print the metadata for the whole study without opening
+a case, use:
+
+```bash
+allParametric --metadata
+# or
+allParametric --run-info
+```
+
+In a tagged suite this prints the main `system/paramDict` values followed by one
+line per tag, using each tag's own `system/paramDict` when it defines the key.
+The same metadata block is printed at the end of every suite run.
 
 ### Failed cases
 
@@ -1331,6 +1354,10 @@ scripts, and other configuration files are kept.
 `--clean --yes` uses whole-suite cleanup non-interactively. With `--tag` or
 `--tags`, only the selected tags and their merged main cases are removed; other
 tags remain and `parametricSuite/` is kept.
+
+Both cleanup scopes print the main and per-tag `runTag`, `runComment`, and
+`authorNote` before asking for confirmation, so a destructive command shows
+which study it is about to remove.
 
 `--suite-status` needs `parametricSuite/` while results exist. It is recreated
 automatically by the next suite run after cleanup.

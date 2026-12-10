@@ -52,6 +52,9 @@ show_case_details() {
     local caseIdentitySource=""
     local caseReason=""
     local caseExitCode=""
+    local caseRunTag=""
+    local caseRunComment=""
+    local caseAuthorNote=""
     local metaDict=""
     local key=""
     local j skip
@@ -142,6 +145,15 @@ show_case_details() {
                     identitySource)
                         caseIdentitySource="${rowFields[$i]:-}"
                         ;;
+                    runTag)
+                        caseRunTag="${rowFields[$i]:-}"
+                        ;;
+                    runComment)
+                        caseRunComment="${rowFields[$i]:-}"
+                        ;;
+                    authorNote)
+                        caseAuthorNote="${rowFields[$i]:-}"
+                        ;;
                     reason)
                         caseReason="${rowFields[$i]:-}"
                         ;;
@@ -178,9 +190,15 @@ show_case_details() {
                 caseSshIp=$(foamDictionary "$metaDict" -entry sshIp -value 2>/dev/null | tr -d '"')
             [ -n "$caseIdentitySource" ] || \
                 caseIdentitySource=$(foamDictionary "$metaDict" -entry identitySource -value 2>/dev/null | tr -d '"')
+            [ -n "$caseRunTag" ] || \
+                caseRunTag=$(foamDictionary "$metaDict" -entry runTag -value 2>/dev/null | tr -d '"')
+            [ -n "$caseRunComment" ] || \
+                caseRunComment=$(foamDictionary "$metaDict" -entry runComment -value 2>/dev/null | tr -d '"')
+            [ -n "$caseAuthorNote" ] || \
+                caseAuthorNote=$(foamDictionary "$metaDict" -entry authorNote -value 2>/dev/null | tr -d '"')
 
             if [ -n "$caseNode" ] && [ -n "$caseUser" ] && [ -n "$caseIp" ] && \
-               [ -n "$caseIdentitySource" ]; then
+               [ -n "$caseIdentitySource" ] && [ -n "$caseRunTag" ]; then
                 break
             fi
         done
@@ -207,6 +225,9 @@ show_case_details() {
     ui_section "CASE $caseName"
     ui_kv "Tag" "${caseTagValue:-${PARAMETRIC_TAG:-untagged}}"
     ui_kv "State" "${state:-unknown}"
+    [ -n "$caseRunTag" ] && ui_kv "Run tag" "$caseRunTag"
+    [ -n "$caseRunComment" ] && ui_kv "Comment" "$caseRunComment"
+    [ -n "$caseAuthorNote" ] && ui_kv "Note" "$caseAuthorNote"
     [ -n "$caseReason" ] && ui_kv "Reason" "$caseReason"
     [ -n "$caseExitCode" ] && [ "$caseExitCode" != "0" ] && \
         ui_kv "Exit code" "$caseExitCode"

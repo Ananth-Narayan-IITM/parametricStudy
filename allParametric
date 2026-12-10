@@ -41,6 +41,7 @@ Usage:
   allParametric [caseDir] --delete-cases <case1> <case2> ...
   allParametric [caseDir] --reset-sequence
   allParametric [caseDir] --suite-status
+  allParametric [caseDir] --metadata
   allParametric [caseDir] --merge-tags
   allParametric [caseDir] --clean [--yes]
 
@@ -52,6 +53,8 @@ Run modes:
 Case commands:
   -r, --rerun <case...>   Rerun cases from the base case
   -c, --case <caseName>   Show case details; follows the live log if running
+      --metadata          Show runTag, runComment, authorNote (main and per tag)
+      --run-info          Alias for --metadata
   -D, --delete-cases <case...>
                           Delete selected cases and rebuild their databases
   -R, --reset-sequence    Recompute next case from the highest existing case
@@ -102,6 +105,7 @@ Distributed suite:
         line 1 -> tagCases[0], line 2 -> tagCases[1], ...
         local pascal           // node names only
         all                    // every node
+        // a missing line defaults to all and prints a warning
         tagAffinityFallback true;  // overflow to other nodes when preferred are full
 
       Archive:
@@ -216,6 +220,9 @@ for arg in "$@"; do
             ;;
         --suite-status)
             COMMAND="suite-status"
+            ;;
+        --metadata|--run-info)
+            COMMAND="metadata"
             ;;
         --merge-tags)
             COMMAND="merge-tags"
@@ -494,6 +501,9 @@ if [ "$TAGGED_SUITE" -eq 1 ]; then
         merge-tags)
             suite_merge_command || exit 1
             ;;
+        metadata)
+            suite_metadata_command || exit 1
+            ;;
         *)
             ui_error "Command '$COMMAND' is not supported in tagged mode"
             exit 1
@@ -508,6 +518,11 @@ if [ "$COMMAND" == "rerun-unfinished" ]; then
 fi
 
 load_config
+
+if [ "$COMMAND" == "metadata" ]; then
+    show_run_metadata_main
+    exit 0
+fi
 
 if [ "$COMMAND" == "case" ]; then
     show_case_details "$CASE_QUERY" || exit 1

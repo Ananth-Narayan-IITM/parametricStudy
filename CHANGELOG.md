@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-10 — Run metadata, safer deletes, and second-batch tag merge
+
+- Added `--metadata` (alias `--run-info`) to print the main `runTag`,
+  `runComment`, and `authorNote`, followed by each tag's values.
+- `--case` now shows the stored `runTag`, `runComment`, and `authorNote`, and
+  every suite run prints the same metadata block at the end.
+- `--delete-cases` and both `--clean` scopes now print the affected case/tag
+  metadata before asking for confirmation.
+- Fixed merging a second batch of tags after an earlier merge.  The main
+  `caseMatrix.csv` and `paramTable.csv` are now expanded by column name, so new
+  parameters or `calculationScript` keys from later tags no longer cause a
+  layout-mismatch failure; existing rows receive empty values for new columns.
+- `system/tagNodes.conf` now allows fewer lines than `tagCases`: a missing line
+  defaults to `all` and prints a warning.  Extra lines are still rejected.
+
 ## 2026-11-28 — Test case split and container example
 
 - Split `testCase` into `testCase/openfoam` and `testCase/container`.

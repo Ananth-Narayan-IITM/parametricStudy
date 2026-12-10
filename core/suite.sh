@@ -33,6 +33,74 @@ suite_tag_value() {
     foamDictionary "$CASE_DIR/tags/$tag/system/paramDict" -entry "$key" -value 2>/dev/null | tr -d '"'
 }
 
+suite_main_value() {
+    local key=$1
+    foamDictionary "$CASE_DIR/system/paramDict" -entry "$key" -value 2>/dev/null | tr -d '"'
+}
+
+suite_tag_metadata_value() {
+    local tag=$1
+    local key=$2
+    local value
+
+    value=$(suite_tag_value "$tag" "$key" | tr -d '"')
+    [ -n "$value" ] || value=$(suite_main_value "$key")
+    printf '%s' "$value"
+}
+
+suite_case_metadata_value() {
+    local tag=$1
+    local caseName=$2
+    local key=$3
+    local dict value
+
+    dict="$CASE_DIR/tags/$tag/parametricStudy/$caseName/system/paramDict"
+    [ -f "$dict" ] || dict="$CASE_DIR/parametricStudy/$caseName/system/paramDict"
+
+    value=""
+    [ -f "$dict" ] && value=$(foamDictionary "$dict" -entry "$key" -value 2>/dev/null | tr -d '"')
+    [ -n "$value" ] || value=$(suite_tag_metadata_value "$tag" "$key")
+    printf '%s' "$value"
+}
+
+suite_print_run_metadata() {
+    local tag
+
+    ui_section "Run metadata"
+    ui_kv "Run tag" "$(suite_main_value runTag)"
+    ui_kv "Comment" "$(suite_main_value runComment)"
+    ui_kv "Note" "$(suite_main_value authorNote)"
+
+    for tag in "${SUITE_TAGS[@]}"; do
+        printf '  %-24s tag=%s | comment=%s | note=%s\n' \
+            "$tag" \
+            "$(suite_tag_metadata_value "$tag" runTag)" \
+            "$(suite_tag_metadata_value "$tag" runComment)" \
+            "$(suite_tag_metadata_value "$tag" authorNote)"
+    done
+}
+
+suite_metadata_command() {
+    # Read-only: metadata comes from the paramDict files, so no suite lock or
+    # parametricSuite folder is needed.
+    if ! suite_read_tags; then
+        return 1
+    fi
+    if ! suite_validate_tags; then
+        return 1
+    fi
+
+    suite_print_run_metadata
+    return 0
+}
+
+show_run_metadata_main() {
+    ui_section "Run metadata"
+    ui_kv "Run tag" "${runTag:-}"
+    ui_kv "Comment" "${runComment:-}"
+    ui_kv "Note" "${authorNote:-}"
+}
+
 suite_tag_prefix() {
     suite_tag_value "$1" prefix
 }
@@ -168,7 +236,7 @@ suite_load_tag_affinity() {
     mapfile -t tags < <(suite_all_tag_names)
     mapfile -t lines < <(sed 's/#.*//' "$file" | sed 's/[[:space:]]*$//' | sed '/^[[:space:]]*$/d')
 
-    if [ ${#lines[@]} -ne ${#tags[@]} ]; then
+    if [ ${#lines[@]} -gt ${#tags[@]} ]; then
         ui_error "tagNodesFile $rel has ${#lines[@]} entries but tagCases has ${#tags[@]} tags"
         ui_error "Each non-comment line must match one tag, in tagCases order:"
         for ((i=0;i<${#tags[@]};i++)); do
@@ -181,7 +249,12 @@ suite_load_tag_affinity() {
 
     for ((i=0;i<${#tags[@]};i++)); do
         tag=${tags[$i]}
-        line=${lines[$i]}
+        if [ "$i" -lt "${#lines[@]}" ]; then
+            line=${lines[$i]}
+        else
+            line="all"
+            ui_warn "tagNodesFile $rel: no entry for tag '$tag'; using all nodes"
+        fi
 
         if [ "$line" == "all" ] || [ "$line" == "*" ]; then
             SUITE_TAG_ALLOWED[$tag]="__ALL__"
@@ -1349,64 +1422,102 @@ suite_case_state() {
     printf 'QUEUED'
 }
 
-suite_merge_header() {
-    local file=$1
-    local line start i
-    local -a fields
-
-    IFS= read -r line < "$file" || return 1
-    IFS=, read -r -a fields <<< "$line"
-    [ "${fields[0]:-}" == "caseName" ] || return 1
-
-    start=1
-    [ "${fields[1]:-}" == "tag" ] && start=2
-
-    printf 'caseName,tag'
-    for ((i=start;i<${#fields[@]};i++)); do
-        printf ',%s' "${fields[$i]}"
-    done
-}
-
-suite_merge_file_has_tag() {
-    local file=$1
-    local line
-    local -a fields
-
-    IFS= read -r line < "$file" || return 1
-    IFS=, read -r -a fields <<< "$line"
-    [ "${fields[1]:-}" == "tag" ]
-}
-
-suite_merge_rows() {
+suite_merge_table_by_name() {
     local src=$1
     local dst=$2
     local tag=$3
-    local hasTag=$4
     local tmp="${dst}.merge.$$"
+    local line caseName key col
+    local -a fields=()
+    local -a srcCols=() dstCols=() unionCols=() order=()
+    local -A data=()
+    local -A seen=()
+    local srcStart dstStart i
 
-    awk -F, -v OFS=, -v tag="$tag" -v hasTag="$hasTag" '
-        NR==FNR {
-            if (FNR==1) {
-                start = (hasTag == 1 ? 3 : 2)
-                next
-            }
-            line = $1 OFS tag
-            for (i=start; i<=NF; i++) line = line OFS $i
-            new[$1] = line
-            order[++n] = $1
-            next
-        }
-        FNR==1 { print; next }
-        !($1 in new) { print }
-        END { for (i=1; i<=n; i++) print new[order[i]] }
-    ' "$src" "$dst" > "$tmp" || return 1
+    [ -f "$src" ] || return 1
+
+    IFS= read -r line < "$src" || return 1
+    IFS=, read -r -a fields <<< "$line"
+    [ "${fields[0]:-}" == "caseName" ] || return 1
+    srcStart=1
+    [ "${fields[1]:-}" == "tag" ] && srcStart=2
+    for ((i=srcStart;i<${#fields[@]};i++)); do srcCols+=("${fields[$i]}"); done
+
+    if [ -f "$dst" ]; then
+        IFS= read -r line < "$dst" || return 1
+        IFS=, read -r -a fields <<< "$line"
+        [ "${fields[0]:-}" == "caseName" ] || return 1
+        dstStart=1
+        [ "${fields[1]:-}" == "tag" ] && dstStart=2
+        for ((i=dstStart;i<${#fields[@]};i++)); do dstCols+=("${fields[$i]}"); done
+    else
+        dstCols=("${srcCols[@]}")
+    fi
+
+    unionCols=("${dstCols[@]}")
+    for col in "${srcCols[@]}"; do
+        case " ${unionCols[*]} " in
+            *" $col "*) ;;
+            *) unionCols+=("$col") ;;
+        esac
+    done
+
+    if [ -f "$dst" ]; then
+        while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            IFS=, read -r -a fields <<< "$line"
+            caseName=${fields[0]:-}
+            [ -z "$caseName" ] && continue
+            [ "$caseName" == "caseName" ] && continue
+            if [ -z "${seen[$caseName]:-}" ]; then order+=("$caseName"); seen[$caseName]=1; fi
+            for ((i=0;i<${#dstCols[@]};i++)); do
+                key="$caseName"$'\x1f'"${dstCols[$i]}"
+                data["$key"]=${fields[$((dstStart+i))]:-}
+            done
+            key="$caseName"$'\x1f'"tag"
+            if [ "$dstStart" -eq 2 ]; then
+                data["$key"]=${fields[1]:-}
+            else
+                data["$key"]=""
+            fi
+        done < <(tail -n +2 "$dst")
+    fi
+
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        IFS=, read -r -a fields <<< "$line"
+        caseName=${fields[0]:-}
+        [ -z "$caseName" ] && continue
+        [ "$caseName" == "caseName" ] && continue
+        if [ -z "${seen[$caseName]:-}" ]; then order+=("$caseName"); seen[$caseName]=1; fi
+        for ((i=0;i<${#srcCols[@]};i++)); do
+            key="$caseName"$'\x1f'"${srcCols[$i]}"
+            data["$key"]=${fields[$((srcStart+i))]:-}
+        done
+        key="$caseName"$'\x1f'"tag"
+        data["$key"]=$tag
+    done < <(tail -n +2 "$src")
+
+    {
+        local -a headerRow=("caseName" "tag")
+        local -a row=()
+        headerRow+=("${unionCols[@]}")
+        ( IFS=,; printf '%s\n' "${headerRow[*]}" )
+        for caseName in "${order[@]}"; do
+            row=("$caseName" "${data["$caseName"$'\x1f'"tag"]:-}")
+            for col in "${unionCols[@]}"; do
+                row+=("${data["$caseName"$'\x1f'"$col"]:-}")
+            done
+            ( IFS=,; printf '%s\n' "${row[*]}" )
+        done
+    } > "$tmp" || return 1
 
     mv "$tmp" "$dst"
 }
 
 suite_merge_tags() {
-    local tag tagDir src dst base header expected tableHeader tableHeaderExpected
-    local tmpDst hasTag
+    local tag tagDir src dst base
+    local tmpDst
     local matrix="$CASE_DIR/paramDatabase/caseMatrix.csv"
     local table="$CASE_DIR/paramDatabase/paramTable.csv"
     local -a tagWithData=()
@@ -1435,23 +1546,6 @@ suite_merge_tags() {
             continue
         fi
 
-        header=$(suite_merge_header "$tagDir/paramDatabase/caseMatrix.csv") || {
-            ui_error "Invalid caseMatrix header for tag $tag"
-            return 1
-        }
-        tableHeader=$(suite_merge_header "$tagDir/paramDatabase/paramTable.csv") || {
-            ui_error "Invalid paramTable header for tag $tag"
-            return 1
-        }
-
-        if [ -z "${expected:-}" ]; then
-            expected="$header"
-            tableHeaderExpected="$tableHeader"
-        elif [ "$header" != "$expected" ] || [ "$tableHeader" != "$tableHeaderExpected" ]; then
-            ui_error "Tag $tag has a different parameter or result layout; cannot merge"
-            return 1
-        fi
-
         tagWithData+=("$tag")
     done
 
@@ -1463,25 +1557,8 @@ suite_merge_tags() {
     mkdir -p "$CASE_DIR/parametricStudy" "$CASE_DIR/paramDatabase" \
              "$CASE_DIR/parametricLogs" || return 1
 
-    if [ -f "$matrix" ]; then
-        IFS= read -r header < "$matrix"
-        if [ "$header" != "$expected" ]; then
-            ui_error "Main caseMatrix.csv layout does not match tag results"
-            return 1
-        fi
-    else
-        printf '%s\n' "$expected" > "$matrix" || return 1
-    fi
-
-    if [ -f "$table" ]; then
-        IFS= read -r header < "$table"
-        if [ "$header" != "$tableHeaderExpected" ]; then
-            ui_error "Main paramTable.csv layout does not match tag results"
-            return 1
-        fi
-    else
-        printf '%s\n' "$tableHeaderExpected" > "$table" || return 1
-    fi
+    # The main matrix/table are expanded by column name during the merge, so
+    # a second batch of tags may add new parameters or calculationScript keys.
 
     # Copy archives, replacing an older copy of the same case if it exists.
     for tag in "${tagWithData[@]}"; do
@@ -1508,22 +1585,11 @@ suite_merge_tags() {
     for tag in "${tagWithData[@]}"; do
         tagDir="$CASE_DIR/tags/$tag"
 
-        if suite_merge_file_has_tag "$tagDir/paramDatabase/caseMatrix.csv"; then
-            hasTag=1
-        else
-            hasTag=0
-        fi
-        suite_merge_rows "$tagDir/paramDatabase/caseMatrix.csv" "$matrix" "$tag" "$hasTag" || {
+        suite_merge_table_by_name "$tagDir/paramDatabase/caseMatrix.csv" "$matrix" "$tag" || {
             ui_error "Failed to merge caseMatrix for tag $tag"
             return 1
         }
-
-        if suite_merge_file_has_tag "$tagDir/paramDatabase/paramTable.csv"; then
-            hasTag=1
-        else
-            hasTag=0
-        fi
-        suite_merge_rows "$tagDir/paramDatabase/paramTable.csv" "$table" "$tag" "$hasTag" || {
+        suite_merge_table_by_name "$tagDir/paramDatabase/paramTable.csv" "$table" "$tag" || {
             ui_error "Failed to merge paramTable for tag $tag"
             return 1
         }
@@ -1901,6 +1967,7 @@ suite_run() {
     ui_kv "Summary" "$SUITE_ROOT/summary.csv"
     ui_kv "Case index" "$SUITE_ROOT/cases.csv"
     suite_print_summary_rows
+    suite_print_run_metadata
 
     for tag in "${SUITE_TAGS[@]}"; do
         [ "${SUITE_TAG_FAILED[$tag]:-0}" -gt 0 ] && suiteRc=1
@@ -2071,10 +2138,17 @@ suite_delete_cases_main() {
         fi
     done
 
+    ui_section "Delete cases"
+    printf '  %-14s %-20s %-24s %s\n' "Case" "Run tag" "Comment" "Note"
+    for query in "${queries[@]}"; do
+        printf '  %-14s %-20s %-24s %s\n' \
+            "$query" \
+            "$(suite_case_metadata_value "" "$query" runTag)" \
+            "$(suite_case_metadata_value "" "$query" runComment)" \
+            "$(suite_case_metadata_value "" "$query" authorNote)"
+    done
+
     if [ "${DRY_RUN:-0}" -eq 1 ]; then
-        for query in "${queries[@]}"; do
-            ui_kv "$query" "main study"
-        done
         suite_unlock
         trap - EXIT
         return 0
@@ -2087,10 +2161,6 @@ suite_delete_cases_main() {
     fi
 
     if [ "${CLEAN_YES:-0}" -eq 0 ] && [ -t 0 ]; then
-        ui_section "Delete cases"
-        for query in "${queries[@]}"; do
-            ui_kv "$query" "main study"
-        done
         local answer
         read -r -p "Delete these cases and update their databases? [y/N]: " answer
         case "$answer" in
@@ -2128,6 +2198,24 @@ suite_delete_cases_main() {
     suite_unlock
     trap - EXIT
     return 0
+}
+
+suite_print_delete_cases() {
+    local i tag caseName
+
+    ui_section "Delete cases"
+    printf '  %-14s %-12s %-20s %-24s %s\n' \
+        "Case" "Tag" "Run tag" "Comment" "Note"
+
+    for ((i=0;i<${#resolvedCases[@]};i++)); do
+        caseName=${resolvedCases[$i]}
+        tag=${resolvedTags[$i]}
+        printf '  %-14s %-12s %-20s %-24s %s\n' \
+            "$caseName" "$tag" \
+            "$(suite_case_metadata_value "$tag" "$caseName" runTag)" \
+            "$(suite_case_metadata_value "$tag" "$caseName" runComment)" \
+            "$(suite_case_metadata_value "$tag" "$caseName" authorNote)"
+    done
 }
 
 suite_delete_cases() {
@@ -2176,27 +2264,21 @@ suite_delete_cases() {
         return 1
     fi
 
-    if [ "${DRY_RUN:-0}" -eq 0 ] && [ "${CLEAN_YES:-0}" -eq 0 ] && [ -t 0 ]; then
-        ui_section "Delete cases"
-        local i
-        for ((i=0;i<${#resolvedCases[@]};i++)); do
-            ui_kv "${resolvedCases[$i]}" "${resolvedTags[$i]}"
-        done
+    suite_print_delete_cases
+
+    if [ "${DRY_RUN:-0}" -eq 1 ]; then
+        suite_unlock
+        trap - EXIT
+        return 0
+    fi
+
+    if [ "${CLEAN_YES:-0}" -eq 0 ] && [ -t 0 ]; then
         local answer
         read -r -p "Delete these cases and update their databases? [y/N]: " answer
         case "$answer" in
             y|Y|yes|YES) ;;
             *) ui_info "Aborted"; suite_unlock; return 1 ;;
         esac
-    fi
-
-    if [ "${DRY_RUN:-0}" -eq 1 ]; then
-        for ((i=0;i<${#resolvedCases[@]};i++)); do
-            ui_kv "${resolvedCases[$i]}" "${resolvedTags[$i]}"
-        done
-        suite_unlock
-        trap - EXIT
-        return 0
     fi
 
     for ((i=0;i<${#resolvedCases[@]};i++)); do
@@ -2916,6 +2998,16 @@ suite_clean() {
         ui_error "Cleanup needs confirmation; use --yes for whole-suite cleanup"
         suite_unlock
         return 1
+    fi
+
+    suite_print_run_metadata
+
+    if [ "$scope" == "individual" ] && [ "${CLEAN_YES:-0}" -eq 0 ] && [ -t 0 ]; then
+        read -r -p "Clean these tags and their merged main cases? [y/N]: " answer
+        case "$answer" in
+            y|Y|yes|YES) ;;
+            *) ui_info "Aborted"; suite_unlock; return 1 ;;
+        esac
     fi
 
     if [ "$scope" == "whole" ]; then
