@@ -3038,6 +3038,7 @@ suite_clean() {
                 "$CASE_DIR/parametricLogs" \
                 "$CASE_DIR/parametricStatus" \
                 "$CASE_DIR/coreScalingLogs"
+            rm -f "$CASE_DIR/calculationScript.backup"
         else
             suite_clean_main_tags "${SUITE_TAGS[@]}"
         fi
@@ -3050,6 +3051,7 @@ suite_clean() {
                 "$CASE_DIR/tags/$tag/parametricLogs" \
                 "$CASE_DIR/tags/$tag/parametricStatus" \
                 "$CASE_DIR/tags/$tag/coreScalingLogs"
+            rm -f "$CASE_DIR/tags/$tag/calculationScript.backup"
             rm -f "$SUITE_ROOT/tags/$tag.status"
             ui_ok "Cleaned tag $tag"
         done
