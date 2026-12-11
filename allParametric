@@ -122,8 +122,13 @@ Distributed suite:
         containerAllmake true;
 
 Deletion safety:
-  Destructive commands ask a simple addition question.  An empty or wrong
-  answer cancels.  Use --yes to skip the question in scripts.
+  Destructive commands ask a simple arithmetic question (addition,
+  subtraction, multiplication, or division).  An empty or wrong answer
+  cancels.  Use --yes to skip the question in scripts.
+
+History:
+  Runs, appends, deletes, cleanups, merges, reruns, and tag changes are
+  appended to parametricHistory.md in the main case directory.
 
 Cleanup and automation:
   -x, --clean     Remove generated results (asks for confirmation)
@@ -343,6 +348,10 @@ fi
 # background workers can always reach the base case.
 CASE_DIR=$(cd "$CASE_DIR" && pwd) || exit 1
 
+# Keep one history file at the suite root.  Nested tag workers inherit this
+# value, so tag cleanups and reruns are recorded in the main history.
+export PARAMETRIC_HISTORY_ROOT="${PARAMETRIC_HISTORY_ROOT:-$CASE_DIR}"
+
 # When running directly inside tags/<name>, expose the tag name.
 if [ -z "${PARAMETRIC_TAG:-}" ]; then
     case "$CASE_DIR" in
@@ -388,6 +397,12 @@ handle_failed_run() {
     fi
 
     print_failure_notes
+
+    mapfile -t histMeta < <(history_metadata_bullets)
+    history_log "Run failed" \
+        "Mode: $MODE" \
+        "Work directory: $PARAMETRIC_WORK_DIR" \
+        "${histMeta[@]}"
 
     ui_kv "Work directory" "$PARAMETRIC_WORK_DIR"
 
@@ -544,6 +559,15 @@ if [ "$COMMAND" == "clean" ]; then
     exit 0
 fi
 
+if [ "$COMMAND" == "run" ]; then
+    mapfile -t histMeta < <(history_metadata_bullets)
+    history_log "Run started" \
+        "Mode: $MODE" \
+        "Prefix: ${prefix:-}" \
+        "Parameters: ${paramNames[*]:-}" \
+        "${histMeta[@]}"
+fi
+
 validate_core_budget || exit 1
 
 if ! is_true "$coreScreening"; then
@@ -588,6 +612,13 @@ fi
 
 ui_section "Database"
 finalize_database
+
+mapfile -t histMeta < <(history_metadata_bullets)
+history_log "Run completed" \
+    "Mode: $MODE" \
+    "Cases: ${#CASE_NAMES[@]}" \
+    "Prefix: ${prefix:-}" \
+    "${histMeta[@]}"
 
 # --------------------------------------------------
 # Cleanup of temporary base-case backup only

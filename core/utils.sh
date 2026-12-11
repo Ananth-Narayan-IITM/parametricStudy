@@ -226,6 +226,83 @@ parametric_node_label() {
     printf '%s' "$label"
 }
 
+history_file() {
+    printf '%s/parametricHistory.md' "${PARAMETRIC_HISTORY_ROOT:-$CASE_DIR}"
+}
+
+history_init() {
+    local file
+
+    file=$(history_file)
+    [ -s "$file" ] && return 0
+
+    mkdir -p "$(dirname "$file")" 2>/dev/null || return 1
+
+    {
+        printf '# Parametric Study History\n\n'
+        printf 'Case directory: `%s`\n\n' "${PARAMETRIC_HISTORY_ROOT:-$CASE_DIR}"
+        printf 'This file records suite runs, tag changes, merges, deletions, and cleanups.\n'
+    } > "$file" 2>/dev/null || return 1
+
+    return 0
+}
+
+history_log() {
+    local title=$1
+    shift
+    local file stamp item tz
+
+    file=$(history_file)
+    history_init || {
+        if [ "${HISTORY_WARNED:-0}" -eq 0 ]; then
+            ui_warn "Could not create history file: $file"
+            HISTORY_WARNED=1
+        fi
+        return 0
+    }
+
+    tz="${LOG_TIMEZONE:-}"
+    if [ -z "$tz" ]; then
+        tz=$(foamDictionary "${PARAMETRIC_HISTORY_ROOT:-$CASE_DIR}/system/paramDict" \
+            -entry logTimeZone -value 2>/dev/null | tr -d '"[:space:]')
+        tz="${tz:-${TZ:-Asia/Kolkata}}"
+    fi
+
+    stamp=$(TZ="$tz" date '+%Y-%m-%d %H:%M:%S %Z' 2>/dev/null)
+    [ -n "$stamp" ] || stamp=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)
+
+    {
+        printf '\n## %s — %s\n' "$stamp" "$title"
+        for item in "$@"; do
+            [ -n "$item" ] && printf -- '- %s\n' "$item"
+        done
+    } >> "$file" 2>/dev/null || {
+        if [ "${HISTORY_WARNED:-0}" -eq 0 ]; then
+            ui_warn "Could not write history file: $file"
+            HISTORY_WARNED=1
+        fi
+        return 1
+    }
+
+    return 0
+}
+
+history_metadata_bullets() {
+    local dict tag comment note
+
+    dict="${PARAMETRIC_HISTORY_ROOT:-$CASE_DIR}/system/paramDict"
+    [ -f "$dict" ] || dict="$CASE_DIR/system/paramDict"
+    [ -f "$dict" ] || return 0
+
+    tag=$(foamDictionary "$dict" -entry runTag -value 2>/dev/null | tr -d '"')
+    comment=$(foamDictionary "$dict" -entry runComment -value 2>/dev/null | tr -d '"')
+    note=$(foamDictionary "$dict" -entry authorNote -value 2>/dev/null | tr -d '"')
+
+    [ -n "$tag" ] && printf 'Run tag: %s\n' "$tag"
+    [ -n "$comment" ] && printf 'Comment: %s\n' "$comment"
+    [ -n "$note" ] && printf 'Note: %s\n' "$note"
+}
+
 delete_backup_dirs() {
     local dir=$1
 
@@ -260,10 +337,19 @@ handle_existing_data() {
             ui_info "Deleting previous results"
             rm -rf "$dbDir" "$studyDir" "$coreScaleDir"
             delete_backup_dirs "$CASE_DIR"
+            mapfile -t histMeta < <(history_metadata_bullets)
+            history_log "Previous results deleted" \
+                "Mode: --delete" \
+                "Removed: parametricStudy, paramDatabase, coreScalingLogs, backups" \
+                "${histMeta[@]}"
             ;;
 
         --append)
             ui_info "Appending to existing data"
+            mapfile -t histMeta < <(history_metadata_bullets)
+            history_log "Appending to existing results" \
+                "Mode: --append" \
+                "${histMeta[@]}"
             ;;
 
         --backup)
@@ -288,6 +374,12 @@ handle_existing_data() {
 
             backup_folder "$dbDir"
             backup_folder "$studyDir"
+
+            mapfile -t histMeta < <(history_metadata_bullets)
+            history_log "Previous results backed up" \
+                "Mode: --backup" \
+                "Backups: [backupN]parametricStudy, [backupN]paramDatabase" \
+                "${histMeta[@]}"
             ;;
 
         *)

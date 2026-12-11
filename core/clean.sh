@@ -10,6 +10,7 @@ clean_generated_data() {
     local aux=0
     local hasData=0
     local dir
+    local -a removedItems=()
 
     ui_section "Clean parametric data"
 
@@ -32,6 +33,7 @@ clean_generated_data() {
             rm -rf "parametricStudy"
             ui_ok "Removed parametricStudy"
             removed=$((removed + 1))
+            removedItems+=("parametricStudy")
         else
             ui_info "Kept parametricStudy"
         fi
@@ -42,6 +44,7 @@ clean_generated_data() {
             rm -rf "paramDatabase"
             ui_ok "Removed paramDatabase"
             removed=$((removed + 1))
+            removedItems+=("paramDatabase")
         else
             ui_info "Kept paramDatabase"
         fi
@@ -65,12 +68,14 @@ clean_generated_data() {
                     rm -rf "$dir"
                     ui_ok "Removed $dir"
                     removed=$((removed + 1))
+                    removedItems+=("$dir")
                 fi
             done
             rm -f "${prefix:-}"[0-9]*.txt
             rm -f paramDatabase/${prefix:-}[0-9]*.txt
             rm -f paramDatabase/*_mesh.txt
             ui_ok "Removed generated work/log files"
+            removedItems+=("temporary files")
         else
             ui_info "Kept generated work/log files"
         fi
@@ -80,6 +85,14 @@ clean_generated_data() {
         ui_info "Nothing to remove"
     else
         ui_ok "Cleanup complete"
+    fi
+
+    if [ "$removed" -gt 0 ] || [ "${PARAMETRIC_TAGGED_CHILD:-0}" -eq 0 ]; then
+        mapfile -t histMeta < <(history_metadata_bullets)
+        history_log "Cleanup completed" \
+            "Directory: $CASE_DIR" \
+            "Removed: ${removedItems[*]:-nothing}" \
+            "${histMeta[@]}"
     fi
 
     return 0

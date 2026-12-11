@@ -33,6 +33,19 @@ suite_tag_value() {
     foamDictionary "$CASE_DIR/tags/$tag/system/paramDict" -entry "$key" -value 2>/dev/null | tr -d '"'
 }
 
+suite_tag_metadata_bullets() {
+    local tag=$1
+    local tagRunTag tagComment tagNote
+
+    tagRunTag=$(suite_tag_value "$tag" runTag)
+    tagComment=$(suite_tag_value "$tag" runComment)
+    tagNote=$(suite_tag_value "$tag" authorNote)
+
+    [ -n "$tagRunTag" ] && printf 'Run tag: %s\n' "$tagRunTag"
+    [ -n "$tagComment" ] && printf 'Comment: %s\n' "$tagComment"
+    [ -n "$tagNote" ] && printf 'Note: %s\n' "$tagNote"
+}
+
 suite_main_value() {
     local key=$1
     foamDictionary "$CASE_DIR/system/paramDict" -entry "$key" -value 2>/dev/null | tr -d '"'
@@ -433,11 +446,18 @@ suite_prepare_tag() {
         --delete)
             rm -rf "$tagDir/parametricStudy" "$tagDir/paramDatabase" "$tagDir/coreScalingLogs"
             delete_backup_dirs "$tagDir"
+            mapfile -t tagMeta < <(suite_tag_metadata_bullets "$tag")
+            history_log "Tag results deleted" \
+                "Tag: $tag" \
+                "Removed: parametricStudy, paramDatabase, coreScalingLogs, backups" \
+                "${tagMeta[@]}"
             ;;
         --backup)
             suite_backup_dir "$tagDir" parametricStudy
             suite_backup_dir "$tagDir" paramDatabase
             suite_backup_dir "$tagDir" coreScalingLogs
+            mapfile -t tagMeta < <(suite_tag_metadata_bullets "$tag")
+            history_log "Tag results backed up" "Tag: $tag" "${tagMeta[@]}"
             ;;
         --append)
             ;;
@@ -480,11 +500,14 @@ suite_prepare_main_results() {
             rm -rf "$CASE_DIR/parametricStudy" "$CASE_DIR/paramDatabase" \
                    "$CASE_DIR/coreScalingLogs"
             delete_backup_dirs "$CASE_DIR"
+            history_log "Main results deleted" \
+                "Removed: parametricStudy, paramDatabase, coreScalingLogs, backups"
             ;;
         --backup)
             suite_backup_dir "$CASE_DIR" parametricStudy
             suite_backup_dir "$CASE_DIR" paramDatabase
             suite_backup_dir "$CASE_DIR" coreScalingLogs
+            history_log "Main results backed up"
             ;;
     esac
 }
@@ -944,6 +967,12 @@ suite_finalize_tag() {
 
     if [ "$failed" -gt 0 ] && [ "${SUITE_SAVE_FAILED_TAGS:-0}" -eq 0 ]; then
         ui_warn "Tag $tag has $failed failed case(s); database not finalized"
+        mapfile -t tagMeta < <(suite_tag_metadata_bullets "$tag")
+        history_log "Tag not finalized" \
+            "Tag: $tag" \
+            "Failed: $failed" \
+            "Reason: failed cases" \
+            "${tagMeta[@]}"
         return 0
     fi
 
@@ -1000,8 +1029,18 @@ suite_finalize_tag() {
     if [ $? -eq 0 ]; then
         rm -rf "$tagDir/parametricWork"
         ui_ok "Finalized tag $tag"
+        local failedCount
+        failedCount=$(suite_tag_failed_count "$tag")
+        mapfile -t tagMeta < <(suite_tag_metadata_bullets "$tag")
+        history_log "Tag finalized" \
+            "Tag: $tag" \
+            "Cases: ${SUITE_COUNTS[$tag]:-0}" \
+            "Failed: $failedCount" \
+            "${tagMeta[@]}"
     else
         ui_error "Failed to finalize tag $tag"
+        mapfile -t tagMeta < <(suite_tag_metadata_bullets "$tag")
+        history_log "Tag finalization failed" "Tag: $tag" "${tagMeta[@]}"
         return 1
     fi
 }
@@ -1555,6 +1594,7 @@ suite_merge_table_by_name() {
 suite_merge_tags() {
     local tag tagDir src dst base
     local tmpDst
+    local mergedCases=0 mainCases=0
     local matrix="$CASE_DIR/paramDatabase/caseMatrix.csv"
     local table="$CASE_DIR/paramDatabase/paramTable.csv"
     local -a tagWithData=()
@@ -1622,6 +1662,10 @@ suite_merge_tags() {
     for tag in "${tagWithData[@]}"; do
         tagDir="$CASE_DIR/tags/$tag"
 
+        if [ -f "$tagDir/paramDatabase/paramTable.csv" ]; then
+            mergedCases=$((mergedCases + $(wc -l < "$tagDir/paramDatabase/paramTable.csv") - 1))
+        fi
+
         suite_merge_table_by_name "$tagDir/paramDatabase/caseMatrix.csv" "$matrix" "$tag" || {
             ui_error "Failed to merge caseMatrix for tag $tag"
             return 1
@@ -1660,6 +1704,13 @@ suite_merge_tags() {
     suite_rebuild_case_index
     suite_write_summary_all
     suite_write_cases_csv
+
+    [ -f "$table" ] && mainCases=$(( $(wc -l < "$table") - 1 ))
+
+    history_log "Tags merged" \
+        "Tags: ${tagWithData[*]}" \
+        "Merged cases: $mergedCases" \
+        "Main cases: $mainCases"
 
     ui_ok "Merged tagged results into main parametricStudy/ and paramDatabase/"
 }
@@ -1802,6 +1853,12 @@ suite_run() {
         return 1
     fi
 
+    mapfile -t histMeta < <(history_metadata_bullets)
+    history_log "Suite run started" \
+        "Mode: $MODE" \
+        "Tags: ${SUITE_TAGS[*]}" \
+        "${histMeta[@]}"
+
     mkdir -p "$SUITE_ROOT/logs" "$SUITE_ROOT/tags"
     declare -gA SUITE_COUNTS=()
     declare -gA SUITE_CASE_NODE=()
@@ -1854,6 +1911,11 @@ suite_run() {
     done
 
     suite_build_queue
+
+    history_log "Suite execution" \
+        "Tags: ${SUITE_TAGS[*]}" \
+        "Cases: ${#SUITE_Q_CASE[@]}" \
+        "Suite ID: $SUITE_ID"
 
     if distributed_enabled; then
         distributed_init || {
@@ -1958,6 +2020,9 @@ suite_run() {
     if [ "${SUITE_INTERRUPTED:-0}" -eq 1 ]; then
         ui_warn "Interrupted; stopping active cases"
         suite_cancel_active
+        history_log "Suite interrupted" \
+            "Tags: ${SUITE_TAGS[*]}" \
+            "Cases: ${#SUITE_Q_CASE[@]}"
         suite_unlock
         trap - EXIT INT TERM
         return 130
@@ -2017,6 +2082,13 @@ suite_run() {
     for tag in "${SUITE_TAGS[@]}"; do
         [ "${SUITE_TAG_FAILED[$tag]:-0}" -gt 0 ] && suiteRc=1
     done
+
+    local histStatus="completed"
+    [ "$suiteRc" -ne 0 ] && histStatus="completed with failures"
+    history_log "Suite run $histStatus" \
+        "Tags: ${SUITE_TAGS[*]}" \
+        "Cases: ${#SUITE_Q_CASE[@]}" \
+        "Highest case: ${SUITE_PREFIX}${highest}"
 
     suite_unlock
     trap - EXIT
@@ -2200,6 +2272,10 @@ suite_delete_cases_main() {
         suite_remove_table_row "$matrix" "$caseName" ""
         suite_remove_table_row "$CASE_DIR/paramDatabase/paramTable.csv" "$caseName" ""
         ui_ok "Deleted $caseName"
+        history_log "Case deleted" \
+            "Tag: main" \
+            "Case: $caseName" \
+            "Reason: user request"
     done
 
     suite_unlock
@@ -2281,10 +2357,17 @@ suite_delete_cases() {
     for ((i=0;i<${#resolvedCases[@]};i++)); do
         if ! suite_delete_case_from_tag "${resolvedTags[$i]}" "${resolvedCases[$i]}"; then
             ui_error "Failed to delete ${resolvedCases[$i]} from ${resolvedTags[$i]}"
+            history_log "Case deletion failed" \
+                "Tag: ${resolvedTags[$i]}" \
+                "Case: ${resolvedCases[$i]}"
             suite_unlock
             return 1
         fi
         ui_ok "Deleted ${resolvedCases[$i]} from ${resolvedTags[$i]}"
+        history_log "Case deleted" \
+            "Tag: ${resolvedTags[$i]}" \
+            "Case: ${resolvedCases[$i]}" \
+            "Reason: user request"
     done
 
     suite_rebuild_case_index
@@ -2333,6 +2416,11 @@ suite_reset_sequence() {
 
     ui_kv "Highest case" "${prefix}${highest}"
     ui_kv "Next case" "${prefix}$((highest + 1))"
+
+    history_log "Sequence reset" \
+        "Prefix: $prefix" \
+        "Highest case: ${prefix}${highest}" \
+        "Next case: ${prefix}$((highest + 1))"
 
     suite_unlock
     trap - EXIT
@@ -2467,9 +2555,14 @@ suite_rerun_cases() {
     local query line tag caseName
     local rc=0
 
+    history_log "Tagged rerun requested" "Cases: $*"
+
     for query in "$@"; do
         if ! line=$(suite_resolve_case "$query"); then
             ui_error "Case not found or ambiguous: $query"
+            history_log "Case rerun failed" \
+                "Query: $query" \
+                "Reason: case not found or ambiguous"
             rc=1
             continue
         fi
@@ -2479,6 +2572,10 @@ suite_rerun_cases() {
            [ -d "$CASE_DIR/parametricStudy/$caseName" ]; then
             if ! suite_seed_tag_matrix "$tag" "$caseName"; then
                 ui_error "Cannot prepare tag $tag for rerunning merged case $caseName"
+                history_log "Case rerun failed" \
+                    "Tag: $tag" \
+                    "Case: $caseName" \
+                    "Reason: cannot prepare tag matrix"
                 rc=1
                 continue
             fi
@@ -2486,6 +2583,7 @@ suite_rerun_cases() {
 
         if ! PARAMETRIC_TAG="$tag" "$(suite_engine)" "$CASE_DIR/tags/$tag" --rerun "$caseName"; then
             ui_error "Rerun failed for $tag/$caseName"
+            history_log "Case rerun failed" "Tag: $tag" "Case: $caseName"
             rc=1
         fi
     done
@@ -2684,6 +2782,10 @@ suite_rerun_unfinished() {
 
     if [ "${DRY_RUN:-0}" -eq 1 ]; then
         ui_info "Dry run; no cases were rerun"
+        history_log "Rerun unfinished dry run" \
+            "Tags: ${SUITE_TAGS[*]}" \
+            "Unfinished: $total" \
+            "Runnable: $runnable"
         suite_unlock
         trap - EXIT INT TERM
         return 0
@@ -2708,6 +2810,13 @@ suite_rerun_unfinished() {
                 ;;
         esac
     fi
+
+    mapfile -t histMeta < <(history_metadata_bullets)
+    history_log "Rerun unfinished started" \
+        "Tags: ${SUITE_TAGS[*]}" \
+        "Runnable: $runnable" \
+        "Blocked: $blocked" \
+        "${histMeta[@]}"
 
     # Only the selected cases restart from QUEUED.  All other cases keep their
     # archives, tables, and statuses.
@@ -2798,6 +2907,9 @@ suite_rerun_unfinished() {
     if [ "${SUITE_INTERRUPTED:-0}" -eq 1 ]; then
         ui_warn "Interrupted; stopping active cases"
         suite_cancel_active
+        history_log "Rerun unfinished interrupted" \
+            "Tags: ${SUITE_TAGS[*]}" \
+            "Cases: ${#SUITE_Q_TAG[@]}"
         suite_unlock
         trap - EXIT INT TERM
         return 130
@@ -2860,6 +2972,12 @@ suite_rerun_unfinished() {
     for tag in "${SUITE_TAGS[@]}"; do
         [ "${SUITE_TAG_FAILED[$tag]:-0}" -gt 0 ] && rc=1
     done
+
+    local histStatus="completed"
+    [ "$rc" -ne 0 ] && histStatus="completed with failures"
+    history_log "Rerun unfinished $histStatus" \
+        "Tags: ${SUITE_TAGS[*]}" \
+        "Cases: ${#SUITE_Q_TAG[@]}"
 
     suite_unlock
     trap - EXIT INT TERM
@@ -3058,7 +3176,8 @@ suite_clean() {
     else
         for tag in "${SUITE_TAGS[@]}"; do
             # The suite-level confirmation above covers every selected tag.
-            PARAMETRIC_TAG="$tag" "$(suite_engine)" "$CASE_DIR/tags/$tag" --clean --yes || true
+            PARAMETRIC_TAGGED_CHILD=1 PARAMETRIC_TAG="$tag" \
+                "$(suite_engine)" "$CASE_DIR/tags/$tag" --clean --yes || true
         done
         suite_clean_main_tags "${SUITE_TAGS[@]}"
     fi
@@ -3083,6 +3202,11 @@ suite_clean() {
     else
         removeSuite=1
     fi
+
+    history_log "Cleanup completed" \
+        "Scope: $scope" \
+        "Tags: ${SUITE_TAGS[*]}" \
+        "Removed: tag and merged results, work/log/status folders"
 
     suite_unlock
     trap - EXIT

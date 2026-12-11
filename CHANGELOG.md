@@ -1,10 +1,22 @@
 # Changelog
 
+## 2026-12-11 — Run history and varied safety questions
+
+- Added `parametricHistory.md` in the main case directory.  It records suite
+  runs, appends, deletes, cleanups, merges, reruns, tag finalization, and case
+  deletions with timestamps, tag names, case names, and run metadata.
+- The history file survives `--delete`, `--clean`, and `--merge-tags`.  Nested
+  tag cleanups and reruns write to the same main history file.
+- Deletion safety questions now randomly use addition, subtraction,
+  multiplication, or division instead of only addition.
+- Existing cases without a history file are unaffected; the file is created on
+  the first change.
+
 ## 2026-12-10 — Deletion safety questions
 
 - `-d` / `--delete` now asks for confirmation before removing previous results.
   An empty or wrong answer exits without deleting anything.
-- `--delete-cases`, `--merge-tags`, and `--clean` now ask a simple addition
+- `--delete-cases`, `--merge-tags`, and `--clean` now ask a simple arithmetic
   question instead of a y/N prompt.  `--yes` skips the question for automation.
 - `--clean` now also asks before removing generated work, log, status, scaling
   folders, and temporary files.

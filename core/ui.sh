@@ -122,7 +122,7 @@ ui_debug() {
 
 confirm_delete() {
     local prompt=$1
-    local a b expected answer
+    local a b q expected answer op question
 
     if [ "${CLEAN_YES:-0}" -eq 1 ]; then
         return 0
@@ -133,13 +133,38 @@ confirm_delete() {
         return 1
     fi
 
-    a=$((RANDOM % 8 + 2))
-    b=$((RANDOM % 8 + 2))
-    expected=$((a + b))
+    op=$((RANDOM % 4))
+    case "$op" in
+        0)
+            a=$((RANDOM % 8 + 2))
+            b=$((RANDOM % 8 + 2))
+            expected=$((a + b))
+            question="$a + $b"
+            ;;
+        1)
+            a=$((RANDOM % 8 + 4))
+            b=$((RANDOM % (a - 1) + 1))
+            expected=$((a - b))
+            question="$a - $b"
+            ;;
+        2)
+            a=$((RANDOM % 6 + 2))
+            b=$((RANDOM % 6 + 2))
+            expected=$((a * b))
+            question="$a * $b"
+            ;;
+        *)
+            b=$((RANDOM % 6 + 2))
+            q=$((RANDOM % 6 + 2))
+            a=$((b * q))
+            expected=$q
+            question="$a / $b"
+            ;;
+    esac
 
     printf '\n'
     printf '  %s\n' "$prompt"
-    printf '  Safety check: what is %d + %d? ' "$a" "$b"
+    printf '  Safety check: what is %s? ' "$question"
     read -r answer
 
     if [ -z "$answer" ]; then

@@ -100,8 +100,8 @@ allParametric --delete
 ```
 
 Destructive commands such as `--delete`, `--delete-cases`, `--merge-tags`, and
-`--clean` ask a simple addition question before removing anything.  An empty or
-wrong answer cancels the operation.  Use `--yes` to skip the question in
+`--clean` ask a simple arithmetic question before removing anything.  An empty
+or wrong answer cancels the operation.  Use `--yes` to skip the question in
 non-interactive scripts.
 
 `testCase/openfoam` includes a tagged example under `testCase/openfoam/tags` (`coarse` and `fine`)
@@ -614,9 +614,9 @@ allParametric --merge-tags
 `--delete-cases` removes the selected archives, matrix rows and table rows; it
 rebuilds each affected tag’s `paramTable.csv` and updates the suite index and
 summary. Before deleting, it prints the affected case, tag, `runTag`,
-`runComment`, and `authorNote`, then asks a simple addition question.  An empty
-or wrong answer cancels the deletion; `--yes` skips the question.  A suite lock
-prevents concurrent append/delete operations.
+`runComment`, and `authorNote`, then asks a simple arithmetic question.  An
+empty or wrong answer cancels the deletion; `--yes` skips the question.  A suite
+lock prevents concurrent append/delete operations.
 
 `parametricSuite` is coordination/reporting only:
 
@@ -1092,8 +1092,53 @@ testCase/openfoam/
 │       ├── calculationScript
 │       ├── log.Allrun.full           # full command output
 │       └── log.Allrun.<caseName>      # compact run summary
+├── parametricHistory.md            # human-readable run/tag/delete/clean history
 └── coreScalingLogs/                # core-screening runs
 ```
+
+### 7.1 Run history
+
+Every command that changes results appends a Markdown entry to
+`parametricHistory.md` in the main case directory.  The file is created on the
+first change and is not removed by `--delete`, `--clean`, or `--merge-tags`, so
+it keeps the whole story of a multi-tag study.
+
+Each entry records:
+
+- the date and time in the configured `logTimeZone`;
+- the action (run, append, delete, clean, merge, rerun, or case deletion);
+- the tag names and case names involved;
+- the main `runTag`, `runComment`, and `authorNote`;
+- what was removed, backed up, finalized, or merged.
+
+Example:
+
+```markdown
+## 2026-12-11 10:15:32 IST — Suite run started
+- Mode: --append
+- Tags: coarse fine
+- Run tag: new revision
+- Comment: Check
+- Note: Sweeping data
+
+## 2026-12-11 10:20:10 IST — Tag finalized
+- Tag: coarse
+- Cases: 3
+- Failed: 0
+
+## 2026-12-11 10:20:15 IST — Tags merged
+- Tags: coarse fine
+- Merged cases: 6
+- Main cases: 6
+
+## 2026-12-11 10:25:00 IST — Case deleted
+- Tag: coarse
+- Case: c0R6v1
+- Reason: user request
+```
+
+Nested tag cleanups and reruns write to the same main history file, so the
+entries stay in one place even when the engine works inside `tags/<tag>`.
 
 `paramTable.csv` columns are:
 
@@ -1341,7 +1386,7 @@ allParametric -x
 - `calculationScript.backup`
 - leftover `<prefix><number>.txt` files
 
-It asks a simple addition question before deleting:
+It asks a simple arithmetic question before deleting:
 
 - `parametricStudy/`
 - `paramDatabase/`
@@ -3226,17 +3271,25 @@ These require `tag true;` in the main `system/paramDict`.
 
 #### Deletion safety
 
-Every command that removes data asks a simple addition question, for example:
+Every command that removes data asks a simple arithmetic question.  The
+operation is chosen at random from addition, subtraction, multiplication, and
+division, for example:
 
 ```text
   Delete previous results (parametricStudy, paramDatabase, coreScalingLogs, and backups)?
   Safety check: what is 7 + 4?
+
+  Delete these cases, their logs, and update their databases?
+  Safety check: what is 36 / 6?
+
+  Clean these tags, their merged main cases, and generated work/log/status folders?
+  Safety check: what is 9 * 4?
 ```
 
-Type the sum to continue.  An empty answer, a wrong answer, or a non-interactive
-shell without `--yes` cancels the deletion.  This applies to `-d`,
-`--delete-cases`, `--merge-tags`, and `--clean`.  `--yes` skips the question for
-automation and is required when stdin is not a terminal.
+Type the result to continue.  An empty answer, a wrong answer, or a
+non-interactive shell without `--yes` cancels the deletion.  This applies to
+`-d`, `--delete-cases`, `--merge-tags`, and `--clean`.  `--yes` skips the
+question for automation and is required when stdin is not a terminal.
 
 `--clean` removes results; it does not resume anything.  `-x --yes` is the
 whole-suite cleanup and also removes `parametricSuite/`.

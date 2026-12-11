@@ -82,6 +82,12 @@ run_rerun() {
         return 1
     fi
 
+    mapfile -t histMeta < <(history_metadata_bullets)
+    history_log "Rerun requested" \
+        "Tag: ${PARAMETRIC_TAG:-main}" \
+        "Cases: ${CASE_NAMES[*]}" \
+        "${histMeta[@]}"
+
     # Replace the old archived results and old transport-property dumps.
     for caseName in "${CASE_NAMES[@]}"; do
         rm -rf "$PARAMETRIC_STUDY_DIR/$caseName"
@@ -101,7 +107,16 @@ run_rerun() {
         ui_kv "${CASE_NAMES[$i]}" "${CASE_VALUES[$i]}"
     done
 
-    run_all_cases || return 1
+    if ! run_all_cases; then
+        history_log "Rerun failed" \
+            "Tag: ${PARAMETRIC_TAG:-main}" \
+            "Cases: ${CASE_NAMES[*]}"
+        return 1
+    fi
+
+    history_log "Rerun completed" \
+        "Tag: ${PARAMETRIC_TAG:-main}" \
+        "Cases: ${CASE_NAMES[*]}"
 
     return 0
 }
