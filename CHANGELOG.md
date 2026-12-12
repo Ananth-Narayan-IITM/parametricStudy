@@ -1,8 +1,28 @@
 # Changelog
 
+## 2026-12-12 — Case renumbering, tag deletion, and plain-text history
+
+- Added `--renumber-cases START-END` to delete selected tags and compact the
+  remaining cases into a new global sequence starting at 1.  It rewrites
+  archives, status files, work directories, case-specific logs,
+  `caseMatrix.csv`, `paramTable.csv`, and `jobId`, rebuilds suite metadata, and
+  creates a metadata backup.
+- Added `--delete-tags <tag...>` to remove one or more tags from `tagCases` and
+  delete their results, including merged main rows and archives.  Tag
+  directories are kept unless `--remove-tag-dirs` is given.
+- `--tag` and `--tags` now accept multiple tags without quoting.
+- `--renumber-cases` aborts if a tag to delete contains a kept case; use
+  `--force` to override.
+- Changed the history file to plain-text `parametricHistory.txt` with the newest
+  entries at the top.  Existing `.md` history is migrated and removed.
+- Rewrote `allParametric --help` to be concise and point to `testCase/` for
+  complete configuration examples.
+- Expanded `testCase/openfoam` and `testCase/container` `paramDict` files to list
+  all engine options and defaults.
+
 ## 2026-12-11 — Run history and varied safety questions
 
-- Added `parametricHistory.md` in the main case directory.  It records suite
+- Added the run history file in the main case directory.  It records suite
   runs, appends, deletes, cleanups, merges, reruns, tag finalization, and case
   deletions with timestamps, tag names, case names, and run metadata.
 - The history file survives `--delete`, `--clean`, and `--merge-tags`.  Nested

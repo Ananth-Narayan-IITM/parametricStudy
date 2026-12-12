@@ -13,66 +13,71 @@ FoamFile
     object      paramDict;
 }
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
-// SOLVER * * * * * * * * * * * * * * * * * * * * * //
-solver      ehdFoam_b2R4; // Solver name
-studyType   parametricStudy; //parametricStudy, gridIndependence
-prefix      c0R6v;
-tag   true;
-tagCases (coarse fine);
-tagMerge false;
-distributed true; // true = use the node list below
-nodesFile   system/nodes.conf;
-tagNodesFile system/tagNodes.conf; // positional tag -> preferred nodes
-tagAffinityFallback true; // overflow when preferred nodes are full
-processors 8; // default for standalone runs; tags may override
+// This example lists every engine option with its default or a safe example
+// value.  Commented lines are optional.  Copy this file and edit the values
+// that match your study.
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
-// PARALLEL SCREENING * * * * * * * * * * * * * * * *//
+// SOLVER
+solver      ehdFoam_b2R4;       // solver executable
+studyType   parametricStudy;    // parametricStudy | gridIndependence
+prefix      c0R6v;              // case-name prefix
+processors  8;                  // default ranks per case
 
-coreScreening   false; // Boolean for coreScreening (true, false, 1, 0)
-coreList        (1 2 4 6 8 12); // List of cores to be checked
-coreEffMin      0.8; // Minimum required parallel efficiency
+// TAGGED SUITE
+tag                 true;       // false for a single study
+tagCases            (coarse fine);
+tagMerge            false;      // true = merge tag results into the main tree
+distributed         true;       // true = use nodesFile
+nodesFile           system/nodes.conf;
+tagNodesFile        system/tagNodes.conf;
+tagAffinityFallback true;       // overflow to other nodes when preferred are full
 
-// PARALLEL EXECUTION * * * * * * * * * * * * * * * * * *//
+// PARALLEL SCREENING
+coreScreening   false;          // true = run the core-scaling screen first
+coreList        (1 2 4 6 8 12); // ranks to test
+coreEffMin      0.8;            // minimum parallel efficiency
+optimalCore     auto;           // auto or a fixed rank count
 
-availableCores auto; // auto = physical cores (affinity/quota clamped)
-maxConcurrentCases auto; // auto uses the rank capacity
-utilizationTarget 0.9; // safe ranks = floor(physical cores * target)
-continueFromPrevious false; // true = chain cases serially from previous result
-storeAllTime no; // yes = keep every numbered time dir in the archive
-logTimeZone         Asia/Kolkata; // time zone for human-readable logs (UTC, Europe/London, ...)
+// PARALLEL EXECUTION
+availableCores      auto;       // auto = physical cores, or an integer
+maxConcurrentCases  auto;       // auto = rank capacity, or an integer
+utilizationTarget   0.9;        // safe ranks = floor(cores * target)
+continueFromPrevious false;     // true = chain cases serially
+storeAllTime        no;         // yes = keep every numbered time directory
+logTimeZone         Asia/Kolkata;
 
-// MESH FILES * * * * * * * * * * * * * * * * * * * *//
+// DISTRIBUTED LOAD GUARD
+nodeLoadGuard       true;       // skip nodes without enough free cores
+nodeLoadMargin      0;          // extra cores to keep free per launch
+nodeLoadInterval    5;          // seconds between CPU samples
+capacityWaitReport  true;       // warn only when this suite has nothing running
 
+// MESH
 meshFile    "Mesh/c0R6.geo";
 meshOut     "Mesh/c0R6_OF.msh";
+// meshParameters (Nx Ny);      // gridIndependence only
+// Nx (50 100 150);
+// Ny (20 40 60);
 
-// COMMENTS * * * * * * * * * * * * * * * * * * * * *//
-
+// COMMENTS
 runComment  "Check";
 runTag      "new revision";
 authorNote  "Sweeping data";
 
-// PARAMETERS * * * * * * * * * * * * * * * * * * * *//
+// OPTIONAL IDENTITY OVERRIDES
+// runUser        user;
+// nodeIp         192.168.1.10;
+// sshIp          192.168.1.20;
+// identitySource local;        // local | host-env | container
+// node           user@192.168.1.10;
 
-// meshParameters (Nx Ny);
-
-// Nx (50 100 150);
-// Ny (20 40 60);
-
-// sets
-// (
-//     (50 20)
-//     (100 40)
-//     (150 60)
-// );
-
-parameters (M T); // Parameter index for sets
-
+// PARAMETERS
+parameters (M T);               // parameter names used by the case matrix
 M (10 10 30);
 T (10 3 6);
 
-// If sets is present, this will be considered
-
+// Optional explicit sets.  If present, these replace the Cartesian product.
 sets
 (
     (10 30)
@@ -81,4 +86,19 @@ sets
     (20 30)
 );
 
-capacityWaitReport true;
+// CONTAINER WORKERS
+// Uncomment these only when workerRuntime is container.
+// workerRuntime          container;
+// containerImage         dafoam-stable:v6;
+// containerUser          dafoamuser;
+// containerSource        auto;
+// containerMount         /home/dafoamuser/mount;
+// containerEnvScript     /home/dafoamuser/dafoam/loadDAFoam.sh;
+// containerGroup         daFoamReadWrite;
+// containerShmSize       4g;
+// containerAllmake       true;
+// containerAllmakeLocal  true;
+// containerAllmakeTimeout 900;
+// containerKeepOnFailure true;
+
+// ************************************************************************* //

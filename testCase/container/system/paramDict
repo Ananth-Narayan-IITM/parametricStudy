@@ -10,63 +10,80 @@ FoamFile
     version     2.0;
     format      ascii;
     class       dictionary;
-    object      fvSolution;
+    object      paramDict;
 }
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
-// SOLVER * * * * * * * * * * * * * * * * * * * * * //
+// Container-worker example.  The openfoam testCase lists every engine option;
+// this file shows the container-specific values on top of that list.
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// SOLVER
 solver      ehdFoam_b4R11;
 studyType   parametricStudy;
-processors  8;
 prefix      h0R20v;
+processors  8;
 
-// PARALLEL SCREENING * * * * * * * * * * * * * * * *//
+// TAGGED SUITE
+tag                 true;
+tagCases            (h0R20);
+tagMerge            true;
+distributed         true;
+nodesFile           system/nodes.conf;
+tagNodesFile        system/tagNodes.conf;
+tagAffinityFallback true;
 
-coreScreening   false; // Boolean for coreScreening (true, false, 1, 0)
-coreList        (1 2 4 6 8 12); // List of cores to be checked
-coreEffMin      0.7; // Minimum required parallel efficiency
+// PARALLEL SCREENING
+coreScreening   false;
+coreList        (1 2 4 6 8 12);
+coreEffMin      0.7;
+optimalCore     auto;
 
-// PARALLEL EXECUTION * * * * * * * * * * * * * * * * * *//
+// PARALLEL EXECUTION
+availableCores      auto;
+maxConcurrentCases  auto;
+utilizationTarget   0.9;
+continueFromPrevious false;
+storeAllTime        no;
+logTimeZone         Asia/Kolkata;
 
-availableCores auto; // auto = physical cores (affinity/quota clamped)
-maxConcurrentCases  auto; // 'auto' or maximum number of cases to run at once
-utilizationTarget 0.9; // safe ranks = floor(physical cores * target)
-continueFromPrevious false; // true = chain cases serially from previous result
-storeAllTime no; // yes = keep every numbered time dir in the archive
-logTimeZone         Asia/Kolkata; // time zone for human-readable logs (UTC, Europe/London, ...)
+// DISTRIBUTED LOAD GUARD
+nodeLoadGuard       true;
+nodeLoadMargin      0;
+nodeLoadInterval    5;
+capacityWaitReport  true;
 
-// MESH FILES * * * * * * * * * * * * * * * * * * * *//
+// MESH
 meshFile    "Mesh/h0R19.geo";
 meshOut     "Mesh/h0R19_OF.msh";
 
-// COMMENTS * * * * * * * * * * * * * * * * * * * * *//
+// COMMENTS
 runComment  "Primal Solution";
 runTag      "1e-7, Primal tolerance";
 authorNote  "Su2021; Wu2015";
 
-// PARAMETERS * * * * * * * * * * * * * * * * * * * *//
-tag         true;
-tagCases    (h0R20);
-tagMerge    true;
-distributed true;
-nodesFile   system/nodes.conf;
-tagNodesFile system/tagNodes.conf; // positional tag -> preferred nodes
-tagAffinityFallback true; // overflow when preferred nodes are full
-workerRuntime container;
-containerImage dafoam-stable:v6;
-containerUser dafoamuser;
-containerSource auto;
-containerMount /home/dafoamuser/mount;
-containerEnvScript /home/dafoamuser/dafoam/loadDAFoam.sh;
-containerGroup daFoamReadWrite;
-containerShmSize 4g;
-containerAllmake true;
-containerAllmakeLocal true;
-containerAllmakeTimeout 900;
-containerKeepOnFailure true;
+// OPTIONAL IDENTITY OVERRIDES
+// runUser        dafoamuser;
+// nodeIp         192.168.1.10;
+// sshIp          192.168.1.20;
+// identitySource container;
+// node           dafoamuser@192.168.1.10;
 
+// PARAMETERS
 parameters (T);
 T (0 20 50 100 300 400);
 
-// ************************************************************************* //
+// CONTAINER WORKERS
+workerRuntime          container;
+containerImage         dafoam-stable:v6;
+containerUser          dafoamuser;
+containerSource        auto;
+containerMount         /home/dafoamuser/mount;
+containerEnvScript     /home/dafoamuser/dafoam/loadDAFoam.sh;
+containerGroup         daFoamReadWrite;
+containerShmSize       4g;
+containerAllmake       true;
+containerAllmakeLocal  true;
+containerAllmakeTimeout 900;
+containerKeepOnFailure true;
 
-capacityWaitReport true;
+// ************************************************************************* //

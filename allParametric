@@ -27,6 +27,12 @@ EXPECT_TAG=0
 EXPECT_TAGS=0
 TAG_FILTER=()
 DELETE_CASES=()
+DELETE_TAGS=()
+RENUMBER_RANGE=""
+FORCE=0
+REMOVE_TAG_DIRS=0
+EXPECT_RENUMBER_RANGE=0
+EXPECT_DELETE_TAGS=0
 DRY_RUN=0
 CLEAN_YES=0
 SAVE_ON_FAILURE=0
@@ -35,10 +41,12 @@ usage() {
     cat <<'EOF'
 Usage:
   allParametric [caseDir] [options]
-  allParametric [caseDir] --rerun <case1> <case2> ...
+  allParametric [caseDir] --rerun <case...>
   allParametric [caseDir] --rerun-unfinished [--dry-run] [--yes]
   allParametric [caseDir] --case <caseName>
-  allParametric [caseDir] --delete-cases <case1> <case2> ...
+  allParametric [caseDir] --delete-cases <case...>
+  allParametric [caseDir] --delete-tags <tag...>
+  allParametric [caseDir] --renumber-cases <start>-<end> [--delete-tags <tag...>]
   allParametric [caseDir] --reset-sequence
   allParametric [caseDir] --suite-status
   allParametric [caseDir] --metadata
@@ -47,145 +55,95 @@ Usage:
 
 Run modes:
   -a, --append    Append new cases after the highest existing case
-  -d, --delete    Delete previous results before running (asks for confirmation)
+  -d, --delete    Delete previous results before running
   -b, --backup    Back up previous results before running (default)
 
 Case commands:
-  -r, --rerun <case...>   Rerun cases from the base case
-  -c, --case <caseName>   Show case details; follows the live log if running
-      --metadata          Show runTag, runComment, authorNote (main and per tag)
-      --run-info          Alias for --metadata
-  -D, --delete-cases <case...>
-                          Delete selected cases and rebuild their databases
-                          (asks for confirmation)
-  -R, --reset-sequence    Recompute next case from the highest existing case
-      --dry-run           Show the plan for --delete-cases or --rerun-unfinished
+  -r, --rerun <case...>        Rerun cases from the base case
+  -c, --case <caseName>        Show case details; follows the live log
+      --metadata               Show runTag, runComment, authorNote
+  -D, --delete-cases <case...> Delete selected cases
+  -R, --reset-sequence         Recompute the next case from existing results
+      --dry-run                Show the plan for delete/rerun/renumber
 
-Recovery (tagged suites):
-      --rerun-unfinished  Rerun every case that is not DONE with an archive and a
-                          table row; uses the normal local/distributed scheduler
-      --resume            Alias for --rerun-unfinished
-                          Accepts --dry-run, --yes, --tag, --tags
-
-Tagged suite (requires tag=true in the main paramDict):
-      --tag <name>        Limit run/append/merge/clean/rerun-unfinished to one tag
-      --tags "<list>"     Limit to several tags
-      --suite-status      Show tag status, suite summary, and case index
-      --merge-tags        Copy tag results into the main parametricStudy/
-                          and paramDatabase/, then remove tag result folders
-                          (asks for confirmation)
-
-Distributed suite:
-      Set in the main system/paramDict:
-        distributed true;
-        nodesFile system/nodes.conf;
-      Node file format (one node per line):
-        name transport rank cores tempRoot [envScript]
-      Examples:
-        local local 0 auto auto
-        node1 ssh 1 auto auto /home/user/.parametricStudy.env
-      transport : local or ssh
-      rank      : lower number wins scheduling ties
-      cores     : auto (physical cores, affinity/quota clamped) or integer
-      tempRoot  : auto or an absolute path on that node
-      envScript : optional absolute path sourced before the worker starts
-      Synchronize code and tag templates with:
-        ./copyToNodes <caseDir>
-
-      Capacity:
-        availableCores auto;   // physical cores for local/rerun runs
-        utilizationTarget 0.9; // safe ranks = floor(cores * target)
-        nodeLoadGuard true;    // skip nodes without enough free cores
-        nodeLoadMargin 0;      // extra cores to keep free per launch
-        nodeLoadInterval 5;    // seconds between CPU samples
-        capacityWaitReport true; // warn only when this suite has nothing running
-
-      Per-tag processors (tags/<tag>/system/paramDict):
-        processors 4;          // each tag may use a different rank count
-
-      Optional tag placement (tagNodesFile, default system/tagNodes.conf):
-        line 1 -> tagCases[0], line 2 -> tagCases[1], ...
-        local pascal           // node names only
-        all                    // every node
-        // a missing line defaults to all and prints a warning
-        tagAffinityFallback true;  // overflow to other nodes when preferred are full
-
-      Archive:
-        storeAllTime no;        // yes = keep every numbered time directory
-
-      Container worker mode:
-        workerRuntime container;
-        containerImage dafoam-stable:v6;
-        containerSource auto;
-        containerMount /home/dafoamuser/mount;
-        containerEnvScript /home/dafoamuser/dafoam/loadDAFoam.sh;
-        containerAllmake true;
+Tagged suite:
+      --tag <tag...>           Limit a run or clean to one or more tags
+      --tags <tag...>          Same as --tag
+      --delete-tags <tag...>   Remove tags from the suite and delete their results
+      --renumber-cases <start>-<end>
+                               Delete selected tags and compact the remaining cases
+      --force                  Allow deleting a tag that contains kept cases
+      --remove-tag-dirs        Also remove the tag directories
+      --suite-status           Show tag status, summary, and case index
+      --merge-tags             Merge tag results into the main result tree
+      --rerun-unfinished       Rerun every unfinished case
+      --resume                 Alias for --rerun-unfinished
 
 Deletion safety:
-  Destructive commands ask a simple arithmetic question (addition,
-  subtraction, multiplication, or division).  An empty or wrong answer
-  cancels.  Use --yes to skip the question in scripts.
+  Destructive commands ask a simple arithmetic question.  An empty or wrong
+  answer cancels.  Use --yes to skip the question in scripts.
 
-History:
-  Runs, appends, deletes, cleanups, merges, reruns, and tag changes are
-  appended to parametricHistory.md in the main case directory.
-
-Cleanup and automation:
-  -x, --clean     Remove generated results (asks for confirmation)
-                  Tagged mode asks: whole suite or individual tag
-  -y, --yes       Skip deletion safety questions; with --clean use whole suite
+Cleanup and safety:
+  -x, --clean     Remove generated results
+  -y, --yes       Skip deletion safety questions
   -s, --save-on-failure
                   Write partial results and remove work dirs after failure
-  -e, --export    Add this parametricStudy directory to PATH
+  -e, --export    Add this directory to PATH
   -h, --help      Show this help
 
-Examples:
-  allParametric --delete
-  allParametric /path/to/case --append
-  allParametric --rerun h0R20v8 h0R20v9
-  allParametric --rerun-unfinished --dry-run
-  allParametric --rerun-unfinished --yes
-  allParametric --rerun-unfinished --tag coarse --yes
-  allParametric /path/to/case --rerun h0R20v8
-  allParametric --case h0R20v8
-  allParametric --delete-cases h0R20v4 h0R20v7 --dry-run
-  allParametric --delete-cases h0R20v4 h0R20v7
-  allParametric --reset-sequence
+History:
+  Every change is appended to parametricHistory.txt in the main case directory.
+  Newest entries are at the top.
 
-Tagged examples:
-  allParametric --append --tag coarse
-  allParametric --delete-cases h0R20v4 h0R20v7
-  allParametric --case coarse/h0R20v4
-  allParametric --rerun coarse/h0R20v4
+Examples:
+  allParametric /path/to/case --delete
+  allParametric /path/to/case --append
+  allParametric --delete-cases c0R6v1 c0R6v2
+  allParametric --delete-tags coarse fine
+  allParametric --renumber-cases 81-100 --delete-tags coarse fine --dry-run
+  allParametric --renumber-cases 81-100 --delete-tags coarse fine --yes
+  allParametric --rerun-unfinished --dry-run
   allParametric --suite-status
-  allParametric --merge-tags
-  allParametric --tag coarse --clean --yes
   allParametric --clean --yes
 
-Distributed examples:
-  ./copyToNodes /path/to/case
-  allParametric /path/to/case --delete   # with distributed true
-
-Other:
-  allParametric --save-on-failure     # write partial results if a case fails
-  allParametric --export              # add to ~/.bashrc for future shells
-  source ./allParametric --export     # add to this shell only
+Configuration:
+  See testCase/ for complete paramDict, nodes.conf, and tagNodes.conf examples
+  with all options and defaults.  Copy the example that matches your setup and
+  edit the values.
 EOF
 }
 
 for arg in "$@"; do
 
-    if [ "$EXPECT_TAG" -eq 1 ]; then
-        TAG_FILTER+=("$arg")
-        EXPECT_TAG=0
+    if [ "$EXPECT_RENUMBER_RANGE" -eq 1 ]; then
+        RENUMBER_RANGE="$arg"
+        EXPECT_RENUMBER_RANGE=0
         continue
     fi
 
+    if [ "$EXPECT_DELETE_TAGS" -eq 1 ]; then
+        if [[ "$arg" != -* ]]; then
+            DELETE_TAGS+=("$arg")
+            continue
+        fi
+        EXPECT_DELETE_TAGS=0
+    fi
+
+    if [ "$EXPECT_TAG" -eq 1 ]; then
+        if [[ "$arg" != -* ]]; then
+            TAG_FILTER+=("$arg")
+            continue
+        fi
+        EXPECT_TAG=0
+    fi
+
     if [ "$EXPECT_TAGS" -eq 1 ]; then
-        read -r -a _tags <<< "$arg"
-        TAG_FILTER+=("${_tags[@]}")
+        if [[ "$arg" != -* ]]; then
+            read -r -a _tags <<< "$arg"
+            TAG_FILTER+=("${_tags[@]}")
+            continue
+        fi
         EXPECT_TAGS=0
-        continue
     fi
 
     if [ "$EXPECT_CASE_NAME" -eq 1 ]; then
@@ -226,6 +184,24 @@ for arg in "$@"; do
         --delete-cases|-D)
             COMMAND="delete-cases"
             ;;
+        --delete-tags)
+            if [ "$COMMAND" == "renumber-cases" ]; then
+                EXPECT_DELETE_TAGS=1
+            else
+                COMMAND="delete-tags"
+                EXPECT_DELETE_TAGS=1
+            fi
+            ;;
+        --renumber-cases)
+            COMMAND="renumber-cases"
+            EXPECT_RENUMBER_RANGE=1
+            ;;
+        --force)
+            FORCE=1
+            ;;
+        --remove-tag-dirs)
+            REMOVE_TAG_DIRS=1
+            ;;
         --reset-sequence|-R)
             COMMAND="reset-sequence"
             ;;
@@ -264,7 +240,10 @@ for arg in "$@"; do
                 RERUN_CASES+=("$arg")
             elif [ "$COMMAND" == "delete-cases" ]; then
                 DELETE_CASES+=("$arg")
-            elif [ "$COMMAND" == "reset-sequence" ] || [ "$COMMAND" == "suite-status" ] || \
+            elif [ "$COMMAND" == "delete-tags" ]; then
+                DELETE_TAGS+=("$arg")
+            elif [ "$COMMAND" == "renumber-cases" ] || \
+                 [ "$COMMAND" == "reset-sequence" ] || [ "$COMMAND" == "suite-status" ] || \
                  [ "$COMMAND" == "merge-tags" ]; then
                 echo "[FAIL] Unexpected argument: $arg" >&2
                 exit 1
@@ -281,6 +260,16 @@ done
 
 if [ "${PARAMETRIC_WORKER:-0}" -eq 1 ]; then
     COMMAND="worker"
+fi
+
+if [ "$COMMAND" == "renumber-cases" ] && [ -z "$RENUMBER_RANGE" ]; then
+    echo "[FAIL] --renumber-cases requires a range, e.g. 81-100" >&2
+    exit 1
+fi
+
+if [ "$COMMAND" == "delete-tags" ] && [ ${#DELETE_TAGS[@]} -eq 0 ]; then
+    echo "[FAIL] --delete-tags requires at least one tag" >&2
+    exit 1
 fi
 
 # Add the engine directory to PATH.  A child process cannot change its
@@ -447,7 +436,8 @@ fi
 
 if [ "$TAGGED_SUITE" -eq 0 ] && \
    [ "$COMMAND" != "rerun" ] && [ "$COMMAND" != "case" ] && [ "$COMMAND" != "clean" ] && \
-   [ "$COMMAND" != "delete-cases" ] && [ "$COMMAND" != "reset-sequence" ] && \
+   [ "$COMMAND" != "delete-cases" ] && [ "$COMMAND" != "delete-tags" ] && \
+   [ "$COMMAND" != "renumber-cases" ] && [ "$COMMAND" != "reset-sequence" ] && \
    [ "$COMMAND" != "suite-status" ] && [ "$COMMAND" != "merge-tags" ] && \
    [ "$COMMAND" != "metadata" ] && [ "$COMMAND" != "worker" ]; then
     if ! handle_existing_data "$CASE_DIR" "$MODE"; then
@@ -524,6 +514,12 @@ if [ "$TAGGED_SUITE" -eq 1 ]; then
         merge-tags)
             suite_merge_command || exit 1
             ;;
+        delete-tags)
+            suite_delete_tags "${DELETE_TAGS[@]}" || exit 1
+            ;;
+        renumber-cases)
+            suite_renumber_cases "$RENUMBER_RANGE" || exit 1
+            ;;
         metadata)
             suite_metadata_command || exit 1
             ;;
@@ -537,6 +533,11 @@ fi
 
 if [ "$COMMAND" == "rerun-unfinished" ]; then
     ui_error "--rerun-unfinished requires a tagged suite (tag=true in system/paramDict)"
+    exit 1
+fi
+
+if [ "$COMMAND" == "delete-tags" ] || [ "$COMMAND" == "renumber-cases" ]; then
+    ui_error "--$COMMAND requires a tagged suite (tag=true in system/paramDict)"
     exit 1
 fi
 

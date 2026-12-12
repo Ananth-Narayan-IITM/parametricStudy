@@ -227,30 +227,89 @@ parametric_node_label() {
 }
 
 history_file() {
-    printf '%s/parametricHistory.md' "${PARAMETRIC_HISTORY_ROOT:-$CASE_DIR}"
+    printf '%s/parametricHistory.txt' "${PARAMETRIC_HISTORY_ROOT:-$CASE_DIR}"
+}
+
+history_header() {
+    printf 'Parametric Study History\n'
+    printf 'Case directory: %s\n' "${PARAMETRIC_HISTORY_ROOT:-$CASE_DIR}"
+    printf '======================================================================\n'
+}
+
+history_md_entries() {
+    local old=$1
+    local line title stamp action entry=""
+    local -a entries=()
+
+    [ -f "$old" ] || return 0
+
+    while IFS= read -r line; do
+        case "$line" in
+            '## '*)
+                if [ -n "$entry" ]; then
+                    entries+=("$entry")
+                fi
+                title=${line#'## '}
+                if [[ "$title" == *' — '* ]]; then
+                    stamp=${title%% — *}
+                    action=${title#* — }
+                else
+                    stamp=""
+                    action=$title
+                fi
+                entry=""
+                [ -n "$stamp" ] && entry+="$stamp"$'\n'
+                entry+="$action"$'\n'
+                ;;
+            '- '*)
+                [ -n "$entry" ] && entry+="  ${line#'- '}"$'\n'
+                ;;
+        esac
+    done < "$old"
+    [ -n "$entry" ] && entries+=("$entry")
+
+    local i
+    for ((i=${#entries[@]}-1;i>=0;i--)); do
+        printf '%s' "${entries[$i]}"
+        printf '%s\n' '----------------------------------------------------------------------'
+    done
 }
 
 history_init() {
-    local file
-
+    local file old tmp
     file=$(history_file)
+    old="${file%.txt}.md"
+
+    if [ -s "$old" ]; then
+        tmp="${file}.migrate.$$"
+        if [ -s "$file" ]; then
+            {
+                cat "$file"
+                printf '\n'
+                history_md_entries "$old"
+            } > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+        else
+            {
+                history_header
+                printf '\n'
+                history_md_entries "$old"
+            } > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+        fi
+        mv "$tmp" "$file" 2>/dev/null || { rm -f "$tmp"; return 1; }
+        rm -f "$old"
+    fi
+
     [ -s "$file" ] && return 0
 
     mkdir -p "$(dirname "$file")" 2>/dev/null || return 1
-
-    {
-        printf '# Parametric Study History\n\n'
-        printf 'Case directory: `%s`\n\n' "${PARAMETRIC_HISTORY_ROOT:-$CASE_DIR}"
-        printf 'This file records suite runs, tag changes, merges, deletions, and cleanups.\n'
-    } > "$file" 2>/dev/null || return 1
-
+    history_header > "$file" 2>/dev/null || return 1
     return 0
 }
 
 history_log() {
     local title=$1
     shift
-    local file stamp item tz
+    local file stamp item tz tmp
 
     file=$(history_file)
     history_init || {
@@ -271,12 +330,19 @@ history_log() {
     stamp=$(TZ="$tz" date '+%Y-%m-%d %H:%M:%S %Z' 2>/dev/null)
     [ -n "$stamp" ] || stamp=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)
 
+    tmp="${file}.tmp.$$"
     {
-        printf '\n## %s — %s\n' "$stamp" "$title"
+        history_header
+        printf '\n%s\n%s\n' "$stamp" "$title"
         for item in "$@"; do
-            [ -n "$item" ] && printf -- '- %s\n' "$item"
+            [ -n "$item" ] && printf '  %s\n' "$item"
         done
-    } >> "$file" 2>/dev/null || {
+        printf '%s\n' '----------------------------------------------------------------------'
+        if [ -s "$file" ]; then
+            tail -n +4 "$file"
+        fi
+    } > "$tmp" 2>/dev/null && mv "$tmp" "$file" 2>/dev/null || {
+        rm -f "$tmp"
         if [ "${HISTORY_WARNED:-0}" -eq 0 ]; then
             ui_warn "Could not write history file: $file"
             HISTORY_WARNED=1

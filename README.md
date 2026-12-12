@@ -618,6 +618,50 @@ summary. Before deleting, it prints the affected case, tag, `runTag`,
 empty or wrong answer cancels the deletion; `--yes` skips the question.  A suite
 lock prevents concurrent append/delete operations.
 
+#### Deleting tags
+
+`--delete-tags` removes one or more tags from the suite and deletes their
+results, including their rows and archives in the merged main tree.  The tag
+directories are kept by default so the configuration is not lost; add
+`--remove-tag-dirs` to delete them too.
+
+```bash
+allParametric --delete-tags coarse fine --dry-run
+allParametric --delete-tags coarse fine --yes
+```
+
+The command updates `tagCases`, `caseIndex.csv`, `cases.csv`, `summary.csv`,
+`sequence`, and `deletedCases.csv`, and writes a history entry.  It refuses to
+delete every tag; use `--clean --yes` for that.
+
+#### Renumbering cases
+
+`--renumber-cases START-END` deletes the selected tags and compacts the
+remaining cases into a new global sequence starting at 1.
+
+```bash
+# Keep cases 81-100, delete tags coarse and fine, renumber 81->1, 82->2, ...
+allParametric --renumber-cases 81-100 --delete-tags coarse fine --dry-run
+allParametric --renumber-cases 81-100 --delete-tags coarse fine --yes
+```
+
+If `--delete-tags` is omitted, the command infers the tags that contain no
+cases in the keep range.  A tag that contains both kept and deleted cases is
+refused unless `--force` is given.  The command:
+
+- refuses to run while a case is `RUNNING` or `QUEUED`;
+- creates a `[backup-renumber-<timestamp>]` metadata backup;
+- removes the selected tags from `tagCases` and deletes their results;
+- renames archives, status files, work directories, and case-specific logs;
+- updates `caseMatrix.csv`, `paramTable.csv`, and `jobId` metadata;
+- rebuilds `caseIndex.csv`, `cases.csv`, `summary.csv`, `sequence`, and tag
+  status files;
+- writes the old-to-new mapping to the history and to the backup.
+
+The keep range must be the tail of the existing sequence (for example 81-100)
+so the new numbers 1..N are free after the selected tags are deleted.  The
+command checks for collisions and aborts if a target case already exists.
+
 `parametricSuite` is coordination/reporting only:
 
 | File | Purpose |
@@ -1092,49 +1136,62 @@ testCase/openfoam/
 │       ├── calculationScript
 │       ├── log.Allrun.full           # full command output
 │       └── log.Allrun.<caseName>      # compact run summary
-├── parametricHistory.md            # human-readable run/tag/delete/clean history
+├── parametricHistory.txt           # plain-text run/tag/delete/clean history
 └── coreScalingLogs/                # core-screening runs
 ```
 
 ### 7.1 Run history
 
-Every command that changes results appends a Markdown entry to
-`parametricHistory.md` in the main case directory.  The file is created on the
-first change and is not removed by `--delete`, `--clean`, or `--merge-tags`, so
-it keeps the whole story of a multi-tag study.
+Every command that changes results prepends a plain-text entry to
+`parametricHistory.txt` in the main case directory.  The newest entry is at the
+top.  The file is created on the first change and is not removed by `--delete`,
+`--clean`, or `--merge-tags`, so it keeps the whole story of a multi-tag study.
 
 Each entry records:
 
 - the date and time in the configured `logTimeZone`;
-- the action (run, append, delete, clean, merge, rerun, or case deletion);
+- the action (run, append, delete, clean, merge, rerun, renumber, or case
+  deletion);
 - the tag names and case names involved;
 - the main `runTag`, `runComment`, and `authorNote`;
 - what was removed, backed up, finalized, or merged.
 
 Example:
 
-```markdown
-## 2026-12-11 10:15:32 IST — Suite run started
-- Mode: --append
-- Tags: coarse fine
-- Run tag: new revision
-- Comment: Check
-- Note: Sweeping data
+```text
+Parametric Study History
+Case directory: /path/to/case
+======================================================================
 
-## 2026-12-11 10:20:10 IST — Tag finalized
-- Tag: coarse
-- Cases: 3
-- Failed: 0
+2026-12-11 10:25:00 IST
+Case deleted
+  Tag: coarse
+  Case: c0R6v1
+  Reason: user request
+----------------------------------------------------------------------
 
-## 2026-12-11 10:20:15 IST — Tags merged
-- Tags: coarse fine
-- Merged cases: 6
-- Main cases: 6
+2026-12-11 10:20:15 IST
+Tags merged
+  Tags: coarse fine
+  Merged cases: 6
+  Main cases: 6
+----------------------------------------------------------------------
 
-## 2026-12-11 10:25:00 IST — Case deleted
-- Tag: coarse
-- Case: c0R6v1
-- Reason: user request
+2026-12-11 10:20:10 IST
+Tag finalized
+  Tag: coarse
+  Cases: 3
+  Failed: 0
+----------------------------------------------------------------------
+
+2026-12-11 10:15:32 IST
+Suite run started
+  Mode: --append
+  Tags: coarse fine
+  Run tag: new revision
+  Comment: Check
+  Note: Sweeping data
+----------------------------------------------------------------------
 ```
 
 Nested tag cleanups and reruns write to the same main history file, so the
@@ -1305,17 +1362,23 @@ allParametric --rerun <case...>   # or -r
 allParametric --case <caseName>    # or -c
 allParametric --metadata        # runTag, runComment, authorNote (main and tags)
 allParametric --run-info        # alias for --metadata
-allParametric --append --tag <tag> # limit a tagged run to one tag
-allParametric --append --tags "coarse fine"  # limit to several tags
+allParametric --append --tag <tag...>   # limit a tagged run to one or more tags
+allParametric --append --tags <tag...>  # same as --tag
 allParametric --delete-cases <case...>  # or -D; asks before removing cases
 allParametric --delete-cases <case...> --dry-run
+allParametric --delete-tags <tag...>    # remove tags and their results
+allParametric --delete-tags <tag...> --dry-run
+allParametric --renumber-cases <start>-<end> [--delete-tags <tag...>]
+allParametric --renumber-cases <start>-<end> --delete-tags <tag...> --dry-run
+allParametric --force                   # allow deleting a tag with kept cases
+allParametric --remove-tag-dirs         # also remove tag directories
 allParametric --reset-sequence  # or -R; default highest+1 behaviour
 allParametric --suite-status    # tag status, suite summary, and cases
 allParametric --merge-tags      # collect tag results; asks before cleanup
 allParametric --clean           # or -x; asks before deleting generated results
 allParametric --clean --yes     # non-interactive whole-suite cleanup
 allParametric --yes             # skip deletion safety questions
-allParametric --tag <tag> --clean --yes  # clean one tag and its merged cases
+allParametric --tag <tag...> --clean --yes  # clean selected tags
 allParametric --save-on-failure  # or -s; write partial results automatically
 allParametric --export       # add this directory to PATH
 
@@ -3254,8 +3317,12 @@ These require `tag true;` in the main `system/paramDict`.
 
 | Option | Meaning |
 |---|---|
-| `--tag <name>` | Limit run/append/merge/clean/rerun-unfinished to one tag |
-| `--tags "<list>"` | Limit to several tags, e.g. `--tags "coarse fine"` |
+| `--tag <tag...>` | Limit run/append/merge/clean/rerun-unfinished to one or more tags |
+| `--tags <tag...>` | Same as `--tag` |
+| `--delete-tags <tag...>` | Remove tags from `tagCases` and delete their results |
+| `--renumber-cases <start>-<end>` | Delete selected tags and compact the remaining cases |
+| `--force` | Allow deleting a tag that contains kept cases |
+| `--remove-tag-dirs` | Also remove the tag directories |
 | `--suite-status` | Print tag status, suite summary, and the case index |
 | `--merge-tags` | Copy tag results into the main result tree and databases; asks before removing tag result folders |
 
