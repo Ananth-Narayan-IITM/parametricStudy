@@ -290,9 +290,6 @@ suite_print_tag_table() {
 }
 
 suite_print_run_metadata() {
-    local tag key value cases done failed state first last
-    local -a metadataTags=()
-
     ui_section "Main metadata"
     ui_kv "Case directory" "$CASE_DIR"
     ui_kv "ParamDict" "$CASE_DIR/system/paramDict"
@@ -305,52 +302,6 @@ suite_print_run_metadata() {
     fi
 
     suite_print_tag_table
-
-    mapfile -t metadataTags < <(suite_all_tags_for_metadata)
-    for tag in "${metadataTags[@]}"; do
-        ui_section "Tag: $tag"
-        ui_kv "Tag directory" "$CASE_DIR/tags/$tag"
-
-        if [ ! -d "$CASE_DIR/tags/$tag" ]; then
-            ui_warn "Tag directory not found: tags/$tag"
-            continue
-        fi
-        if [ ! -f "$CASE_DIR/tags/$tag/system/paramDict" ]; then
-            ui_warn "Tag paramDict not found: tags/$tag/system/paramDict"
-            continue
-        fi
-
-        ui_kv "ParamDict" "$CASE_DIR/tags/$tag/system/paramDict"
-        suite_print_dict_details "$CASE_DIR/tags/$tag/system/paramDict"
-        ui_kv "Effective run tag" "$(suite_tag_metadata_value "$tag" runTag)"
-        ui_kv "Effective comment" "$(suite_tag_metadata_value "$tag" runComment)"
-        ui_kv "Effective note" "$(suite_tag_metadata_value "$tag" authorNote)"
-
-        if [ -f "$SUITE_ROOT/tags/$tag.status" ]; then
-            cases=""
-            done=""
-            failed=""
-            state=""
-            first=""
-            last=""
-            while IFS='=' read -r key value; do
-                case "$key" in
-                    cases) cases=$value ;;
-                    done) done=$value ;;
-                    failed) failed=$value ;;
-                    state) state=$value ;;
-                    firstCase) first=$value ;;
-                    lastCase) last=$value ;;
-                esac
-            done < "$SUITE_ROOT/tags/$tag.status"
-            ui_kv "Cases" "${cases:-?}"
-            ui_kv "Done" "${done:-?}"
-            ui_kv "Failed" "${failed:-?}"
-            ui_kv "Status" "${state:-?}"
-            ui_kv "First case" "${first:-?}"
-            ui_kv "Last case" "${last:-?}"
-        fi
-    done
 }
 
 suite_metadata_command() {

@@ -2,11 +2,11 @@
 
 ## 2026-12-12 — Expanded metadata report
 
-- `--metadata` now prints all non-empty main and per-tag `paramDict` details,
-  the suite summary, and per-tag case counts/status.  It is the single place to
-  inspect solver, parameters, tag settings, distributed/container settings, run
-  metadata, and tag progress before deciding what to delete, clean, merge, or
-  renumber.
+- `--metadata` now prints all non-empty main `paramDict` details, the suite
+  summary, and an All tags table with per-tag comments and case counts/status.
+  It is the single place to inspect solver, parameters, tag settings,
+  distributed/container settings, run metadata, and tag progress before
+  deciding what to delete, clean, merge, or renumber.
 - Values are normalized for readability (paths, time zones, and lists).
 - Added an **All tags** table that lists every tag directory under `tags/`,
   including tags not listed in `tagCases`, with wrapped run tag/comment/note
@@ -14,6 +14,8 @@
 - `--metadata` no longer aborts when a tag in `tagCases` is missing its
   directory or `system/paramDict`; it shows the missing tag in the table and
   continues.
+- `--metadata` now stops after the **All tags** table; detailed per-tag
+  sections are no longer printed.
 
 ## 2026-12-12 — Case renumbering, tag deletion, and plain-text history
 

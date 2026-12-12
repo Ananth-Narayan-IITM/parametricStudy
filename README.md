@@ -1412,14 +1412,14 @@ In a tagged suite this prints:
 - an **All tags** table listing every tag directory under `tags/`, including
   tags that are not listed in `tagCases`.  It shows `Listed` (yes/no), case
   counts, status, and the tag's `runTag`, `runComment`, and `authorNote`, with
-  long details wrapped inside the table;
-- one detailed section per tag, including unlisted tags, with the tag's
-  `system/paramDict` details, effective run metadata, and case counts/status.
+  long details wrapped inside the table.
 
-The same metadata block is printed at the end of every suite run.  Missing tag
-directories or `system/paramDict` files are shown in the table instead of
-aborting the report, so you can still inspect every tag under `tags/`.  Use this
-view to decide which tags or cases to delete, clean, merge, or renumber.
+The report stops after the **All tags** table; individual per-tag detail
+sections are not printed.  The same metadata block is printed at the end of
+every suite run.  Missing tag directories or `system/paramDict` files are shown
+in the table instead of aborting the report, so you can still inspect every tag
+under `tags/`.  Use this view to decide which tags or cases to delete, clean,
+merge, or renumber.
 
 ### Failed cases
 
