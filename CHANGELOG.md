@@ -11,6 +11,9 @@
 - Added an **All tags** table that lists every tag directory under `tags/`,
   including tags not listed in `tagCases`, with wrapped run tag/comment/note
   details and case counts/status.
+- `--metadata` no longer aborts when a tag in `tagCases` is missing its
+  directory or `system/paramDict`; it shows the missing tag in the table and
+  continues.
 
 ## 2026-12-12 — Case renumbering, tag deletion, and plain-text history
 

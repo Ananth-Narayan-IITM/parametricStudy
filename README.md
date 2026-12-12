@@ -1416,8 +1416,10 @@ In a tagged suite this prints:
 - one detailed section per tag, including unlisted tags, with the tag's
   `system/paramDict` details, effective run metadata, and case counts/status.
 
-The same metadata block is printed at the end of every suite run.  Use this view
-to decide which tags or cases to delete, clean, merge, or renumber.
+The same metadata block is printed at the end of every suite run.  Missing tag
+directories or `system/paramDict` files are shown in the table instead of
+aborting the report, so you can still inspect every tag under `tags/`.  Use this
+view to decide which tags or cases to delete, clean, merge, or renumber.
 
 ### Failed cases
 

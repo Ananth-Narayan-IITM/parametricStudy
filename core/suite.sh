@@ -179,7 +179,6 @@ suite_all_tag_dirs() {
     shopt -s nullglob
     for dir in "$CASE_DIR"/tags/*; do
         [ -d "$dir" ] || continue
-        [ -f "$dir/system/paramDict" ] || continue
         printf '%s\n' "${dir##*/}"
     done
     shopt -u nullglob
@@ -204,7 +203,7 @@ suite_all_tags_for_metadata() {
 
 suite_print_tag_table() {
     local tag inList cases done failed state runTag comment note
-    local key value first line wrapped
+    local key value first line wrapped dict
     local -a metadataTags=()
     local -a details=()
 
@@ -260,14 +259,18 @@ suite_print_tag_table() {
             fi
         fi
 
-        runTag=$(suite_dict_value "$CASE_DIR/tags/$tag/system/paramDict" runTag)
-        comment=$(suite_dict_value "$CASE_DIR/tags/$tag/system/paramDict" runComment)
-        note=$(suite_dict_value "$CASE_DIR/tags/$tag/system/paramDict" authorNote)
-        [ -z "$runTag" ] && runTag="-"
-        [ -z "$comment" ] && comment="-"
-        [ -z "$note" ] && note="-"
-
-        details=("Run tag: $runTag" "Comment: $comment" "Note: $note")
+        dict="$CASE_DIR/tags/$tag/system/paramDict"
+        if [ ! -f "$dict" ]; then
+            details=("Missing: tags/$tag/system/paramDict")
+        else
+            runTag=$(suite_dict_value "$dict" runTag)
+            comment=$(suite_dict_value "$dict" runComment)
+            note=$(suite_dict_value "$dict" authorNote)
+            [ -z "$runTag" ] && runTag="-"
+            [ -z "$comment" ] && comment="-"
+            [ -z "$note" ] && note="-"
+            details=("Run tag: $runTag" "Comment: $comment" "Note: $note")
+        fi
 
         first=1
         for line in "${details[@]}"; do
@@ -307,6 +310,16 @@ suite_print_run_metadata() {
     for tag in "${metadataTags[@]}"; do
         ui_section "Tag: $tag"
         ui_kv "Tag directory" "$CASE_DIR/tags/$tag"
+
+        if [ ! -d "$CASE_DIR/tags/$tag" ]; then
+            ui_warn "Tag directory not found: tags/$tag"
+            continue
+        fi
+        if [ ! -f "$CASE_DIR/tags/$tag/system/paramDict" ]; then
+            ui_warn "Tag paramDict not found: tags/$tag/system/paramDict"
+            continue
+        fi
+
         ui_kv "ParamDict" "$CASE_DIR/tags/$tag/system/paramDict"
         suite_print_dict_details "$CASE_DIR/tags/$tag/system/paramDict"
         ui_kv "Effective run tag" "$(suite_tag_metadata_value "$tag" runTag)"
@@ -342,14 +355,9 @@ suite_print_run_metadata() {
 
 suite_metadata_command() {
     # Read-only: metadata comes from the paramDict files, so no suite lock or
-    # parametricSuite folder is needed.
-    if ! suite_read_tags; then
-        return 1
-    fi
-    if ! suite_validate_tags; then
-        return 1
-    fi
-
+    # parametricSuite folder is needed.  Do not validate tag directories here:
+    # the report should still show missing or unlisted tags.
+    suite_read_tag_cases_all
     suite_print_run_metadata
     return 0
 }
@@ -432,9 +440,8 @@ suite_merge_enabled() {
     esac
 }
 
-suite_read_tags() {
-    local raw
-    local tag
+suite_read_tag_cases_all() {
+    local raw tag
 
     SUITE_TAGS=()
 
@@ -449,6 +456,12 @@ suite_read_tags() {
         [ -z "$tag" ] && continue
         SUITE_TAGS+=("$tag")
     done
+}
+
+suite_read_tags() {
+    local tag
+
+    suite_read_tag_cases_all
 
     if [ ${#SUITE_TAGS[@]} -eq 0 ]; then
         ui_error "tag is enabled but tagCases is empty"
