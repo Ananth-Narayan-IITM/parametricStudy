@@ -28,10 +28,14 @@ EXPECT_TAGS=0
 TAG_FILTER=()
 DELETE_CASES=()
 DELETE_TAGS=()
+RENUMBER_TAGS=()
 RENUMBER_RANGE=""
+RENUMBER_START=""
 FORCE=0
 REMOVE_TAG_DIRS=0
 EXPECT_RENUMBER_RANGE=0
+EXPECT_RENUMBER_TAGS=0
+EXPECT_RENUMBER_START=0
 EXPECT_DELETE_TAGS=0
 DRY_RUN=0
 CLEAN_YES=0
@@ -47,6 +51,7 @@ Usage:
   allParametric [caseDir] --delete-cases <case...>
   allParametric [caseDir] --delete-tags <tag...>
   allParametric [caseDir] --renumber-cases <start>-<end> [--delete-tags <tag...>]
+  allParametric [caseDir] --renumber-tags <tag...> [--start <n>]
   allParametric [caseDir] --reset-sequence
   allParametric [caseDir] --suite-status
   allParametric [caseDir] --metadata
@@ -72,6 +77,8 @@ Tagged suite:
       --delete-tags <tag...>   Remove tags from the suite and delete their results
       --renumber-cases <start>-<end>
                                Delete selected tags and compact the remaining cases
+      --renumber-tags <tag...> Renumber the cases of the selected tags
+      --start <n>              Start numbering at n (default 1)
       --force                  Allow deleting a tag that contains kept cases
       --remove-tag-dirs        Also remove the tag directories
       --suite-status           Show tag status, summary, and case index
@@ -102,6 +109,8 @@ Examples:
   allParametric --delete-tags coarse fine
   allParametric --renumber-cases 81-100 --delete-tags coarse fine --dry-run
   allParametric --renumber-cases 81-100 --delete-tags coarse fine --yes
+  allParametric --renumber-tags coarse --start 10 --dry-run
+  allParametric --renumber-tags coarse --start 10 --yes
   allParametric --rerun-unfinished --dry-run
   allParametric --suite-status
   allParametric --clean --yes
@@ -119,6 +128,20 @@ for arg in "$@"; do
         RENUMBER_RANGE="$arg"
         EXPECT_RENUMBER_RANGE=0
         continue
+    fi
+
+    if [ "$EXPECT_RENUMBER_START" -eq 1 ]; then
+        RENUMBER_START="$arg"
+        EXPECT_RENUMBER_START=0
+        continue
+    fi
+
+    if [ "$EXPECT_RENUMBER_TAGS" -eq 1 ]; then
+        if [[ "$arg" != -* ]]; then
+            RENUMBER_TAGS+=("$arg")
+            continue
+        fi
+        EXPECT_RENUMBER_TAGS=0
     fi
 
     if [ "$EXPECT_DELETE_TAGS" -eq 1 ]; then
@@ -196,6 +219,13 @@ for arg in "$@"; do
             COMMAND="renumber-cases"
             EXPECT_RENUMBER_RANGE=1
             ;;
+        --renumber-tags)
+            COMMAND="renumber-tags"
+            EXPECT_RENUMBER_TAGS=1
+            ;;
+        --start)
+            EXPECT_RENUMBER_START=1
+            ;;
         --force)
             FORCE=1
             ;;
@@ -242,6 +272,8 @@ for arg in "$@"; do
                 DELETE_CASES+=("$arg")
             elif [ "$COMMAND" == "delete-tags" ]; then
                 DELETE_TAGS+=("$arg")
+            elif [ "$COMMAND" == "renumber-tags" ]; then
+                RENUMBER_TAGS+=("$arg")
             elif [ "$COMMAND" == "renumber-cases" ] || \
                  [ "$COMMAND" == "reset-sequence" ] || [ "$COMMAND" == "suite-status" ] || \
                  [ "$COMMAND" == "merge-tags" ]; then
@@ -269,6 +301,11 @@ fi
 
 if [ "$COMMAND" == "delete-tags" ] && [ ${#DELETE_TAGS[@]} -eq 0 ]; then
     echo "[FAIL] --delete-tags requires at least one tag" >&2
+    exit 1
+fi
+
+if [ "$COMMAND" == "renumber-tags" ] && [ ${#RENUMBER_TAGS[@]} -eq 0 ]; then
+    echo "[FAIL] --renumber-tags requires at least one tag" >&2
     exit 1
 fi
 
@@ -437,7 +474,8 @@ fi
 if [ "$TAGGED_SUITE" -eq 0 ] && \
    [ "$COMMAND" != "rerun" ] && [ "$COMMAND" != "case" ] && [ "$COMMAND" != "clean" ] && \
    [ "$COMMAND" != "delete-cases" ] && [ "$COMMAND" != "delete-tags" ] && \
-   [ "$COMMAND" != "renumber-cases" ] && [ "$COMMAND" != "reset-sequence" ] && \
+   [ "$COMMAND" != "renumber-cases" ] && [ "$COMMAND" != "renumber-tags" ] && \
+   [ "$COMMAND" != "reset-sequence" ] && \
    [ "$COMMAND" != "suite-status" ] && [ "$COMMAND" != "merge-tags" ] && \
    [ "$COMMAND" != "metadata" ] && [ "$COMMAND" != "worker" ]; then
     if ! handle_existing_data "$CASE_DIR" "$MODE"; then
@@ -520,6 +558,9 @@ if [ "$TAGGED_SUITE" -eq 1 ]; then
         renumber-cases)
             suite_renumber_cases "$RENUMBER_RANGE" || exit 1
             ;;
+        renumber-tags)
+            suite_renumber_tags "${RENUMBER_TAGS[@]}" || exit 1
+            ;;
         metadata)
             suite_metadata_command || exit 1
             ;;
@@ -536,7 +577,8 @@ if [ "$COMMAND" == "rerun-unfinished" ]; then
     exit 1
 fi
 
-if [ "$COMMAND" == "delete-tags" ] || [ "$COMMAND" == "renumber-cases" ]; then
+if [ "$COMMAND" == "delete-tags" ] || [ "$COMMAND" == "renumber-cases" ] || \
+   [ "$COMMAND" == "renumber-tags" ]; then
     ui_error "--$COMMAND requires a tagged suite (tag=true in system/paramDict)"
     exit 1
 fi

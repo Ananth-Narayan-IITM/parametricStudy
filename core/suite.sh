@@ -3100,9 +3100,284 @@ suite_delete_tags() {
     return 0
 }
 
+suite_renumber_start() {
+    local start=${RENUMBER_START:-}
+
+    if [ -z "$start" ]; then
+        if [ -t 0 ]; then
+            read -r -p "Start numbering at [1]: " start
+        fi
+        start=${start:-1}
+    fi
+
+    if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -lt 1 ]; then
+        ui_error "Start number must be a positive integer"
+        return 1
+    fi
+
+    printf '%s' "$start"
+}
+
+suite_tag_case_list() {
+    local tag=$1
+    local -A seen=()
+    local caseName number table dir base
+
+    table="$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv"
+    if [ -f "$table" ]; then
+        while IFS=, read -r caseName rest; do
+            [ "$caseName" == "caseName" ] && continue
+            [ -z "$caseName" ] && continue
+            number=${caseName#"$SUITE_PREFIX"}
+            [[ "$number" =~ ^[0-9]+$ ]] || continue
+            [ -n "${seen[$caseName]:-}" ] && continue
+            seen[$caseName]=1
+            printf '%s\t%s\n' "$number" "$caseName"
+        done < <(tail -n +2 "$table")
+    fi
+
+    table="$CASE_DIR/tags/$tag/paramDatabase/caseMatrix.csv"
+    if [ -f "$table" ]; then
+        while IFS=, read -r caseName rest; do
+            [ "$caseName" == "caseName" ] && continue
+            [ -z "$caseName" ] && continue
+            number=${caseName#"$SUITE_PREFIX"}
+            [[ "$number" =~ ^[0-9]+$ ]] || continue
+            [ -n "${seen[$caseName]:-}" ] && continue
+            seen[$caseName]=1
+            printf '%s\t%s\n' "$number" "$caseName"
+        done < <(tail -n +2 "$table")
+    fi
+
+    shopt -s nullglob
+    for dir in "$CASE_DIR/tags/$tag/parametricStudy/${SUITE_PREFIX}"[0-9]*; do
+        [ -d "$dir" ] || continue
+        base=${dir##*/}
+        number=${base#"$SUITE_PREFIX"}
+        [[ "$number" =~ ^[0-9]+$ ]] || continue
+        [ -n "${seen[$base]:-}" ] && continue
+        seen[$base]=1
+        printf '%s\t%s\n' "$number" "$base"
+    done
+    shopt -u nullglob
+
+    shopt -s nullglob
+    for dir in "$CASE_DIR/tags/$tag/parametricStatus/${SUITE_PREFIX}"[0-9]*.status; do
+        [ -f "$dir" ] || continue
+        base=${dir##*/}
+        base=${base%.status}
+        number=${base#"$SUITE_PREFIX"}
+        [[ "$number" =~ ^[0-9]+$ ]] || continue
+        [ -n "${seen[$base]:-}" ] && continue
+        seen[$base]=1
+        printf '%s\t%s\n' "$number" "$base"
+    done
+    shopt -u nullglob
+
+    table="$CASE_DIR/paramDatabase/paramTable.csv"
+    if [ -f "$table" ]; then
+        while IFS=, read -r caseName rowTag rest; do
+            [ "$caseName" == "caseName" ] && continue
+            [ "$rowTag" == "$tag" ] || continue
+            [ -z "$caseName" ] && continue
+            number=${caseName#"$SUITE_PREFIX"}
+            [[ "$number" =~ ^[0-9]+$ ]] || continue
+            [ -n "${seen[$caseName]:-}" ] && continue
+            seen[$caseName]=1
+            printf '%s\t%s\n' "$number" "$caseName"
+        done < <(tail -n +2 "$table")
+    fi
+}
+
+suite_renumber_tags() {
+    local -a tags=("$@")
+    local tag start prefix tagPrefix
+    local -a mapTags=() mapOld=() mapNew=()
+    local counter i line number caseName oldName newName oldJob newJob state backup highest
+    local -A seenNew=()
+
+    [ ${#tags[@]} -eq 0 ] && {
+        ui_error "No tags supplied to --renumber-tags"
+        return 1
+    }
+
+    start=$(suite_renumber_start) || return 1
+
+    suite_load_timezone
+    suite_lock || return 1
+    trap 'suite_unlock' EXIT
+
+    suite_read_tag_cases_all
+
+    prefix=""
+    for tag in "${tags[@]}"; do
+        if [ ! -d "$CASE_DIR/tags/$tag" ]; then
+            ui_error "Tag directory not found: tags/$tag"
+            suite_unlock
+            return 1
+        fi
+        if [ ! -f "$CASE_DIR/tags/$tag/system/paramDict" ]; then
+            ui_error "Tag paramDict not found: tags/$tag/system/paramDict"
+            suite_unlock
+            return 1
+        fi
+        tagPrefix=$(suite_tag_prefix "$tag")
+        if [ -z "$tagPrefix" ]; then
+            ui_error "Tag $tag has no prefix"
+            suite_unlock
+            return 1
+        fi
+        if [ -z "$prefix" ]; then
+            prefix=$tagPrefix
+        elif [ "$tagPrefix" != "$prefix" ]; then
+            ui_error "All tags must use the same prefix (expected '$prefix', got '$tagPrefix' in '$tag')"
+            suite_unlock
+            return 1
+        fi
+    done
+    SUITE_PREFIX=$prefix
+
+    counter=$start
+    for tag in "${tags[@]}"; do
+        local -a cases=()
+        mapfile -t cases < <(suite_tag_case_list "$tag" | sort -t$'\t' -k1,1n)
+        if [ ${#cases[@]} -eq 0 ]; then
+            ui_warn "Tag $tag has no cases to renumber"
+            continue
+        fi
+        for line in "${cases[@]}"; do
+            IFS=$'\t' read -r number caseName <<< "$line"
+            mapTags+=("$tag")
+            mapOld+=("$caseName")
+            mapNew+=("$counter")
+            counter=$((counter + 1))
+        done
+    done
+
+    if [ ${#mapOld[@]} -eq 0 ]; then
+        ui_error "No cases found for the selected tags"
+        suite_unlock
+        return 1
+    fi
+
+    for ((i=0;i<${#mapOld[@]};i++)); do
+        newName="${SUITE_PREFIX}${mapNew[$i]}"
+        if [ -n "${seenNew[$newName]:-}" ]; then
+            ui_error "Renumbering would create duplicate case name: $newName"
+            ui_error "Run the command once per tag with a different --start value"
+            suite_unlock
+            return 1
+        fi
+        seenNew[$newName]=1
+    done
+
+    for ((i=0;i<${#mapOld[@]};i++)); do
+        tag=${mapTags[$i]}
+        oldName=${mapOld[$i]}
+        newName="${SUITE_PREFIX}${mapNew[$i]}"
+        state=$(suite_case_state "$tag" "$oldName")
+        case "$state" in
+            RUNNING|QUEUED)
+                ui_error "Case $oldName in tag $tag is $state; stop the suite before renumbering"
+                suite_unlock
+                return 1
+                ;;
+        esac
+        [ "$oldName" == "$newName" ] && continue
+        if suite_renumber_check_collision "$tag" "$oldName" "$newName"; then
+            ui_error "Target case already exists: $newName"
+            suite_unlock
+            return 1
+        fi
+    done
+
+    ui_section "Renumber tags"
+    ui_kv "Tags" "${tags[*]}"
+    ui_kv "Start" "$start"
+    printf '\n  %-14s %-14s %s\n' "Old case" "New case" "Tag"
+    for ((i=0;i<${#mapOld[@]};i++)); do
+        printf '  %-14s %-14s %s\n' \
+            "${mapOld[$i]}" "${SUITE_PREFIX}${mapNew[$i]}" "${mapTags[$i]}"
+    done
+
+    if [ "${DRY_RUN:-0}" -eq 1 ]; then
+        suite_unlock
+        trap - EXIT
+        return 0
+    fi
+
+    if ! confirm_delete "Renumber these cases?"; then
+        suite_unlock
+        return 1
+    fi
+
+    RENUMBER_MAP_LINES=()
+    for ((i=0;i<${#mapOld[@]};i++)); do
+        RENUMBER_MAP_LINES+=("${mapOld[$i]} -> ${SUITE_PREFIX}${mapNew[$i]} (${mapTags[$i]})")
+    done
+
+    backup=$(suite_renumber_backup) || {
+        ui_error "Could not create metadata backup; aborting"
+        suite_unlock
+        return 1
+    }
+    ui_kv "Backup" "$backup"
+
+    for ((i=0;i<${#mapOld[@]};i++)); do
+        tag=${mapTags[$i]}
+        oldName=${mapOld[$i]}
+        newName="${SUITE_PREFIX}${mapNew[$i]}"
+        [ "$oldName" == "$newName" ] && continue
+
+        oldJob=$(suite_case_job_id "$tag" "$oldName")
+        if [ -n "$oldJob" ] && [[ "$oldJob" == *-"$oldName" ]]; then
+            newJob="${oldJob%-"$oldName"}-$newName"
+        else
+            newJob="$oldJob"
+        fi
+
+        if ! suite_renumber_case_files "$tag" "$oldName" "$newName"; then
+            ui_error "Failed to renumber $oldName -> $newName"
+            ui_error "Backup and mapping: $backup"
+            suite_unlock
+            return 1
+        fi
+
+        history_log "Case renumbered" \
+            "Tag: $tag" \
+            "Old case: $oldName" \
+            "New case: $newName" \
+            "Old job ID: ${oldJob:-none}" \
+            "New job ID: ${newJob:-none}"
+    done
+
+    suite_rebuild_case_index
+    suite_write_summary_all
+    suite_write_cases_csv
+
+    highest=$(suite_highest_number "$SUITE_PREFIX")
+    {
+        printf 'prefix=%s\n' "$SUITE_PREFIX"
+        printf 'lastCase=%s\n' "$highest"
+        printf 'nextCase=%s\n' "$((highest + 1))"
+    } > "$SUITE_ROOT/sequence"
+    rm -f "$SUITE_ROOT/queue.csv"
+
+    history_log "Cases renumbered" \
+        "Tags: ${tags[*]}" \
+        "Start: $start" \
+        "Cases: ${#mapOld[@]}" \
+        "Backup: $backup"
+
+    ui_ok "Renumbered ${#mapOld[@]} case(s)"
+    suite_unlock
+    trap - EXIT
+    return 0
+}
+
 suite_renumber_cases() {
     local range=$1
-    local oldStart oldEnd
+    local oldStart oldEnd start
     local tag t caseName number line state oldName newName oldJob newJob
     local i j found hasKeep isDelete
     local -a allTags=() allCases=() allNumbers=()
@@ -3125,6 +3400,8 @@ suite_renumber_cases() {
         ui_error "Invalid range: $range (start must be <= end)"
         return 1
     fi
+
+    start=$(suite_renumber_start) || return 1
 
     suite_load_timezone
     suite_lock || return 1
@@ -3317,7 +3594,7 @@ suite_renumber_cases() {
 
     for ((i=0;i<${#keepCases[@]};i++)); do
         mapOld+=("${keepCases[$i]}")
-        mapNew+=("$((i+1))")
+        mapNew+=("$((start + i))")
     done
 
     for ((i=0;i<${#keepCases[@]};i++)); do
@@ -3350,8 +3627,8 @@ suite_renumber_cases() {
     ui_kv "Tags to delete" "${deleteTags[*]:-none}"
     ui_kv "Tags to keep" "${remainingTags[*]}"
     ui_kv "Cases to keep" "${#keepCases[@]}"
-    ui_kv "New range" "1-${#keepCases[@]}"
-    ui_kv "New next case" "$(( ${#keepCases[@]} + 1 ))"
+    ui_kv "New range" "$start-$(( start + ${#keepCases[@]} - 1 ))"
+    ui_kv "New next case" "$(( start + ${#keepCases[@]} ))"
     printf '\n  %-14s %-14s %s\n' "Old case" "New case" "Tag"
     for ((i=0;i<${#keepCases[@]};i++)); do
         printf '  %-14s %-14s %s\n' \
@@ -3435,7 +3712,7 @@ suite_renumber_cases() {
         "Keep range: $oldStart-$oldEnd" \
         "Deleted tags: ${deleteTags[*]:-none}" \
         "Cases kept: ${#keepCases[@]}" \
-        "New next case: $(( ${#keepCases[@]} + 1 ))" \
+        "New next case: $(( start + ${#keepCases[@]} ))" \
         "Backup: $backup"
 
     ui_ok "Renumbered ${#keepCases[@]} case(s)"

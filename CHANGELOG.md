@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-12 — Per-tag renumbering and custom start number
+
+- Added `--renumber-tags <tag...>` to renumber the cases of selected tags
+  without deleting the tags.
+- Added `--start N` to `--renumber-cases` and `--renumber-tags`.  The default is
+  1; when omitted in an interactive shell, the command asks for the start
+  number.
+- Case names are global across the suite, so multiple tags in one command
+  continue the sequence.  Run the command once per tag with different `--start`
+  values to give each tag its own starting number.
+
 ## 2026-12-12 — Expanded metadata report
 
 - `--metadata` now prints all non-empty main `paramDict` details, the suite

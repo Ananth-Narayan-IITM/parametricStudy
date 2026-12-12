@@ -637,12 +637,17 @@ delete every tag; use `--clean --yes` for that.
 #### Renumbering cases
 
 `--renumber-cases START-END` deletes the selected tags and compacts the
-remaining cases into a new global sequence starting at 1.
+remaining cases into a new global sequence.  The new sequence starts at 1 by
+default; use `--start N` to choose another start.  If `--start` is omitted in an
+interactive shell, the command asks for it and defaults to 1.
 
 ```bash
 # Keep cases 81-100, delete tags coarse and fine, renumber 81->1, 82->2, ...
 allParametric --renumber-cases 81-100 --delete-tags coarse fine --dry-run
 allParametric --renumber-cases 81-100 --delete-tags coarse fine --yes
+
+# Start the new sequence at 10 instead of 1
+allParametric --renumber-cases 81-100 --delete-tags coarse fine --start 10 --yes
 ```
 
 If `--delete-tags` is omitted, the command infers the tags that contain no
@@ -659,8 +664,37 @@ refused unless `--force` is given.  The command:
 - writes the old-to-new mapping to the history and to the backup.
 
 The keep range must be the tail of the existing sequence (for example 81-100)
-so the new numbers 1..N are free after the selected tags are deleted.  The
-command checks for collisions and aborts if a target case already exists.
+so the new numbers are free after the selected tags are deleted.  The command
+checks for collisions and aborts if a target case already exists.
+
+#### Renumbering by tag
+
+`--renumber-tags <tag...>` renumbers the cases of the selected tags without
+deleting any tag.  The new sequence starts at 1 by default; use `--start N` or
+answer the interactive prompt.
+
+```bash
+# Renumber tagName1 cases starting at 10
+allParametric --renumber-tags tagName1 --start 10 --dry-run
+allParametric --renumber-tags tagName1 --start 10 --yes
+
+# Renumber several tags in one command; the sequence continues across tags
+allParametric --renumber-tags tagName1 tagName2 --start 10 --yes
+```
+
+Case names are global across the suite, so when several tags are given in one
+command the numbering continues from one tag to the next.  To give each tag its
+own start number, run the command once per tag with a different `--start` value:
+
+```bash
+allParametric --renumber-tags tagName1 --start 10 --yes
+allParametric --renumber-tags tagName2 --start 100 --yes
+```
+
+The command updates the same files as `--renumber-cases`: archives, status
+files, work directories, case-specific logs, `caseMatrix.csv`, `paramTable.csv`,
+`jobId`, `caseIndex.csv`, `cases.csv`, `summary.csv`, `sequence`, and tag status
+files.  It creates a metadata backup and writes the mapping to history.
 
 `parametricSuite` is coordination/reporting only:
 
@@ -1360,7 +1394,7 @@ allParametric --append       # or -a
 allParametric --backup       # or -b
 allParametric --rerun <case...>   # or -r
 allParametric --case <caseName>    # or -c
-allParametric --metadata        # all main and per-tag paramDict details
+allParametric --metadata        # main details and All tags table
 allParametric --run-info        # alias for --metadata
 allParametric --append --tag <tag...>   # limit a tagged run to one or more tags
 allParametric --append --tags <tag...>  # same as --tag
@@ -1370,6 +1404,9 @@ allParametric --delete-tags <tag...>    # remove tags and their results
 allParametric --delete-tags <tag...> --dry-run
 allParametric --renumber-cases <start>-<end> [--delete-tags <tag...>]
 allParametric --renumber-cases <start>-<end> --delete-tags <tag...> --dry-run
+allParametric --renumber-tags <tag...> [--start <n>]
+allParametric --renumber-tags <tag...> --start <n> --dry-run
+allParametric --start <n>               # start numbering (default 1)
 allParametric --force                   # allow deleting a tag with kept cases
 allParametric --remove-tag-dirs         # also remove tag directories
 allParametric --reset-sequence  # or -R; default highest+1 behaviour
@@ -3334,6 +3371,8 @@ These require `tag true;` in the main `system/paramDict`.
 | `--tags <tag...>` | Same as `--tag` |
 | `--delete-tags <tag...>` | Remove tags from `tagCases` and delete their results |
 | `--renumber-cases <start>-<end>` | Delete selected tags and compact the remaining cases |
+| `--renumber-tags <tag...>` | Renumber the cases of the selected tags |
+| `--start <n>` | Start numbering at n (default 1) |
 | `--force` | Allow deleting a tag that contains kept cases |
 | `--remove-tag-dirs` | Also remove the tag directories |
 | `--suite-status` | Print tag status, suite summary, and the case index |
