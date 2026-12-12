@@ -1409,8 +1409,12 @@ In a tagged suite this prints:
 - the main `system/paramDict` details, including solver, study type, prefix,
   parameters, tag settings, distributed/container settings, and run metadata;
 - the suite summary table;
-- one section per tag with the tag's `system/paramDict` details, effective run
-  metadata, and case counts/status.
+- an **All tags** table listing every tag directory under `tags/`, including
+  tags that are not listed in `tagCases`.  It shows `Listed` (yes/no), case
+  counts, status, and the tag's `runTag`, `runComment`, and `authorNote`, with
+  long details wrapped inside the table;
+- one detailed section per tag, including unlisted tags, with the tag's
+  `system/paramDict` details, effective run metadata, and case counts/status.
 
 The same metadata block is printed at the end of every suite run.  Use this view
 to decide which tags or cases to delete, clean, merge, or renumber.

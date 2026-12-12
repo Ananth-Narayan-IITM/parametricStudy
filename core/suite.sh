@@ -173,8 +173,122 @@ suite_print_dict_details() {
     done
 }
 
+suite_all_tag_dirs() {
+    local dir
+
+    shopt -s nullglob
+    for dir in "$CASE_DIR"/tags/*; do
+        [ -d "$dir" ] || continue
+        [ -f "$dir/system/paramDict" ] || continue
+        printf '%s\n' "${dir##*/}"
+    done
+    shopt -u nullglob
+}
+
+suite_all_tags_for_metadata() {
+    local tag
+    local -A seen=()
+
+    for tag in "${SUITE_TAGS[@]}"; do
+        [ -n "${seen[$tag]:-}" ] && continue
+        seen[$tag]=1
+        printf '%s\n' "$tag"
+    done
+
+    while IFS= read -r tag; do
+        [ -n "${seen[$tag]:-}" ] && continue
+        seen[$tag]=1
+        printf '%s\n' "$tag"
+    done < <(suite_all_tag_dirs | sort)
+}
+
+suite_print_tag_table() {
+    local tag inList cases done failed state runTag comment note
+    local key value first line wrapped
+    local -a metadataTags=()
+    local -a details=()
+
+    mapfile -t metadataTags < <(suite_all_tags_for_metadata)
+
+    ui_section "All tags"
+    printf '  %-16s %-6s %-5s %-4s %-6s %-9s %s\n' \
+        "Tag" "Listed" "Cases" "Done" "Failed" "Status" "Details"
+    printf '  %-16s %-6s %-5s %-4s %-6s %-9s %s\n' \
+        "----------------" "------" "-----" "----" "------" "---------" \
+        "--------------------------------------------"
+
+    for tag in "${metadataTags[@]}"; do
+        inList="no"
+        suite_tag_in_list "$tag" "${SUITE_TAGS[@]}" && inList="yes"
+
+        cases="-"
+        done="-"
+        failed="-"
+        state="-"
+
+        if [ -f "$SUITE_ROOT/tags/$tag.status" ]; then
+            while IFS='=' read -r key value; do
+                case "$key" in
+                    cases) cases=$value ;;
+                    done) done=$value ;;
+                    failed) failed=$value ;;
+                    state) state=$value ;;
+                esac
+            done < "$SUITE_ROOT/tags/$tag.status"
+        elif [ -f "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv" ]; then
+            cases=$(( $(wc -l < "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv") - 1 ))
+            done=$(awk -F, '
+                NR==1 { for (i=1;i<=NF;i++) if ($i=="status") s=i; next }
+                s && $s=="DONE" { n++ }
+                END { print n+0 }
+            ' "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv")
+            failed=$(awk -F, '
+                NR==1 { for (i=1;i<=NF;i++) if ($i=="status") s=i; next }
+                s && $s=="FAILED" { n++ }
+                END { print n+0 }
+            ' "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv")
+            if [ "$cases" -eq 0 ]; then
+                state="EMPTY"
+            elif [ "$failed" -gt 0 ] && [ "$done" -eq 0 ]; then
+                state="FAILED"
+            elif [ "$failed" -gt 0 ]; then
+                state="PARTIAL"
+            elif [ "$done" -eq "$cases" ]; then
+                state="DONE"
+            else
+                state="INCOMPLETE"
+            fi
+        fi
+
+        runTag=$(suite_dict_value "$CASE_DIR/tags/$tag/system/paramDict" runTag)
+        comment=$(suite_dict_value "$CASE_DIR/tags/$tag/system/paramDict" runComment)
+        note=$(suite_dict_value "$CASE_DIR/tags/$tag/system/paramDict" authorNote)
+        [ -z "$runTag" ] && runTag="-"
+        [ -z "$comment" ] && comment="-"
+        [ -z "$note" ] && note="-"
+
+        details=("Run tag: $runTag" "Comment: $comment" "Note: $note")
+
+        first=1
+        for line in "${details[@]}"; do
+            while IFS= read -r wrapped; do
+                if [ "$first" -eq 1 ]; then
+                    printf '  %-16s %-6s %-5s %-4s %-6s %-9s %s\n' \
+                        "$tag" "$inList" "$cases" "$done" "$failed" "$state" "$wrapped"
+                    first=0
+                else
+                    printf '  %-16s %-6s %-5s %-4s %-6s %-9s %s\n' \
+                        "" "" "" "" "" "" "$wrapped"
+                fi
+            done < <(printf '%s\n' "$line" | fold -s -w 44)
+        done
+        printf '\n'
+    done
+}
+
 suite_print_run_metadata() {
     local tag key value cases done failed state first last
+    local -a metadataTags=()
 
     ui_section "Main metadata"
     ui_kv "Case directory" "$CASE_DIR"
@@ -187,7 +301,10 @@ suite_print_run_metadata() {
         suite_print_summary_rows
     fi
 
-    for tag in "${SUITE_TAGS[@]}"; do
+    suite_print_tag_table
+
+    mapfile -t metadataTags < <(suite_all_tags_for_metadata)
+    for tag in "${metadataTags[@]}"; do
         ui_section "Tag: $tag"
         ui_kv "Tag directory" "$CASE_DIR/tags/$tag"
         ui_kv "ParamDict" "$CASE_DIR/tags/$tag/system/paramDict"

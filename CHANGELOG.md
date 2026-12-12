@@ -8,6 +8,9 @@
   metadata, and tag progress before deciding what to delete, clean, merge, or
   renumber.
 - Values are normalized for readability (paths, time zones, and lists).
+- Added an **All tags** table that lists every tag directory under `tags/`,
+  including tags not listed in `tagCases`, with wrapped run tag/comment/note
+  details and case counts/status.
 
 ## 2026-12-12 — Case renumbering, tag deletion, and plain-text history
 
