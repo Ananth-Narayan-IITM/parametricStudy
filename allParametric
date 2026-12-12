@@ -4,6 +4,8 @@
 # Main controller for the OpenFOAM parametric engine
 # --------------------------------------------------
 
+PARAMETRIC_VERSION="2.1.0"
+
 # Resolve the real script location even when invoked through a symlink.
 SOURCE=${BASH_SOURCE[0]}
 while [ -L "$SOURCE" ]; do
@@ -17,329 +19,676 @@ done
 SCRIPT_DIR=$(cd -P "$(dirname "$SOURCE")" && pwd) || exit 1
 export PARAMETRIC_CORE_DIR="$SCRIPT_DIR/core"
 
+# True when the file is sourced (". allParametric -e") instead of executed.
+# A sourced script must never call exit: that would close the user's shell.
+ALLPARAMETRIC_SOURCED=0
+[ "${BASH_SOURCE[0]}" != "$0" ] && ALLPARAMETRIC_SOURCED=1
+
+# --------------------------------------------------
+# Command line state
+# --------------------------------------------------
+
 CASE_DIR=""
 MODE=""
+MODE_OPT=""
 COMMAND="run"
+COMMAND_OPT=""
 RERUN_CASES=()
 CASE_QUERY=""
-EXPECT_CASE_NAME=0
-EXPECT_TAG=0
-EXPECT_TAGS=0
 TAG_FILTER=()
 DELETE_CASES=()
 DELETE_TAGS=()
 RENUMBER_TAGS=()
 RENUMBER_RANGE=""
 RENUMBER_START=""
+HISTORY_COUNT=""
 FORCE=0
 REMOVE_TAG_DIRS=0
-EXPECT_RENUMBER_RANGE=0
-EXPECT_RENUMBER_TAGS=0
-EXPECT_RENUMBER_START=0
-EXPECT_DELETE_TAGS=0
 DRY_RUN=0
 CLEAN_YES=0
 SAVE_ON_FAILURE=0
+SEEN_OPTS=" "
 
 usage() {
     cat <<'EOF'
+allParametric - parametric study engine for OpenFOAM / DAFoam
+
 Usage:
-  allParametric [caseDir] [options]
-  allParametric [caseDir] --rerun <case...>
-  allParametric [caseDir] --rerun-unfinished [--dry-run] [--yes]
-  allParametric [caseDir] --case <caseName>
-  allParametric [caseDir] --delete-cases <case...>
-  allParametric [caseDir] --delete-tags <tag...>
-  allParametric [caseDir] --renumber-cases <start>-<end> [--delete-tags <tag...>]
-  allParametric [caseDir] --renumber-tags <tag...> [--start <n>]
-  allParametric [caseDir] --reset-sequence
-  allParametric [caseDir] --suite-status
-  allParametric [caseDir] --metadata
-  allParametric [caseDir] --merge-tags
-  allParametric [caseDir] --clean [--yes]
+  allParametric [caseDir] [run mode]            run the study
+  allParametric [caseDir] <command> [options]   inspect, repair, or edit it
 
-Run modes:
-  -a, --append    Append new cases after the highest existing case
-  -d, --delete    Delete previous results before running
-  -b, --backup    Back up previous results before running (default)
+caseDir is optional; the current directory is used when it is left out.
+Options may be given in any order and single letters can be bundled
+(-yn is -y -n).  --name=value works for options that take a value.
 
-Case commands:
-  -r, --rerun <case...>        Rerun cases from the base case
-  -c, --case <caseName>        Show case details; follows the live log
-      --metadata               Show runTag, runComment, authorNote
-  -D, --delete-cases <case...> Delete selected cases
-  -R, --reset-sequence         Recompute the next case from existing results
-      --dry-run                Show the plan for delete/rerun/renumber
+Most used (single-letter shortcuts)
+  -m, --metadata          Overview: settings, tag comments, case groups, status
+  -r, --resume            Finish every case that is not DONE (after a stop or crash)
+  -t, --delete-tags T...  Delete tags and all of their results
+  -l, --status            Tag status table and the next free case number
+  -x, --clean             Remove generated results
 
-Tagged suite:
-      --tag <tag...>           Limit a run or clean to one or more tags
-      --tags <tag...>          Same as --tag
-      --delete-tags <tag...>   Remove tags from the suite and delete their results
-      --renumber-cases <start>-<end>
-                               Delete selected tags and compact the remaining cases
-      --renumber-tags <tag...> Renumber the cases of the selected tags
-      --start <n>              Start numbering at n (default 1)
-      --force                  Allow deleting a tag that contains kept cases
-      --remove-tag-dirs        Also remove the tag directories
-      --suite-status           Show tag status, summary, and case index
-      --merge-tags             Merge tag results into the main result tree
-      --rerun-unfinished       Rerun every unfinished case
-      --resume                 Alias for --rerun-unfinished
+Run modes (what happens to earlier results; default is --backup)
+  -b, --backup            Keep earlier results as [backupN]... folders
+  -d, --delete            Delete earlier results first
+  -a, --append            Keep earlier results and add new case numbers
+  -T, --tag T...          Run, clean, or resume only these tags
+  -s, --save-on-failure   Write partial results after a failure without asking
 
-Deletion safety:
-  Destructive commands ask a simple arithmetic question.  An empty or wrong
-  answer cancels.  Use --yes to skip the question in scripts.
+Cases
+  -c, --case NAME         Show one case; follows the log while it runs
+  -R, --rerun C...        Rerun named cases from the base case (C or tag/C)
+  -D, --delete-cases C... Delete cases, their logs and database rows
 
-Cleanup and safety:
-  -x, --clean     Remove generated results
-  -y, --yes       Skip deletion safety questions
-  -s, --save-on-failure
-                  Write partial results and remove work dirs after failure
-  -e, --export    Add this directory to PATH
-  -h, --help      Show this help
+Tags and numbering
+  -t, --delete-tags T...  Delete tags (a tag may be the last one)
+  -N, --renumber A-B      Keep cases A..B, drop the other tags, close the gaps
+      --renumber-tags T...  Renumber the cases of the given tags in order
+  -S, --start N           First number for renumbering (default 1)
+  -f, --force             With --renumber: delete a tag even if it holds kept cases
+      --purge             With --delete-tags: also remove the tag directory
+  -M, --merge-tags        Copy tag results into the main result tree
 
-History:
-  Every change is appended to parametricHistory.txt in the main case directory.
-  Newest entries are at the top.
+Safety
+  -n, --dry-run           Show what would happen; change nothing
+  -y, --yes               Skip safety questions (required without a terminal)
 
-Examples:
-  allParametric /path/to/case --delete
-  allParametric /path/to/case --append
-  allParametric --delete-cases c0R6v1 c0R6v2
-  allParametric --delete-tags coarse fine
-  allParametric --renumber-cases 81-100 --delete-tags coarse fine --dry-run
-  allParametric --renumber-cases 81-100 --delete-tags coarse fine --yes
-  allParametric --renumber-tags coarse --start 10 --dry-run
-  allParametric --renumber-tags coarse --start 10 --yes
-  allParametric --rerun-unfinished --dry-run
-  allParametric --suite-status
-  allParametric --clean --yes
+Setup and help
+  -e, --export            Add the engine to PATH and enable tab completion
+  -H, --history [N]       Show the newest N history entries (default 10)
+  -V, --version           Show the version
+  -h, --help              This text
+      --completion        Print the bash completion script
 
-Configuration:
-  See testCase/ for complete paramDict, nodes.conf, and tagNodes.conf examples
-  with all options and defaults.  Copy the example that matches your setup and
-  edit the values.
+Combinations that make sense
+  -N A-B -t T...          renumber and delete tags in one step
+  -r -T T... -n           preview a resume for some tags
+  -d -T T...              rerun only some tags from scratch
+  Not allowed: two commands together (-x -m), run modes with commands
+  (-a -x), -d with -a, or a modifier that the command does not use (-S -x).
+
+Examples
+  allParametric /path/case -d                     fresh run, delete old results
+  allParametric -a                                add a new batch of cases
+  allParametric -m                                see tags, comments, case groups
+  allParametric -r -n                             what would a resume do?
+  allParametric -r -y                             resume without asking
+  allParametric -R c12 c15                        rerun two cases
+  allParametric -t coarse fine -n                 preview a tag deletion
+  allParametric -t fine -y                        delete a tag (no backup is made)
+  allParametric -N 81-100 -t coarse -S 1 -n       preview compaction of 81..100
+  allParametric --renumber-tags fine -S 10 -y     renumber one tag from 10
+  allParametric -x -y                             clean everything
+
+Safety and history
+  Deleting asks you to TYPE what is being deleted (tag names, 'delete 3' for
+  3 cases, the case folder for a clean); a wrong or empty answer cancels.
+  PARAMETRIC_CONFIRM=math switches to arithmetic questions.
+  Deleting and renumbering never create backups.  Every state-changing command
+  is recorded in parametricHistory.txt (newest entry first) with the command
+  line, user, host, cases and tags involved, and old -> new case names.
+  Stopping a run (Ctrl-C) pulls partial files back from the worker nodes into
+  tags/<tag>/parametricWork/<case>; resume them with -r.
+
+Display
+  Colours follow the terminal background (COLORFGBG); force with
+  PARAMETRIC_THEME=light|dark, disable with NO_COLOR=1.
+  -c on a case running on another node shows its details and that node's log.
+
+Configuration
+  system/paramDict, system/nodes.conf, system/tagNodes.conf: see testCase/ for
+  complete, commented examples.  Full documentation: README.md.
 EOF
 }
 
-for arg in "$@"; do
-
-    if [ "$EXPECT_RENUMBER_RANGE" -eq 1 ]; then
-        RENUMBER_RANGE="$arg"
-        EXPECT_RENUMBER_RANGE=0
-        continue
+die() {
+    echo "[FAIL] $*" >&2
+    echo "       Try: allParametric --help" >&2
+    if [ "$ALLPARAMETRIC_SOURCED" -eq 1 ]; then
+        return 1
     fi
+    exit 1
+}
 
-    if [ "$EXPECT_RENUMBER_START" -eq 1 ]; then
-        RENUMBER_START="$arg"
-        EXPECT_RENUMBER_START=0
-        continue
+# Record that an option (long name) was given.
+seen_opt() { SEEN_OPTS+="$1 "; }
+has_opt()  { case "$SEEN_OPTS" in *" $1 "*) return 0 ;; esac; return 1; }
+
+# Select the command.  Giving two different commands is a mistake the user
+# should hear about instead of one silently winning.
+set_command() {
+    local new=$1 shown=$2
+
+    if [ -n "$COMMAND_OPT" ] && [ "$COMMAND" != "$new" ]; then
+        die "Cannot combine $shown with $COMMAND_OPT (one command per run)"
+        return 1
     fi
+    COMMAND=$new
+    COMMAND_OPT=$shown
+}
 
-    if [ "$EXPECT_RENUMBER_TAGS" -eq 1 ]; then
-        if [[ "$arg" != -* ]]; then
-            RENUMBER_TAGS+=("$arg")
+set_mode() {
+    local new=$1 shown=$2
+
+    if [ -n "$MODE" ] && [ "$MODE" != "$new" ]; then
+        die "Cannot combine $shown with $MODE_OPT (choose one run mode)"
+        return 1
+    fi
+    MODE=$new
+    MODE_OPT=$shown
+}
+
+# Split bundled short flags and --name=value into separate words.
+expand_args() {
+    local arg letters i endOpts=0
+    EXPANDED=()
+
+    for arg in "$@"; do
+        if [ "$endOpts" -eq 1 ]; then
+            EXPANDED+=("$arg")
             continue
         fi
-        EXPECT_RENUMBER_TAGS=0
+        case "$arg" in
+            --)
+                endOpts=1
+                EXPANDED+=("$arg")
+                ;;
+            --*=*)
+                EXPANDED+=("${arg%%=*}" "${arg#*=}")
+                ;;
+            --*)
+                EXPANDED+=("$arg")
+                ;;
+            -[A-Za-z][A-Za-z]*)
+                letters=${arg#-}
+                for ((i=0;i<${#letters};i++)); do
+                    EXPANDED+=("-${letters:$i:1}")
+                done
+                ;;
+            *)
+                EXPANDED+=("$arg")
+                ;;
+        esac
+    done
+}
+
+# A word that is a directory holding system/paramDict is a case directory,
+# even when it follows a list option ("--delete-tags a b /path/to/case").
+looks_like_case_dir() {
+    [ -d "$1" ] && [ -f "$1/system/paramDict" ]
+}
+
+parse_args() {
+    local -a args=()
+    local arg value n i
+    local curList=""
+
+    expand_args "$@"
+    args=("${EXPANDED[@]}")
+    n=${#args[@]}
+
+    # Help and version win over everything else.
+    for arg in "${args[@]}"; do
+        case "$arg" in
+            --) break ;;
+            --help|-h) usage; return 100 ;;
+            --version|-V) echo "allParametric $PARAMETRIC_VERSION"; return 100 ;;
+        esac
+    done
+    if [ "$n" -eq 1 ] && [ "${args[0]}" == "help" ]; then
+        usage
+        return 100
     fi
 
-    if [ "$EXPECT_DELETE_TAGS" -eq 1 ]; then
-        if [[ "$arg" != -* ]]; then
-            DELETE_TAGS+=("$arg")
-            continue
-        fi
-        EXPECT_DELETE_TAGS=0
+    i=0
+    while [ "$i" -lt "$n" ]; do
+        arg=${args[$i]}
+        i=$((i + 1))
+
+        # Takes the next word as its value.
+        takeValue() {
+            if [ "$i" -ge "$n" ] || [[ "${args[$i]}" == -* ]]; then
+                die "$arg requires a value"
+                return 1
+            fi
+            value=${args[$i]}
+            i=$((i + 1))
+        }
+
+        case "$arg" in
+            --)
+                # Everything after -- is a positional word.
+                while [ "$i" -lt "$n" ]; do
+                    positional "${args[$i]}" "$curList" || return 1
+                    i=$((i + 1))
+                done
+                break
+                ;;
+
+            # ---- run modes ----
+            --append|-a)    set_mode --append "$arg" || return 1 ;;
+            --delete|-d)    set_mode --delete "$arg" || return 1 ;;
+            --backup|-b)    set_mode --backup "$arg" || return 1 ;;
+
+            # ---- commands ----
+            --resume|-r|--rerun-unfinished)
+                set_command rerun-unfinished "$arg" || return 1
+                seen_opt resume; curList=""
+                ;;
+            --rerun|-R)
+                set_command rerun "$arg" || return 1
+                seen_opt rerun; curList=RERUN_CASES
+                ;;
+            --case|-c)
+                set_command case "$arg" || return 1
+                takeValue || return 1
+                CASE_QUERY=$value
+                curList=""
+                ;;
+            --clean|-x)
+                set_command clean "$arg" || return 1
+                curList=""
+                ;;
+            --delete-cases|-D)
+                set_command delete-cases "$arg" || return 1
+                seen_opt delete-cases; curList=DELETE_CASES
+                ;;
+            --delete-tags|-t)
+                seen_opt delete-tags
+                if [ "$COMMAND" == "renumber-cases" ]; then
+                    : # modifier of --renumber
+                else
+                    set_command delete-tags "$arg" || return 1
+                fi
+                curList=DELETE_TAGS
+                ;;
+            --renumber|--renumber-cases|-N)
+                if [ "$COMMAND" == "delete-tags" ] && [ "$COMMAND_OPT" != "" ]; then
+                    COMMAND=""; COMMAND_OPT=""   # --delete-tags A --renumber X
+                fi
+                set_command renumber-cases "$arg" || return 1
+                takeValue || return 1
+                RENUMBER_RANGE=$value
+                seen_opt renumber
+                curList=""
+                ;;
+            --renumber-tags)
+                set_command renumber-tags "$arg" || return 1
+                seen_opt renumber-tags; curList=RENUMBER_TAGS
+                ;;
+            --status|-l|--suite-status)
+                set_command suite-status "$arg" || return 1
+                curList=""
+                ;;
+            --metadata|-m|--run-info)
+                set_command metadata "$arg" || return 1
+                curList=""
+                ;;
+            --merge-tags|-M)
+                set_command merge-tags "$arg" || return 1
+                curList=""
+                ;;
+            --reset-sequence)
+                set_command reset-sequence "$arg" || return 1
+                curList=""
+                ;;
+            --history|-H)
+                set_command history "$arg" || return 1
+                curList=""
+                if [ "$i" -lt "$n" ] && [[ "${args[$i]}" =~ ^[0-9]+$ ]]; then
+                    HISTORY_COUNT=${args[$i]}
+                    i=$((i + 1))
+                fi
+                ;;
+            --export|-e)
+                set_command export "$arg" || return 1
+                curList=""
+                ;;
+            --completion)
+                set_command completion "$arg" || return 1
+                curList=""
+                ;;
+
+            # ---- modifiers ----
+            --tag|--tags|-T)
+                seen_opt tag; curList=TAG_FILTER
+                ;;
+            --start|-S)
+                takeValue || return 1
+                RENUMBER_START=$value
+                seen_opt start
+                curList=""
+                ;;
+            --force|-f)
+                FORCE=1; seen_opt force
+                ;;
+            --purge|--remove-tag-dirs)
+                REMOVE_TAG_DIRS=1; seen_opt purge
+                ;;
+            --dry-run|-n)
+                DRY_RUN=1; seen_opt dry-run
+                ;;
+            --yes|-y)
+                CLEAN_YES=1
+                ;;
+            --save-on-failure|-s)
+                SAVE_ON_FAILURE=1; seen_opt save
+                ;;
+
+            -*)
+                die "Unknown option: $arg"
+                return 1
+                ;;
+            *)
+                positional "$arg" "$curList" || return 1
+                ;;
+        esac
+    done
+
+    return 0
+}
+
+# A non-option word belongs to the open list option, otherwise it is the
+# case directory.
+positional() {
+    local word=$1 list=$2
+
+    if [ -n "$list" ] && looks_like_case_dir "$word" && [ -z "$CASE_DIR" ]; then
+        CASE_DIR=$word
+        return 0
     fi
 
-    if [ "$EXPECT_TAG" -eq 1 ]; then
-        if [[ "$arg" != -* ]]; then
-            TAG_FILTER+=("$arg")
-            continue
-        fi
-        EXPECT_TAG=0
+    case "$list" in
+        RERUN_CASES)    RERUN_CASES+=("$word") ;;
+        DELETE_CASES)   DELETE_CASES+=("$word") ;;
+        DELETE_TAGS)    DELETE_TAGS+=("$word") ;;
+        RENUMBER_TAGS)  RENUMBER_TAGS+=("$word") ;;
+        TAG_FILTER)     TAG_FILTER+=("$word") ;;
+        *)
+            if [ -n "$CASE_DIR" ]; then
+                if [ "$COMMAND" == "rerun-unfinished" ]; then
+                    die "--resume takes no case names ('$word'); use -R <case...> to rerun specific cases"
+                else
+                    die "Unexpected argument '$word' (case directory is already '$CASE_DIR')"
+                fi
+                return 1
+            fi
+            if [ "$COMMAND" == "rerun-unfinished" ] && [ ! -d "$word" ]; then
+                die "--resume takes no case names ('$word'); use -R <case...> to rerun specific cases"
+                return 1
+            fi
+            CASE_DIR=$word
+            ;;
+    esac
+    return 0
+}
+
+# Reject combinations that cannot do what the user probably expects.
+validate_args() {
+    local cmd=$COMMAND shown=${COMMAND_OPT:---run}
+
+    [ "$cmd" == "renumber-cases" ] && [ ${#DELETE_TAGS[@]} -gt 0 ] && shown="--renumber with --delete-tags"
+
+    # Run modes only make sense for a run.
+    if [ -n "$MODE" ] && [ "$cmd" != "run" ]; then
+        die "$MODE_OPT only applies to a run, not to $shown"
+        return 1
     fi
 
-    if [ "$EXPECT_TAGS" -eq 1 ]; then
-        if [[ "$arg" != -* ]]; then
-            read -r -a _tags <<< "$arg"
-            TAG_FILTER+=("${_tags[@]}")
-            continue
-        fi
-        EXPECT_TAGS=0
-    fi
-
-    if [ "$EXPECT_CASE_NAME" -eq 1 ]; then
-        CASE_QUERY="$arg"
-        EXPECT_CASE_NAME=0
-        continue
-    fi
-
-    case "$arg" in
-        rerun|--rerun|-r)
-            COMMAND="rerun"
-            ;;
-        --rerun-unfinished|--resume)
-            COMMAND="rerun-unfinished"
-            ;;
-        --delete|-d)
-            MODE="--delete"
-            ;;
-        --append|-a)
-            MODE="--append"
-            ;;
-        --backup|-b)
-            MODE="--backup"
-            ;;
-        --case|-c)
-            COMMAND="case"
-            EXPECT_CASE_NAME=1
-            ;;
-        --clean|-x)
-            COMMAND="clean"
-            ;;
-        --yes|-y)
-            CLEAN_YES=1
-            ;;
-        --save-on-failure|-s)
-            SAVE_ON_FAILURE=1
-            ;;
-        --delete-cases|-D)
-            COMMAND="delete-cases"
-            ;;
-        --delete-tags)
-            if [ "$COMMAND" == "renumber-cases" ]; then
-                EXPECT_DELETE_TAGS=1
-            else
-                COMMAND="delete-tags"
-                EXPECT_DELETE_TAGS=1
+    # Required values
+    case "$cmd" in
+        rerun)
+            if [ ${#RERUN_CASES[@]} -eq 0 ]; then
+                die "$COMMAND_OPT needs at least one case name (e.g. -R c12 c15)"
+                return 1
             fi
             ;;
-        --renumber-cases)
-            COMMAND="renumber-cases"
-            EXPECT_RENUMBER_RANGE=1
+        case)
+            if [ -z "$CASE_QUERY" ]; then
+                die "--case requires a case name"
+                return 1
+            fi
             ;;
-        --renumber-tags)
-            COMMAND="renumber-tags"
-            EXPECT_RENUMBER_TAGS=1
+        delete-cases)
+            if [ ${#DELETE_CASES[@]} -eq 0 ]; then
+                die "$COMMAND_OPT needs at least one case name"
+                return 1
+            fi
             ;;
-        --start)
-            EXPECT_RENUMBER_START=1
+        delete-tags)
+            if [ ${#DELETE_TAGS[@]} -eq 0 ]; then
+                die "$COMMAND_OPT needs at least one tag"
+                return 1
+            fi
             ;;
-        --force)
-            FORCE=1
+        renumber-tags)
+            if [ ${#RENUMBER_TAGS[@]} -eq 0 ]; then
+                die "--renumber-tags needs at least one tag"
+                return 1
+            fi
             ;;
-        --remove-tag-dirs)
-            REMOVE_TAG_DIRS=1
-            ;;
-        --reset-sequence|-R)
-            COMMAND="reset-sequence"
-            ;;
-        --suite-status)
-            COMMAND="suite-status"
-            ;;
-        --metadata|--run-info)
-            COMMAND="metadata"
-            ;;
-        --merge-tags)
-            COMMAND="merge-tags"
-            ;;
-        --tag)
-            EXPECT_TAG=1
-            ;;
-        --tags)
-            EXPECT_TAGS=1
-            ;;
-        --dry-run)
-            DRY_RUN=1
-            ;;
-        --export|-e)
-            COMMAND="export"
-            ;;
-        --help|-h|help)
-            usage
-            exit 0
-            ;;
-        -*)
-            echo "[FAIL] Unknown option: $arg" >&2
-            usage >&2
-            exit 1
-            ;;
-        *)
-            if [ "$COMMAND" == "rerun" ]; then
-                RERUN_CASES+=("$arg")
-            elif [ "$COMMAND" == "delete-cases" ]; then
-                DELETE_CASES+=("$arg")
-            elif [ "$COMMAND" == "delete-tags" ]; then
-                DELETE_TAGS+=("$arg")
-            elif [ "$COMMAND" == "renumber-tags" ]; then
-                RENUMBER_TAGS+=("$arg")
-            elif [ "$COMMAND" == "renumber-cases" ] || \
-                 [ "$COMMAND" == "reset-sequence" ] || [ "$COMMAND" == "suite-status" ] || \
-                 [ "$COMMAND" == "merge-tags" ]; then
-                echo "[FAIL] Unexpected argument: $arg" >&2
-                exit 1
-            else
-                if [ -n "$CASE_DIR" ]; then
-                    echo "[FAIL] Only one case directory may be given" >&2
-                    exit 1
-                fi
-                CASE_DIR="$arg"
+        renumber-cases)
+            if has_opt delete-tags && [ ${#DELETE_TAGS[@]} -eq 0 ]; then
+                die "--delete-tags needs at least one tag"
+                return 1
+            fi
+            if [[ ! "$RENUMBER_RANGE" =~ ^[0-9]+-[0-9]+$ ]]; then
+                die "Invalid range '$RENUMBER_RANGE' for $COMMAND_OPT (expected START-END, e.g. 81-100)"
+                return 1
+            fi
+            local rangeFrom=${RENUMBER_RANGE%-*} rangeTo=${RENUMBER_RANGE#*-}
+            if [ "${#rangeFrom}" -gt 9 ] || [ "${#rangeTo}" -gt 9 ]; then
+                die "Invalid range '$RENUMBER_RANGE': numbers are too large"
+                return 1
+            fi
+            # 10# keeps leading zeros (081) from being read as octal
+            RENUMBER_RANGE="$((10#${RENUMBER_RANGE%-*}))-$((10#${RENUMBER_RANGE#*-}))"
+            if [ "${RENUMBER_RANGE%-*}" -gt "${RENUMBER_RANGE#*-}" ]; then
+                die "Invalid range '$RENUMBER_RANGE': start must not exceed end"
+                return 1
             fi
             ;;
     esac
-done
 
-if [ "${PARAMETRIC_WORKER:-0}" -eq 1 ]; then
-    COMMAND="worker"
-fi
-
-if [ "$COMMAND" == "renumber-cases" ] && [ -z "$RENUMBER_RANGE" ]; then
-    echo "[FAIL] --renumber-cases requires a range, e.g. 81-100" >&2
-    exit 1
-fi
-
-if [ "$COMMAND" == "delete-tags" ] && [ ${#DELETE_TAGS[@]} -eq 0 ]; then
-    echo "[FAIL] --delete-tags requires at least one tag" >&2
-    exit 1
-fi
-
-if [ "$COMMAND" == "renumber-tags" ] && [ ${#RENUMBER_TAGS[@]} -eq 0 ]; then
-    echo "[FAIL] --renumber-tags requires at least one tag" >&2
-    exit 1
-fi
-
-# Add the engine directory to PATH.  A child process cannot change its
-# parent shell, so when executed this updates ~/.bashrc; when sourced it
-# updates the current shell immediately.
-if [ "$COMMAND" == "export" ]; then
-    exportLine="export PATH=\"$SCRIPT_DIR:\$PATH\""
-    if [ "${BASH_SOURCE[0]}" != "$0" ]; then
-        export PATH="$SCRIPT_DIR:$PATH"
-        echo "[ OK ] Added to current shell PATH:"
-        echo "       $SCRIPT_DIR"
-        return 0 2>/dev/null || exit 0
+    if has_opt tag && [ ${#TAG_FILTER[@]} -eq 0 ]; then
+        die "--tag needs at least one tag name"
+        return 1
     fi
+
+    if has_opt start; then
+        case "$cmd" in
+            renumber-cases|renumber-tags) ;;
+            *) die "--start only applies to --renumber or --renumber-tags"; return 1 ;;
+        esac
+        if ! [[ "$RENUMBER_START" =~ ^[0-9]+$ ]] || [ "${#RENUMBER_START}" -gt 9 ] || \
+           [ "$((10#$RENUMBER_START))" -lt 1 ]; then
+            die "--start must be a positive integer below 1000000000 (got '$RENUMBER_START')"
+            return 1
+        fi
+        RENUMBER_START=$((10#$RENUMBER_START))
+    fi
+
+    if [ "$FORCE" -eq 1 ] && [ "$cmd" != "renumber-cases" ]; then
+        die "--force only applies to --renumber with --delete-tags"
+        return 1
+    fi
+
+    if [ "$REMOVE_TAG_DIRS" -eq 1 ]; then
+        case "$cmd" in
+            delete-tags|renumber-cases) ;;
+            *) die "--purge only applies to --delete-tags"; return 1 ;;
+        esac
+    fi
+
+    if [ "$cmd" == "renumber-cases" ] && has_opt delete-tags && [ ${#DELETE_TAGS[@]} -eq 0 ]; then
+        die "--delete-tags needs at least one tag"
+        return 1
+    fi
+
+    if has_opt tag; then
+        case "$cmd" in
+            run|clean|rerun-unfinished|merge-tags) ;;
+            delete-tags|renumber-cases|renumber-tags)
+                die "--tag does not apply to $shown; name the tags directly (e.g. -t coarse fine)"
+                return 1
+                ;;
+            *)
+                die "--tag does not apply to $shown"
+                return 1
+                ;;
+        esac
+    fi
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        case "$cmd" in
+            delete-cases|delete-tags|renumber-cases|renumber-tags|rerun|rerun-unfinished|clean) ;;
+            *) die "--dry-run does not apply to $shown"; return 1 ;;
+        esac
+    fi
+
+    if has_opt save; then
+        case "$cmd" in
+            run|rerun|rerun-unfinished) ;;
+            *) die "--save-on-failure only applies to a run, --rerun, or --resume"; return 1 ;;
+        esac
+    fi
+
+    return 0
+}
+
+# --------------------------------------------------
+# PATH and tab-completion setup (-e)
+# --------------------------------------------------
+
+EXPORT_BEGIN="# >>> allParametric >>>"
+EXPORT_END="# <<< allParametric <<<"
+
+export_block() {
+    printf '%s\n' "$EXPORT_BEGIN"
+    # Skip the entry when the directory is already on PATH (nested shells).
+    printf 'case ":$PATH:" in *":%s:"*) ;; *) export PATH="%s:$PATH" ;; esac\n' "$SCRIPT_DIR" "$SCRIPT_DIR"
+    case "$EXPORT_RC" in
+        *zshrc) ;;   # the completion script is bash-only
+        *) printf '[ -f "%s/core/completion.bash" ] && . "%s/core/completion.bash"\n' "$SCRIPT_DIR" "$SCRIPT_DIR" ;;
+    esac
+    printf '%s\n' "$EXPORT_END"
+}
+
+# Write (or refresh) the managed block in the shell start-up file.
+export_install() {
+    local rcFile tmp
 
     case "${SHELL:-/bin/bash}" in
         *zsh) rcFile="$HOME/.zshrc" ;;
         *)    rcFile="$HOME/.bashrc" ;;
     esac
-    if [ -f "$rcFile" ] && grep -Fq "$exportLine" "$rcFile"; then
-        echo "[INFO] PATH entry already present in $rcFile"
+    EXPORT_RC=$rcFile
+
+    [ -e "$rcFile" ] || : > "$rcFile" || return 1
+
+    if grep -qF "$EXPORT_BEGIN" "$rcFile"; then
+        # Replace an older block, e.g. after the engine directory moved.
+        tmp="${rcFile}.allParametric.$$"
+        awk -v b="$EXPORT_BEGIN" -v e="$EXPORT_END" '
+            $0 == b { skip=1; next }
+            $0 == e { skip=0; next }
+            !skip { print }
+        ' "$rcFile" > "$tmp" && mv "$tmp" "$rcFile" || { rm -f "$tmp"; return 1; }
+        EXPORT_ACTION="Updated"
+    elif grep -qF "export PATH=\"$SCRIPT_DIR:\$PATH\"" "$rcFile"; then
+        # Entry written by an older version without a managed block.
+        tmp="${rcFile}.allParametric.$$"
+        grep -vF "export PATH=\"$SCRIPT_DIR:\$PATH\"" "$rcFile" \
+            | grep -vF "# OpenFOAM parametric study engine" > "$tmp" && mv "$tmp" "$rcFile" \
+            || { rm -f "$tmp"; return 1; }
+        EXPORT_ACTION="Migrated"
     else
-        {
-            echo ""
-            echo "# OpenFOAM parametric study engine"
-            echo "$exportLine"
-        } >> "$rcFile"
-        echo "[ OK ] Added PATH entry to $rcFile"
+        EXPORT_ACTION="Added"
     fi
 
-    echo "       $exportLine"
-    echo "Run: source $rcFile"
+    {
+        printf '\n'
+        export_block
+    } >> "$rcFile" || return 1
+}
+
+run_export() {
+    if ! export_install; then
+        echo "[FAIL] Could not write $EXPORT_RC" >&2
+        return 1
+    fi
+
+    echo "[ OK ] $EXPORT_ACTION PATH and tab completion in $EXPORT_RC"
+    echo "       $SCRIPT_DIR"
+
+    if [ "$ALLPARAMETRIC_SOURCED" -eq 1 ]; then
+        # Sourced: the current shell can be updated directly.
+        case ":$PATH:" in
+            *":$SCRIPT_DIR:"*) ;;
+            *) export PATH="$SCRIPT_DIR:$PATH" ;;
+        esac
+        # shellcheck disable=SC1091
+        [ -f "$SCRIPT_DIR/core/completion.bash" ] && . "$SCRIPT_DIR/core/completion.bash"
+        echo "[ OK ] Active in this shell: try  allParametric --<TAB>"
+        return 0
+    fi
+
+    # Executed: a child process cannot change its parent shell, so say what
+    # to run.  New terminals read ~/.bashrc by themselves.
+    echo
+    echo "[INFO] To use it in THIS terminal now, run:"
+    echo "         source $EXPORT_RC"
+    echo "       New terminals load it automatically."
+    echo "       (Shortcut for this terminal only: source $SCRIPT_DIR/allParametric -e)"
+    return 0
+}
+
+# --------------------------------------------------
+# Parse and validate
+# --------------------------------------------------
+
+# Sourcing is only meant for -e; anything else would run the engine inside
+# the user's shell and could close it.
+if [ "$ALLPARAMETRIC_SOURCED" -eq 1 ]; then
+    parse_args "$@"
+    rc=$?
+    if [ "$rc" -eq 100 ]; then return 0; fi
+    if [ "$rc" -ne 0 ] || [ "$COMMAND" != "export" ]; then
+        echo "[FAIL] allParametric is meant to be executed; only '-e' can be sourced" >&2
+        return 1
+    fi
+    run_export
+    return $?
+fi
+
+if [ "${PARAMETRIC_WORKER:-0}" -eq 1 ]; then
+    # Workers are started by the engine itself with just the case directory.
+    CASE_DIR=${1:-}
+    COMMAND="worker"
+else
+    parse_args "$@"
+    rc=$?
+    if [ "$rc" -eq 100 ]; then exit 0; fi
+    [ "$rc" -ne 0 ] && exit 1
+    validate_args || exit 1
+fi
+
+# Test hook: report how the command line was understood and stop.
+if [ -n "${PARAMETRIC_PARSE_ONLY:-}" ]; then
+    echo "PARSE_OK command=$COMMAND mode=${MODE:-none} tags=${TAG_FILTER[*]:-} delete-tags=${DELETE_TAGS[*]:-} cases=${RERUN_CASES[*]:-}${DELETE_CASES[*]:-} range=$RENUMBER_RANGE start=$RENUMBER_START dry=$DRY_RUN yes=$CLEAN_YES force=$FORCE purge=$REMOVE_TAG_DIRS"
     exit 0
 fi
+
+case "$COMMAND" in
+    export)
+        run_export
+        exit $?
+        ;;
+    completion)
+        cat "$SCRIPT_DIR/core/completion.bash"
+        exit 0
+        ;;
+esac
 
 # No case directory: assume the command is run from inside the case.
 [ -z "$CASE_DIR" ] && CASE_DIR="$PWD"
@@ -350,21 +699,6 @@ fi
 [ "$COMMAND" == "merge-tags" ] && MODE="merge-tags"
 [ "$COMMAND" == "worker" ] && MODE="worker"
 
-if [ "$COMMAND" == "rerun" ] && [ ${#RERUN_CASES[@]} -eq 0 ]; then
-    echo "[FAIL] rerun requires at least one case name" >&2
-    exit 1
-fi
-
-if [ "$COMMAND" == "case" ] && [ -z "$CASE_QUERY" ]; then
-    echo "[FAIL] --case requires a case name" >&2
-    exit 1
-fi
-
-if [ "$COMMAND" == "delete-cases" ] && [ ${#DELETE_CASES[@]} -eq 0 ]; then
-    echo "[FAIL] --delete-cases requires at least one case name" >&2
-    exit 1
-fi
-
 if [ ! -d "$CASE_DIR" ]; then
     echo "[FAIL] Case directory not found: $CASE_DIR" >&2
     exit 1
@@ -374,9 +708,31 @@ fi
 # background workers can always reach the base case.
 CASE_DIR=$(cd "$CASE_DIR" && pwd) || exit 1
 
+# OpenFOAM's foamDictionary silently drops whitespace from file names, so a
+# case path with a space would be read as a different (missing) folder and the
+# study would be mistaken for a plain, untagged one.
+case "$CASE_DIR" in
+    *[[:space:]]*)
+        echo "[FAIL] The case directory path contains a space: $CASE_DIR" >&2
+        echo "       OpenFOAM tools cannot read such paths.  Rename the folder (e.g. use _)." >&2
+        exit 1
+        ;;
+esac
+
 # Keep one history file at the suite root.  Nested tag workers inherit this
 # value, so tag cleanups and reruns are recorded in the main history.
 export PARAMETRIC_HISTORY_ROOT="${PARAMETRIC_HISTORY_ROOT:-$CASE_DIR}"
+
+# The command line as typed, recorded in the history of state-changing
+# commands.  Child engine processes inherit it.
+if [ -z "${PARAMETRIC_CMDLINE:-}" ]; then
+    PARAMETRIC_CMDLINE="allParametric"
+    for _word in "$@"; do
+        PARAMETRIC_CMDLINE+=" $(printf '%q' "$_word")"
+    done
+    unset _word
+    export PARAMETRIC_CMDLINE
+fi
 
 # When running directly inside tags/<name>, expose the tag name.
 if [ -z "${PARAMETRIC_TAG:-}" ]; then
@@ -459,7 +815,10 @@ handle_failed_run() {
 
 ui_banner "OpenFOAM Parametric Engine" "Parallel parametric case scheduler"
 ui_kv "Case directory" "$CASE_DIR"
-ui_kv "Mode" "$MODE"
+case "$COMMAND" in
+    run)  ui_kv "Mode" "$MODE" ;;
+    *)    ui_kv "Command" "$COMMAND" ;;
+esac
 
 # --------------------------------------------------
 # Initialize
@@ -467,17 +826,11 @@ ui_kv "Mode" "$MODE"
 
 TAGGED_SUITE=0
 if [ "${PARAMETRIC_SUITE_BYPASS:-0}" -eq 0 ] && \
-   [ "$COMMAND" != "export" ] && [ "$COMMAND" != "help" ] && suite_is_enabled; then
+   [ -f "$CASE_DIR/system/paramDict" ] && suite_is_enabled; then
     TAGGED_SUITE=1
 fi
 
-if [ "$TAGGED_SUITE" -eq 0 ] && \
-   [ "$COMMAND" != "rerun" ] && [ "$COMMAND" != "case" ] && [ "$COMMAND" != "clean" ] && \
-   [ "$COMMAND" != "delete-cases" ] && [ "$COMMAND" != "delete-tags" ] && \
-   [ "$COMMAND" != "renumber-cases" ] && [ "$COMMAND" != "renumber-tags" ] && \
-   [ "$COMMAND" != "reset-sequence" ] && \
-   [ "$COMMAND" != "suite-status" ] && [ "$COMMAND" != "merge-tags" ] && \
-   [ "$COMMAND" != "metadata" ] && [ "$COMMAND" != "worker" ]; then
+if [ "$COMMAND" == "run" ] && [ "$TAGGED_SUITE" -eq 0 ]; then
     if ! handle_existing_data "$CASE_DIR" "$MODE"; then
         exit 1
     fi
@@ -493,13 +846,11 @@ PARAMETRIC_STATUS_DIR="$CASE_DIR/parametricStatus"
 if [ ! -f "$CASE_DIR/system/paramDict" ]; then
     echo "[FAIL] paramDict not found in $CASE_DIR" >&2
     echo "Run from a case directory, or pass the case directory first:" >&2
-    if [ "$COMMAND" == "case" ]; then
-        echo "  allParametric /path/to/case --case h0R20v8" >&2
-    elif [ "$COMMAND" == "clean" ]; then
-        echo "  allParametric /path/to/case --clean" >&2
-    else
-        echo "  allParametric /path/to/case --rerun h0R20v8" >&2
-    fi
+    case "$COMMAND" in
+        case)  echo "  allParametric /path/to/case --case h0R20v8" >&2 ;;
+        clean) echo "  allParametric /path/to/case --clean" >&2 ;;
+        *)     echo "  allParametric /path/to/case ${COMMAND_OPT:---help}" >&2 ;;
+    esac
     exit 1
 fi
 
@@ -508,18 +859,25 @@ if [ "$COMMAND" == "worker" ]; then
     exit 0
 fi
 
+if [ "$COMMAND" == "history" ]; then
+    history_show "${HISTORY_COUNT:-10}"
+    exit $?
+fi
+
 if [ "$COMMAND" == "delete-cases" ]; then
     suite_delete_cases "${DELETE_CASES[@]}" || exit 1
     exit 0
 fi
 
 if [ "$COMMAND" == "reset-sequence" ]; then
-    suite_reset_sequence || exit 1
+    ui_warn "--reset-sequence is no longer needed: the next case number is always"
+    ui_warn "recomputed from the results on disk.  Showing it with --status instead."
+    suite_status
     exit 0
 fi
 
 if [ "$COMMAND" == "suite-status" ]; then
-    suite_status
+    suite_status || exit 1
     exit 0
 fi
 
@@ -535,22 +893,21 @@ fi
 if [ "$TAGGED_SUITE" -eq 1 ]; then
     case "$COMMAND" in
         run)
-            suite_run || exit 1
+            suite_run
+            exit $?
             ;;
         rerun)
             suite_rerun "${RERUN_CASES[@]}" || exit 1
             ;;
         rerun-unfinished)
-            suite_rerun_unfinished || exit 1
+            suite_rerun_unfinished
+            exit $?
             ;;
         case)
             suite_case "$CASE_QUERY" || exit 1
             ;;
         clean)
             suite_clean || exit 1
-            ;;
-        merge-tags)
-            suite_merge_command || exit 1
             ;;
         delete-tags)
             suite_delete_tags "${DELETE_TAGS[@]}" || exit 1
@@ -572,18 +929,19 @@ if [ "$TAGGED_SUITE" -eq 1 ]; then
     exit 0
 fi
 
-if [ "$COMMAND" == "rerun-unfinished" ]; then
-    ui_error "--rerun-unfinished requires a tagged suite (tag=true in system/paramDict)"
-    exit 1
-fi
-
-if [ "$COMMAND" == "delete-tags" ] || [ "$COMMAND" == "renumber-cases" ] || \
-   [ "$COMMAND" == "renumber-tags" ]; then
-    ui_error "--$COMMAND requires a tagged suite (tag=true in system/paramDict)"
-    exit 1
-fi
+case "$COMMAND" in
+    delete-tags|renumber-cases|renumber-tags)
+        ui_error "${COMMAND_OPT:-$COMMAND} requires a tagged suite (tag true; in system/paramDict)"
+        exit 1
+        ;;
+esac
 
 load_config
+
+if [ "$COMMAND" == "rerun-unfinished" ]; then
+    resume_single_study || exit 1
+    exit 0
+fi
 
 if [ "$COMMAND" == "metadata" ]; then
     show_run_metadata_main
@@ -620,6 +978,16 @@ else
 fi
 
 if [ "$COMMAND" == "rerun" ]; then
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        prepare_rerun_cases "${RERUN_CASES[@]}" || exit 1
+        ui_section "Rerun plan (dry run)"
+        for ((i=0;i<${#CASE_NAMES[@]};i++)); do
+            ui_kv "${CASE_NAMES[$i]}" "${CASE_VALUES[$i]}"
+        done
+        ui_info "Dry run; no cases were rerun"
+        exit 0
+    fi
 
     if ! run_rerun "${RERUN_CASES[@]}"; then
         handle_failed_run

@@ -169,8 +169,8 @@ suite_print_dict_details() {
     for key in "${order[@]}"; do
         value=$(suite_dict_value "$dict" "$key")
         [ -z "$value" ] && continue
-        ui_kv "${labels[$key]:-$key}" "$value"
-    done
+        printf '%s\t%s\n' "${labels[$key]:-$key}" "$value"
+    done | ui_columns2
 }
 
 suite_all_tag_dirs() {
@@ -203,92 +203,75 @@ suite_all_tags_for_metadata() {
 
 suite_print_tag_table() {
     local tag inList cases done failed state runTag comment note
-    local key value first line wrapped dict
+    local key value dict
     local -a metadataTags=()
-    local -a details=()
 
     mapfile -t metadataTags < <(suite_all_tags_for_metadata)
 
     ui_section "All tags"
-    printf '  %-16s %-6s %-5s %-4s %-6s %-9s %s\n' \
-        "Tag" "Listed" "Cases" "Done" "Failed" "Status" "Details"
-    printf '  %-16s %-6s %-5s %-4s %-6s %-9s %s\n' \
-        "----------------" "------" "-----" "----" "------" "---------" \
-        "--------------------------------------------"
+    {
+        printf 'Tag\tListed\tCases\tDone\tFail\tStatus\tRun tag\tComment\tNote\n'
 
-    for tag in "${metadataTags[@]}"; do
-        inList="no"
-        suite_tag_in_list "$tag" "${SUITE_TAGS[@]}" && inList="yes"
+        for tag in "${metadataTags[@]}"; do
+            inList="no"
+            suite_tag_in_list "$tag" "${SUITE_TAGS[@]}" && inList="yes"
 
-        cases="-"
-        done="-"
-        failed="-"
-        state="-"
+            cases="-"
+            done="-"
+            failed="-"
+            state="-"
 
-        if [ -f "$SUITE_ROOT/tags/$tag.status" ]; then
-            while IFS='=' read -r key value; do
-                case "$key" in
-                    cases) cases=$value ;;
-                    done) done=$value ;;
-                    failed) failed=$value ;;
-                    state) state=$value ;;
-                esac
-            done < "$SUITE_ROOT/tags/$tag.status"
-        elif [ -f "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv" ]; then
-            cases=$(( $(wc -l < "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv") - 1 ))
-            done=$(awk -F, '
-                NR==1 { for (i=1;i<=NF;i++) if ($i=="status") s=i; next }
-                s && $s=="DONE" { n++ }
-                END { print n+0 }
-            ' "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv")
-            failed=$(awk -F, '
-                NR==1 { for (i=1;i<=NF;i++) if ($i=="status") s=i; next }
-                s && $s=="FAILED" { n++ }
-                END { print n+0 }
-            ' "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv")
-            if [ "$cases" -eq 0 ]; then
-                state="EMPTY"
-            elif [ "$failed" -gt 0 ] && [ "$done" -eq 0 ]; then
-                state="FAILED"
-            elif [ "$failed" -gt 0 ]; then
-                state="PARTIAL"
-            elif [ "$done" -eq "$cases" ]; then
-                state="DONE"
-            else
-                state="INCOMPLETE"
-            fi
-        fi
-
-        dict="$CASE_DIR/tags/$tag/system/paramDict"
-        if [ ! -f "$dict" ]; then
-            details=("Missing: tags/$tag/system/paramDict")
-        else
-            runTag=$(suite_dict_value "$dict" runTag)
-            comment=$(suite_dict_value "$dict" runComment)
-            note=$(suite_dict_value "$dict" authorNote)
-            [ -z "$runTag" ] && runTag="-"
-            [ -z "$comment" ] && comment="-"
-            [ -z "$note" ] && note="-"
-            details=("Run tag: $runTag" "Comment: $comment" "Note: $note")
-        fi
-
-        first=1
-        for line in "${details[@]}"; do
-            while IFS= read -r wrapped; do
-                if [ "$first" -eq 1 ]; then
-                    printf '  %-16s %-6s %-5s %-4s %-6s %-9s %s\n' \
-                        "$tag" "$inList" "$cases" "$done" "$failed" "$state" "$wrapped"
-                    first=0
+            if [ -f "$SUITE_ROOT/tags/$tag.status" ]; then
+                while IFS='=' read -r key value; do
+                    case "$key" in
+                        cases) cases=$value ;;
+                        done) done=$value ;;
+                        failed) failed=$value ;;
+                        state) state=$value ;;
+                    esac
+                done < "$SUITE_ROOT/tags/$tag.status"
+            elif [ -f "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv" ]; then
+                cases=$(( $(wc -l < "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv") - 1 ))
+                done=$(awk -F, '
+                    NR==1 { for (i=1;i<=NF;i++) if ($i=="status") s=i; next }
+                    s && $s=="DONE" { n++ }
+                    END { print n+0 }
+                ' "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv")
+                failed=$(awk -F, '
+                    NR==1 { for (i=1;i<=NF;i++) if ($i=="status") s=i; next }
+                    s && $s=="FAILED" { n++ }
+                    END { print n+0 }
+                ' "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv")
+                if [ "$cases" -eq 0 ]; then
+                    state="EMPTY"
+                elif [ "$failed" -gt 0 ] && [ "$done" -eq 0 ]; then
+                    state="FAILED"
+                elif [ "$failed" -gt 0 ]; then
+                    state="PARTIAL"
+                elif [ "$done" -eq "$cases" ]; then
+                    state="DONE"
                 else
-                    printf '  %-16s %-6s %-5s %-4s %-6s %-9s %s\n' \
-                        "" "" "" "" "" "" "$wrapped"
+                    state="INCOMPLETE"
                 fi
-            done < <(printf '%s\n' "$line" | fold -s -w 44)
-        done
-        printf '\n'
-    done
-}
+            fi
 
+            dict="$CASE_DIR/tags/$tag/system/paramDict"
+            if [ ! -f "$dict" ]; then
+                runTag="-"
+                comment="Missing: tags/$tag/system/paramDict"
+                note="-"
+            else
+                runTag=$(suite_dict_simple "$dict" runTag)
+                comment=$(suite_dict_simple "$dict" runComment)
+                note=$(suite_dict_simple "$dict" authorNote)
+            fi
+
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+                "$tag" "$inList" "$cases" "$done" "$failed" "$state" \
+                "$runTag" "$comment" "$note"
+        done
+    } | ui_table "12,6,5,4,4,10,14,22,0" | ui_paint
+}
 suite_print_run_metadata() {
     ui_section "Main metadata"
     ui_kv "Case directory" "$CASE_DIR"
@@ -302,6 +285,7 @@ suite_print_run_metadata() {
     fi
 
     suite_print_tag_table
+    suite_print_case_groups
 }
 
 suite_metadata_command() {
@@ -309,6 +293,7 @@ suite_metadata_command() {
     # parametricSuite folder is needed.  Do not validate tag directories here:
     # the report should still show missing or unlisted tags.
     suite_read_tag_cases_all
+    suite_resolve_prefix || SUITE_PREFIX=$(suite_main_value prefix)
     suite_print_run_metadata
     return 0
 }
@@ -416,6 +401,8 @@ suite_read_tags() {
 
     if [ ${#SUITE_TAGS[@]} -eq 0 ]; then
         ui_error "tag is enabled but tagCases is empty"
+        ui_info "List the tags to run in system/paramDict, e.g.  tagCases (coarse fine);"
+        ui_info "Existing tag directories: $(suite_all_tag_dirs | tr '\n' ' ')"
         return 1
     fi
 
@@ -748,6 +735,19 @@ suite_prepare_main_results() {
     [ -d "$CASE_DIR/coreScalingLogs" ] && hadData=1
     [ "$hadData" -eq 0 ] && return 0
 
+    # With a tag filter only the selected tags may be touched.  The merged main
+    # tree also holds the other tags' results; wiping or moving it would
+    # silently destroy them.
+    if [ ${#TAG_FILTER[@]} -gt 0 ]; then
+        if [ "$MODE" == "--delete" ]; then
+            suite_clean_main_tags "${SUITE_TAGS[@]}" || true
+            history_log "Main results of selected tags deleted" \
+                "Tags: ${SUITE_TAGS[*]}" \
+                "Other tags' merged results were kept"
+        fi
+        return 0
+    fi
+
     case "$MODE" in
         --delete)
             rm -rf "$CASE_DIR/parametricStudy" "$CASE_DIR/paramDatabase" \
@@ -864,71 +864,10 @@ suite_case_number() {
 }
 
 suite_rebuild_case_index() {
-    local tag dir base number tmp statusFile statusCase statusTag
-    tmp="$SUITE_ROOT/caseIndex.csv.tmp"
+    local tmp="$SUITE_ROOT/caseIndex.csv.tmp"
 
-    {
-        printf 'tag,caseName,number\n'
-        shopt -s nullglob
-        for tag in "$CASE_DIR"/tags/*; do
-            [ -d "$tag" ] || continue
-            for dir in "$tag"/parametricStudy/"${SUITE_PREFIX}"[0-9]*; do
-                [ -d "$dir" ] || continue
-                base=${dir##*/}
-                number=${base#"$SUITE_PREFIX"}
-                [[ "$number" =~ ^[0-9]+$ ]] || continue
-                printf '%s,%s,%s\n' "${tag##*/}" "$base" "$number"
-            done
-        done
-        shopt -u nullglob
-
-        # Failed or still-running cases have status files but no archive.
-        for statusFile in "$CASE_DIR"/tags/*/parametricStatus/"${SUITE_PREFIX}"[0-9]*.status; do
-            [ -f "$statusFile" ] || continue
-            statusCase=${statusFile##*/}
-            statusCase=${statusCase%.status}
-            statusTag=${statusFile#*/tags/}
-            statusTag=${statusTag%%/*}
-            number=${statusCase#"$SUITE_PREFIX"}
-            [[ "$number" =~ ^[0-9]+$ ]] || continue
-            printf '%s,%s,%s\n' "$statusTag" "$statusCase" "$number"
-        done
-
-        # Cases that have a table row but no archive or status file.
-        for tag in "$CASE_DIR"/tags/*; do
-            [ -d "$tag" ] || continue
-            local tagName=${tag##*/}
-            local tagTable="$tag/paramDatabase/paramTable.csv"
-            [ -f "$tagTable" ] || continue
-            local tcase tnumber
-            while IFS=, read -r tcase rest; do
-                [ "$tcase" == "caseName" ] && continue
-                [ -z "$tcase" ] && continue
-                tnumber=${tcase#"$SUITE_PREFIX"}
-                [[ "$tnumber" =~ ^[0-9]+$ ]] || continue
-                printf '%s,%s,%s\n' "$tagName" "$tcase" "$tnumber"
-            done < <(tail -n +2 "$tagTable")
-        done
-
-        # Cases merged into the main result tree.
-        if [ -f "$CASE_DIR/paramDatabase/caseMatrix.csv" ]; then
-            local mheader mtag mcase mnumber
-            IFS= read -r mheader < "$CASE_DIR/paramDatabase/caseMatrix.csv"
-            local -a mfields
-            IFS=, read -r -a mfields <<< "$mheader"
-            if [ "${mfields[1]:-}" == "tag" ]; then
-                while IFS=, read -r mcase mtag mnumber; do
-                    [ "$mcase" == "caseName" ] && continue
-                    [ -z "$mcase" ] && continue
-                    mnumber=${mcase#"$SUITE_PREFIX"}
-                    [[ "$mnumber" =~ ^[0-9]+$ ]] || continue
-                    printf '%s,%s,%s\n' "$mtag" "$mcase" "$mnumber"
-                done < <(tail -n +2 "$CASE_DIR/paramDatabase/caseMatrix.csv")
-            fi
-        fi
-    } | sort -t, -k3,3n -u > "$tmp"
-
-    mv "$tmp" "$SUITE_ROOT/caseIndex.csv"
+    mkdir -p "$SUITE_ROOT"
+    suite_emit_case_index > "$tmp" && mv "$tmp" "$SUITE_ROOT/caseIndex.csv"
 }
 
 suite_available_cores() {
@@ -1235,7 +1174,7 @@ suite_finalize_tag() {
     failed=$(suite_tag_failed_count "$tag")
 
     if [ "$failed" -gt 0 ] && [ "${SUITE_SAVE_FAILED_TAGS:-0}" -eq 0 ]; then
-        ui_warn "Tag $tag has $failed failed case(s); database not finalized"
+        ui_warn "Tag $tag has $failed failed case(s); database not finalized (-s writes partial results, -r reruns the failed cases)"
         mapfile -t tagMeta < <(suite_tag_metadata_bullets "$tag")
         history_log "Tag not finalized" \
             "Tag: $tag" \
@@ -1485,6 +1424,7 @@ suite_print_summary_rows() {
     [ "$listWidth" -lt 5 ] && listWidth=5
     [ "$listWidth" -gt "$maxList" ] && listWidth=$maxList
 
+    {
     printf '  %-*s %-5s %-4s %-6s %-6s %s\n' \
         "$maxTag" "Tag" "Cases" "Done" "Failed" "Status" "Cases"
 
@@ -1495,6 +1435,7 @@ suite_print_summary_rows() {
             "${failedCounts[$i]}" "${states[$i]}" \
             "$(ui_fit "${lists[$i]}" "$listWidth")"
     done
+    } | ui_paint
 }
 
 suite_case_parameters() {
@@ -1526,6 +1467,8 @@ suite_cancel_active() {
         [ -n "$pid" ] && kill_process_tree "$pid" TERM
     done
 
+    # Distributed jobs: stop them, bring back whatever they produced, then
+    # remove the remote work areas.
     if [ "${DIST_ENABLED:-0}" -eq 1 ]; then
         distributed_cancel_jobs
     fi
@@ -2045,6 +1988,7 @@ suite_print_case_table() {
     [ "$paramWidth" -lt 10 ] && paramHeader="Params"
 
     ui_section "Suite cases"
+    {
     printf '  %-*s %-*s %-*s %-*s %s\n' \
         "$maxTag" "Tag" "$maxCase" "Case" "$maxState" "State" \
         "$maxNode" "Node" "$paramHeader"
@@ -2057,6 +2001,7 @@ suite_print_case_table() {
             "$maxNode" "$(ui_fit "${rowNodes[$i]}" "$maxNode")" \
             "$(ui_fit "${rowParams[$i]}" "$paramWidth")"
     done
+    } | ui_paint
 }
 
 suite_write_cases_csv() {
@@ -2122,13 +2067,21 @@ suite_run() {
         return 1
     fi
 
+    SUITE_START_EPOCH=$(date +%s)
     mapfile -t histMeta < <(history_metadata_bullets)
     history_log "Suite run started" \
         "Mode: $MODE" \
         "Tags: ${SUITE_TAGS[*]}" \
+        "Tag details:" \
+        "$(for tag in "${SUITE_TAGS[@]}"; do printf '  %s: %s rank(s) per case, prefix %s; Run tag: %s; Comment: %s; Note: %s\n' \
+            "$tag" "${SUITE_TAG_PROCESSORS[$tag]:-?}" "$(suite_tag_prefix "$tag")" \
+            "$(suite_dict_simple "$CASE_DIR/tags/$tag/system/paramDict" runTag)" \
+            "$(suite_dict_simple "$CASE_DIR/tags/$tag/system/paramDict" runComment)" \
+            "$(suite_dict_simple "$CASE_DIR/tags/$tag/system/paramDict" authorNote)"; done)" \
         "${histMeta[@]}"
 
     mkdir -p "$SUITE_ROOT/logs" "$SUITE_ROOT/tags"
+    rm -rf "$SUITE_ROOT/running"
     declare -gA SUITE_COUNTS=()
     declare -gA SUITE_CASE_NODE=()
     declare -gA SUITE_REPORTED=()
@@ -2142,7 +2095,7 @@ suite_run() {
     export SUITE_LOCAL_NODE
 
     if [ "$MODE" == "--delete" ] && suite_has_existing_results; then
-        if ! confirm_delete "Delete previous tag and main results, backups, and temporary work/log/status folders for this suite?"; then
+        if ! confirm_delete "Delete previous tag and main results, backups, and temporary work/log/status folders for this suite?" "$(basename "$CASE_DIR")"; then
             ui_info "Aborted"
             suite_unlock
             return 1
@@ -2184,6 +2137,13 @@ suite_run() {
     history_log "Suite execution" \
         "Tags: ${SUITE_TAGS[*]}" \
         "Cases: ${#SUITE_Q_CASE[@]}" \
+        "Execution: $(distributed_enabled && echo "distributed (nodes file: $(distributed_nodes_file))" || echo local)" \
+        "Cases per tag:" \
+        "$(for tag in "${SUITE_TAGS[@]}"; do
+            names=$(for ((qi=0;qi<${#SUITE_Q_TAG[@]};qi++)); do [ "${SUITE_Q_TAG[$qi]}" == "$tag" ] && printf '%s\n' "${SUITE_Q_CASE[$qi]}"; done)
+            printf '  %s: %s case(s) %s\n' "$tag" "$(printf '%s' "$names" | grep -c . || true)" \
+                "$(printf '%s\n' "$names" | suite_format_case_ranges)"
+        done)" \
         "Suite ID: $SUITE_ID"
 
     if distributed_enabled; then
@@ -2287,11 +2247,7 @@ suite_run() {
     fi
 
     if [ "${SUITE_INTERRUPTED:-0}" -eq 1 ]; then
-        ui_warn "Interrupted; stopping active cases"
-        suite_cancel_active
-        history_log "Suite interrupted" \
-            "Tags: ${SUITE_TAGS[*]}" \
-            "Cases: ${#SUITE_Q_CASE[@]}"
+        suite_handle_interrupt "Suite run"
         suite_unlock
         trap - EXIT INT TERM
         return 130
@@ -2300,6 +2256,9 @@ suite_run() {
     for tag in "${SUITE_TAGS[@]}"; do
         suite_update_tag_status "$tag"
     done
+
+    local -a failedLines=()
+    suite_collect_failures failedLines
 
     if [ "${SUITE_SAVE_FAILED_TAGS:-0}" -eq 0 ] && [ -t 0 ]; then
         local totalFailed=0 t
@@ -2357,7 +2316,11 @@ suite_run() {
     history_log "Suite run $histStatus" \
         "Tags: ${SUITE_TAGS[*]}" \
         "Cases: ${#SUITE_Q_CASE[@]}" \
-        "Highest case: ${SUITE_PREFIX}${highest}"
+        "Elapsed: $(fmt_duration $(( $(date +%s) - ${SUITE_START_EPOCH:-$(date +%s)} )))" \
+        "Highest case: ${SUITE_PREFIX}${highest}" \
+        "$(suite_result_history_lines)" \
+        "$([ ${#failedLines[@]} -gt 0 ] && printf 'Failed cases:\n')" \
+        "$([ ${#failedLines[@]} -gt 0 ] && printf '  %s\n' "${failedLines[@]}")"
 
     suite_unlock
     trap - EXIT
@@ -2372,8 +2335,13 @@ suite_resolve_case() {
     if [[ "$query" == */* ]]; then
         tag=${query%%/*}
         caseName=${query#*/}
-        if [ -d "$CASE_DIR/tags/$tag/parametricStudy/$caseName" ] || \
-           [ -d "$CASE_DIR/parametricStudy/$caseName" ]; then
+        if [ -d "$CASE_DIR/tags/$tag/parametricStudy/$caseName" ]; then
+            printf '%s\t%s\n' "$tag" "$caseName"
+            return 0
+        fi
+        # A merged case lives in the main tree; it must belong to that tag.
+        if [ -d "$CASE_DIR/parametricStudy/$caseName" ] && \
+           [ "$(suite_main_case_tag "$caseName")" == "$tag" ]; then
             printf '%s\t%s\n' "$tag" "$caseName"
             return 0
         fi
@@ -2495,6 +2463,15 @@ suite_delete_cases_main() {
     suite_lock || return 1
     trap 'suite_unlock' EXIT
 
+    local -A seenMain=()
+    local -a uniqueQueries=()
+    for query in "${queries[@]}"; do
+        [ -n "${seenMain[$query]:-}" ] && continue
+        seenMain[$query]=1
+        uniqueQueries+=("$query")
+    done
+    queries=("${uniqueQueries[@]}")
+
     for query in "${queries[@]}"; do
         caseName=$query
         if [[ "$caseName" == */* ]] || [[ "$caseName" == *..* ]]; then
@@ -2520,20 +2497,23 @@ suite_delete_cases_main() {
     done
 
     if [ "${DRY_RUN:-0}" -eq 1 ]; then
+        ui_info "Dry run; nothing was changed"
         suite_unlock
         trap - EXIT
         return 0
     fi
 
-    if ! confirm_delete "Delete these cases, their logs, and update their databases?"; then
+    if ! confirm_delete "Delete these cases and their logs, and update the databases (no backup)?" "delete ${#queries[@]}"; then
         suite_unlock
         return 1
     fi
 
     matrix="$CASE_DIR/paramDatabase/caseMatrix.csv"
+    local -a histLines=()
 
     for query in "${queries[@]}"; do
         caseName=$query
+        histLines+=("$caseName; Run tag: $(suite_case_metadata_value "" "$caseName" runTag); Comment: $(suite_case_metadata_value "" "$caseName" runComment); Note: $(suite_case_metadata_value "" "$caseName" authorNote)")
         rm -rf "$CASE_DIR/parametricStudy/$caseName"
         rm -f "$CASE_DIR/parametricStatus/${caseName}.status"
         rm -f "$CASE_DIR"/parametricLogs/*"${caseName}"* 2>/dev/null || true
@@ -2541,11 +2521,14 @@ suite_delete_cases_main() {
         suite_remove_table_row "$matrix" "$caseName" ""
         suite_remove_table_row "$CASE_DIR/paramDatabase/paramTable.csv" "$caseName" ""
         ui_ok "Deleted $caseName"
-        history_log "Case deleted" \
-            "Tag: main" \
-            "Case: $caseName" \
-            "Reason: user request"
     done
+
+    history_log "Cases deleted" \
+        "Cases: ${#queries[@]}" \
+        "Reason: user request" \
+        "Backup: none" \
+        "Deleted:" \
+        "$(printf '  %s\n' "${histLines[@]}")"
 
     suite_unlock
     trap - EXIT
@@ -2599,6 +2582,9 @@ suite_delete_cases() {
         return 1
     fi
 
+    local -A seenQuery=()
+    local -a histLines=()
+    local i
     for query in "${queries[@]}"; do
         line=$(suite_resolve_case "$query") || {
             ui_error "Case not found or ambiguous: $query"
@@ -2606,6 +2592,8 @@ suite_delete_cases() {
             return 1
         }
         IFS=$'\t' read -r tag caseName <<< "$line"
+        [ -n "${seenQuery[$tag|$caseName]:-}" ] && continue
+        seenQuery[$tag|$caseName]=1
         resolvedTags+=("$tag")
         resolvedCases+=("$caseName")
     done
@@ -2613,17 +2601,19 @@ suite_delete_cases() {
     suite_print_delete_cases
 
     if [ "${DRY_RUN:-0}" -eq 1 ]; then
+        ui_info "Dry run; nothing was changed"
         suite_unlock
         trap - EXIT
         return 0
     fi
 
-    if ! confirm_delete "Delete these cases, their logs, and update their databases?"; then
+    if ! confirm_delete "Delete these cases and their logs, and update the databases (no backup)?" "delete ${#resolvedCases[@]}"; then
         suite_unlock
         return 1
     fi
 
     for ((i=0;i<${#resolvedCases[@]};i++)); do
+        histLines+=("${resolvedTags[$i]}/${resolvedCases[$i]}; Run tag: $(suite_case_metadata_value "${resolvedTags[$i]}" "${resolvedCases[$i]}" runTag); Comment: $(suite_case_metadata_value "${resolvedTags[$i]}" "${resolvedCases[$i]}" runComment); Note: $(suite_case_metadata_value "${resolvedTags[$i]}" "${resolvedCases[$i]}" authorNote)")
         if ! suite_delete_case_from_tag "${resolvedTags[$i]}" "${resolvedCases[$i]}"; then
             ui_error "Failed to delete ${resolvedCases[$i]} from ${resolvedTags[$i]}"
             history_log "Case deletion failed" \
@@ -2633,11 +2623,14 @@ suite_delete_cases() {
             return 1
         fi
         ui_ok "Deleted ${resolvedCases[$i]} from ${resolvedTags[$i]}"
-        history_log "Case deleted" \
-            "Tag: ${resolvedTags[$i]}" \
-            "Case: ${resolvedCases[$i]}" \
-            "Reason: user request"
     done
+
+    history_log "Cases deleted" \
+        "Cases: ${#resolvedCases[@]}" \
+        "Reason: user request" \
+        "Backup: none" \
+        "Deleted (tag/case):" \
+        "$(printf '  %s\n' "${histLines[@]}")"
 
     suite_rebuild_case_index
     suite_write_summary_all
@@ -2658,28 +2651,38 @@ suite_delete_cases() {
     return 0
 }
 
+# Rewrite tagCases in the main paramDict.  Comments elsewhere in the file are
+# kept.  The list may be empty.  Handles "tagCases (a b);" on one line and a
+# list spread over several lines.
 suite_set_tag_cases() {
     local -a tags=("$@")
     local dict="$CASE_DIR/system/paramDict"
     local tmp="${dict}.tagCases.$$"
-    local list
+    local list="(${tags[*]})"
 
-    list="(${tags[*]})"
+    [ ${#tags[@]} -eq 0 ] && list="()"
 
-    if ! grep -qE '^[[:space:]]*tagCases[[:space:]]*\(' "$dict"; then
+    if ! grep -qE '^[[:space:]]*tagCases([[:space:]]|\(|;|$)' "$dict"; then
         return 1
     fi
 
     awk -v new="$list" '
-        BEGIN { inTag=0 }
-        /^[[:space:]]*tagCases[[:space:]]*\(/ {
-            print "tagCases " new ";"
-            if ($0 ~ /\)/) { next }
-            inTag=1
+        function emit(last,    c) {
+            c = ""
+            if (match(last, /;[[:space:]]*\/\/.*$/)) {
+                c = substr(last, RSTART + 1)
+                sub(/^[[:space:]]+/, "", c)
+            }
+            printf "tagCases %s;%s\n", new, (c == "" ? "" : " " c)
+        }
+        BEGIN { state = 0; done = 0 }
+        state == 0 && !done && /^[[:space:]]*tagCases([[:space:]]|\(|;|$)/ {
+            if ($0 ~ /;/) { emit($0); done = 1; next }
+            state = 1
             next
         }
-        inTag==1 {
-            if ($0 ~ /\)/) { inTag=0 }
+        state == 1 {
+            if ($0 ~ /;/) { emit($0); state = 0; done = 1 }
             next
         }
         { print }
@@ -2716,16 +2719,23 @@ suite_renumber_logs() {
     local dir=$1
     local old=$2
     local new=$3
-    local f target
+    local pair from to
 
     [ -d "$dir" ] || return 0
 
-    for f in "log.Allrun.$old" "full.$old.log" "worker.$old.log" "${old}_time.txt" "${old}_calc.txt"; do
-        [ -f "$dir/$f" ] || continue
-        target=${f/$old/$new}
-        [ -e "$dir/$target" ] && return 1
-        mv "$dir/$f" "$dir/$target" || return 1
+    for pair in \
+        "log.Allrun.$old|log.Allrun.$new" \
+        "full.$old.log|full.$new.log" \
+        "worker.$old.log|worker.$new.log" \
+        "${old}_time.txt|${new}_time.txt" \
+        "${old}_calc.txt|${new}_calc.txt"; do
+        from=${pair%%|*}
+        to=${pair#*|}
+        [ -f "$dir/$from" ] || continue
+        [ -e "$dir/$to" ] && return 1
+        mv "$dir/$from" "$dir/$to" || return 1
     done
+    return 0
 }
 
 suite_renumber_status() {
@@ -2830,6 +2840,7 @@ suite_renumber_case_files() {
     local old=$2
     local new=$3
     local tagDir="$CASE_DIR/tags/$tag"
+    local meshOld meshNew dir
 
     suite_renumber_dir "$tagDir/parametricStudy" "$old" "$new" || return 1
     suite_renumber_dir "$CASE_DIR/parametricStudy" "$old" "$new" || return 1
@@ -2839,6 +2850,16 @@ suite_renumber_case_files() {
     suite_renumber_dir "$CASE_DIR/parametricWork" "$old" "$new" || return 1
     suite_renumber_logs "$tagDir/parametricLogs" "$old" "$new" || return 1
     suite_renumber_logs "$CASE_DIR/parametricLogs" "$old" "$new" || return 1
+
+    # gridIndependence studies keep the mesh parameters per case.
+    for dir in "$tagDir/paramDatabase" "$CASE_DIR/paramDatabase"; do
+        meshOld="$dir/${old}_mesh.txt"
+        meshNew="$dir/${new}_mesh.txt"
+        if [ -f "$meshOld" ]; then
+            [ -e "$meshNew" ] && return 1
+            mv "$meshOld" "$meshNew" || return 1
+        fi
+    done
 
     suite_renumber_table "$tagDir/paramDatabase/caseMatrix.csv" "$old" "$new" || return 1
     suite_renumber_table "$tagDir/paramDatabase/paramTable.csv" "$old" "$new" || return 1
@@ -2872,81 +2893,31 @@ suite_case_job_id() {
     done
 }
 
-suite_renumber_backup() {
-    local stamp backup tag
-    local -a mapLines=()
-
-    stamp=$(date +%Y%m%dT%H%M%S)
-    backup="$CASE_DIR/[backup-renumber-$stamp]"
-
-    mkdir -p "$backup" || return 1
-
-    [ -d "$CASE_DIR/paramDatabase" ] && cp -a "$CASE_DIR/paramDatabase" "$backup/" 2>/dev/null || true
-    [ -f "$CASE_DIR/parametricHistory.txt" ] && cp -a "$CASE_DIR/parametricHistory.txt" "$backup/" 2>/dev/null || true
-
-    if [ -d "$CASE_DIR/parametricSuite" ]; then
-        mkdir -p "$backup/parametricSuite" 2>/dev/null || true
-        for f in caseIndex.csv cases.csv summary.csv sequence deletedCases.csv queue.csv; do
-            [ -f "$CASE_DIR/parametricSuite/$f" ] && \
-                cp -a "$CASE_DIR/parametricSuite/$f" "$backup/parametricSuite/" 2>/dev/null || true
-        done
-        [ -d "$CASE_DIR/parametricSuite/tags" ] && \
-            cp -a "$CASE_DIR/parametricSuite/tags" "$backup/parametricSuite/" 2>/dev/null || true
-        [ -d "$CASE_DIR/parametricSuite/logs" ] && \
-            cp -a "$CASE_DIR/parametricSuite/logs" "$backup/parametricSuite/" 2>/dev/null || true
-    fi
-
-    for tag in "${SUITE_TAGS[@]}"; do
-        mkdir -p "$backup/tags/$tag" 2>/dev/null || true
-        [ -d "$CASE_DIR/tags/$tag/paramDatabase" ] && cp -a "$CASE_DIR/tags/$tag/paramDatabase" "$backup/tags/$tag/" 2>/dev/null || true
-        [ -d "$CASE_DIR/tags/$tag/parametricStatus" ] && cp -a "$CASE_DIR/tags/$tag/parametricStatus" "$backup/tags/$tag/" 2>/dev/null || true
-        [ -d "$CASE_DIR/tags/$tag/parametricLogs" ] && cp -a "$CASE_DIR/tags/$tag/parametricLogs" "$backup/tags/$tag/" 2>/dev/null || true
-    done
-
-    if [ ${#RENUMBER_MAP_LINES[@]} -gt 0 ]; then
-        mapLines=("${RENUMBER_MAP_LINES[@]}")
-    fi
-
-    {
-        printf 'Renumber backup: %s\n' "$stamp"
-        printf 'Old -> New\n'
-        printf '%s\n' "${mapLines[@]}"
-    } > "$backup/renumber-map.txt" 2>/dev/null || true
-
-    printf '%s' "$backup"
-}
 
 suite_delete_tags_internal() {
     local -a tags=("$@")
-    local tag t tagDir caseName stamp
-    local -a remaining=()
-    local -a deletedTags=()
-    local -a deletedCases=()
+    local tag tagDir caseName stamp i
+    local -a remaining=() allTags=() dropPositions=() deletedTags=() deletedCases=()
     local -A seenDeleted=()
+    local idxTag number
 
-    for tag in "${SUITE_TAGS[@]}"; do
-        local found=0
-        for t in "${tags[@]}"; do
-            [ "$tag" == "$t" ] && found=1
-        done
-        [ "$found" -eq 0 ] && remaining+=("$tag")
+    SUITE_DELETED_LINES=()
+    SUITE_DELETED_CASE_COUNT=0
+    SUITE_TAGNODES_NOTE=""
+
+    mapfile -t allTags < <(suite_all_tag_names)
+    for ((i=0;i<${#allTags[@]};i++)); do
+        if suite_tag_in_list "${allTags[$i]}" "${tags[@]}"; then
+            dropPositions+=("$i")
+        else
+            remaining+=("${allTags[$i]}")
+        fi
     done
 
-    suite_set_tag_cases "${remaining[@]}" || return 1
-
+    # Describe and count while the data still exists.
     for tag in "${tags[@]}"; do
-        tagDir="$CASE_DIR/tags/$tag"
-
-        if [ -f "$tagDir/paramDatabase/paramTable.csv" ]; then
-            while IFS=, read -r caseName rest; do
-                [ "$caseName" == "caseName" ] && continue
-                [ -z "$caseName" ] && continue
-                [ -n "${seenDeleted[$tag|$caseName]:-}" ] && continue
-                seenDeleted["$tag|$caseName"]=1
-                deletedTags+=("$tag")
-                deletedCases+=("$caseName")
-            done < <(tail -n +2 "$tagDir/paramDatabase/paramTable.csv")
-        elif [ -f "$SUITE_ROOT/caseIndex.csv" ]; then
+        SUITE_DELETED_LINES+=("$(suite_tag_summary_line "$tag")")
+        if [ -f "$SUITE_ROOT/caseIndex.csv" ]; then
             while IFS=, read -r idxTag caseName number; do
                 [ "$idxTag" == "tag" ] && continue
                 [ "$idxTag" == "$tag" ] || continue
@@ -2956,6 +2927,20 @@ suite_delete_tags_internal() {
                 deletedCases+=("$caseName")
             done < "$SUITE_ROOT/caseIndex.csv"
         fi
+    done
+    SUITE_DELETED_CASE_COUNT=${#deletedCases[@]}
+
+    if [ ${#dropPositions[@]} -gt 0 ]; then
+        if ! suite_set_tag_cases "${remaining[@]}"; then
+            ui_error "Could not edit tagCases in system/paramDict (expected a line starting with 'tagCases')"
+            return 1
+        fi
+        suite_drop_tag_node_lines "${dropPositions[*]}" "(${remaining[*]})" || \
+            ui_warn "Could not update the tag nodes file; check it by hand (it is positional)"
+    fi
+
+    for tag in "${tags[@]}"; do
+        tagDir="$CASE_DIR/tags/$tag"
 
         suite_clean_main_tags "$tag" || true
 
@@ -2968,12 +2953,9 @@ suite_delete_tags_internal() {
         if [ "${REMOVE_TAG_DIRS:-0}" -eq 1 ]; then
             rm -rf "$tagDir"
         fi
-
-        history_log "Tag deleted" \
-            "Tag: $tag" \
-            "Removed: tag results, merged main cases, status, logs" \
-            "Tag directory: $([ "${REMOVE_TAG_DIRS:-0}" -eq 1 ] && echo removed || echo kept)"
     done
+
+    distributed_cleanup_remote tags "${tags[@]}" >/dev/null 2>&1 || true
 
     if [ ${#deletedCases[@]} -gt 0 ]; then
         mkdir -p "$SUITE_ROOT"
@@ -2981,7 +2963,6 @@ suite_delete_tags_internal() {
             printf 'caseName,tag,deletedAt,reason\n' > "$SUITE_ROOT/deletedCases.csv"
         fi
         stamp=$(fmt_wallclock "$(date +%s)")
-        local i
         for ((i=0;i<${#deletedCases[@]};i++)); do
             printf '%s,%s,%s,%s\n' \
                 "${deletedCases[$i]}" "${deletedTags[$i]}" "$stamp" "tag deleted" \
@@ -2989,30 +2970,16 @@ suite_delete_tags_internal() {
         done
     fi
 
-    suite_rebuild_case_index
-    suite_write_summary_all
-    suite_write_cases_csv
-
-    local highest
-    highest=$(suite_highest_number "$SUITE_PREFIX")
-    {
-        printf 'prefix=%s\n' "$SUITE_PREFIX"
-        printf 'lastCase=%s\n' "$highest"
-        printf 'nextCase=%s\n' "$((highest + 1))"
-    } > "$SUITE_ROOT/sequence"
-
-    rm -f "$SUITE_ROOT/queue.csv"
+    suite_refresh_after_edit
     return 0
 }
 
 suite_delete_tags() {
-    local -a tags=("$@")
-    local tag t
-    local -a valid=()
-    local -a remaining=()
-    local backup
+    local -a requested=("$@")
+    local -a valid=() remaining=() known=()
+    local tag t found
 
-    [ ${#tags[@]} -eq 0 ] && {
+    [ ${#requested[@]} -eq 0 ] && {
         ui_error "No tags supplied to --delete-tags"
         return 1
     }
@@ -3021,80 +2988,81 @@ suite_delete_tags() {
     suite_lock || return 1
     trap 'suite_unlock' EXIT
 
-    if ! suite_read_tags; then
-        suite_unlock
-        return 1
-    fi
-    if ! suite_validate_tags; then
+    suite_read_tag_cases_all
+    mapfile -t known < <(suite_all_tags_for_metadata)
+
+    if ! suite_resolve_prefix; then
+        ui_error "Cannot determine the case prefix (no tag has a prefix and the main paramDict has none)"
         suite_unlock
         return 1
     fi
 
-    suite_rebuild_case_index
-
-    for tag in "${tags[@]}"; do
-        local found=0
-        for t in "${SUITE_TAGS[@]}"; do
-            [ "$tag" == "$t" ] && found=1
-        done
-        if [ "$found" -eq 0 ]; then
-            ui_error "Tag not found in tagCases: $tag"
+    for tag in "${requested[@]}"; do
+        case "$tag" in
+            ""|.*|*/*)
+                ui_error "Invalid tag name: '$tag'"
+                suite_unlock
+                return 1
+                ;;
+        esac
+        if ! suite_tag_in_list "$tag" "${known[@]}"; then
+            ui_error "Tag not found: $tag"
+            ui_info "Known tags: ${known[*]:-none}"
             suite_unlock
             return 1
         fi
+        suite_tag_in_list "$tag" "${valid[@]}" && continue
         valid+=("$tag")
     done
 
     for tag in "${SUITE_TAGS[@]}"; do
-        local found=0
-        for t in "${valid[@]}"; do
-            [ "$tag" == "$t" ] && found=1
-        done
-        [ "$found" -eq 0 ] && remaining+=("$tag")
+        suite_tag_in_list "$tag" "${valid[@]}" || remaining+=("$tag")
     done
 
-    if [ ${#remaining[@]} -eq 0 ]; then
-        ui_error "Cannot delete every tag; use --clean --yes to remove the whole suite"
-        suite_unlock
-        return 1
-    fi
+    suite_rebuild_case_index
 
     ui_section "Delete tags"
-    ui_kv "Tags to delete" "${valid[*]}"
-    ui_kv "Tags to keep" "${remaining[*]}"
-    ui_kv "Tag directories" "$([ "${REMOVE_TAG_DIRS:-0}" -eq 1 ] && echo remove || echo keep)"
+    suite_print_tag_details "${valid[@]}"
+    echo
+    ui_kv "Tags to keep" "${remaining[*]:-none}"
+    ui_kv "Tag directories" "$([ "${REMOVE_TAG_DIRS:-0}" -eq 1 ] && echo 'remove (--purge)' || echo 'keep (use --purge to remove them)')"
+    ui_kv "Backup" "none (deleted data cannot be restored)"
+    if [ ${#remaining[@]} -eq 0 ]; then
+        ui_warn "Every tag is being deleted; tagCases becomes empty and the suite has no tags left"
+    fi
 
     if [ "${DRY_RUN:-0}" -eq 1 ]; then
+        ui_info "Dry run; nothing was changed"
         suite_unlock
         trap - EXIT
         return 0
     fi
 
-    if ! confirm_delete "Delete these tags and their merged main cases?"; then
+    if ! confirm_delete "Delete these tags and all of their results (no backup is made)?" "${valid[*]}"; then
         suite_unlock
         return 1
     fi
 
-    RENUMBER_MAP_LINES=("Tags deleted: ${valid[*]}")
-    backup=$(suite_renumber_backup) || {
-        ui_error "Could not create metadata backup; aborting"
-        suite_unlock
-        return 1
-    }
-    ui_kv "Backup" "$backup"
-
     if ! suite_delete_tags_internal "${valid[@]}"; then
-        ui_error "Tag deletion failed; backup at $backup"
+        ui_error "Tag deletion failed"
+        history_log "Tag deletion failed" "Tags: ${valid[*]}"
         suite_unlock
         return 1
     fi
 
     history_log "Tags deleted" \
         "Tags: ${valid[*]}" \
-        "Remaining tags: ${remaining[*]}" \
-        "Backup: $backup"
+        "Cases deleted: ${SUITE_DELETED_CASE_COUNT}" \
+        "Remaining tags: ${remaining[*]:-none}" \
+        "Tag directories: $([ "${REMOVE_TAG_DIRS:-0}" -eq 1 ] && echo removed || echo kept)" \
+        "Backup: none" \
+        "${SUITE_TAGNODES_NOTE}" \
+        "Details:" \
+        "${SUITE_DELETED_LINES[@]/#/  }"
 
     ui_ok "Deleted tags: ${valid[*]}"
+    [ -n "$SUITE_TAGNODES_NOTE" ] && ui_info "$SUITE_TAGNODES_NOTE"
+    [ ${#remaining[@]} -eq 0 ] && ui_info "tagCases is now empty; add tags to tagCases before the next run"
     suite_unlock
     trap - EXIT
     return 0
@@ -3104,10 +3072,7 @@ suite_renumber_start() {
     local start=${RENUMBER_START:-}
 
     if [ -z "$start" ]; then
-        if [ -t 0 ]; then
-            read -r -p "Start numbering at [1]: " start
-        fi
-        start=${start:-1}
+        start=1
     fi
 
     if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -lt 1 ]; then
@@ -3191,10 +3156,11 @@ suite_tag_case_list() {
 
 suite_renumber_tags() {
     local -a tags=("$@")
-    local tag start prefix tagPrefix
-    local -a mapTags=() mapOld=() mapNew=()
-    local counter i line number caseName oldName newName oldJob newJob state backup highest
+    local tag start tagPrefix
+    local -a cases=()
+    local counter i line number caseName state newName
     local -A seenNew=()
+    local -a known=()
 
     [ ${#tags[@]} -eq 0 ] && {
         ui_error "No tags supplied to --renumber-tags"
@@ -3208,9 +3174,23 @@ suite_renumber_tags() {
     trap 'suite_unlock' EXIT
 
     suite_read_tag_cases_all
+    mapfile -t known < <(suite_all_tags_for_metadata)
 
-    prefix=""
+    SUITE_PREFIX=""
     for tag in "${tags[@]}"; do
+        case "$tag" in
+            ""|.*|*/*)
+                ui_error "Invalid tag name: '$tag'"
+                suite_unlock
+                return 1
+                ;;
+        esac
+        if ! suite_tag_in_list "$tag" "${known[@]}"; then
+            ui_error "Tag not found: $tag"
+            ui_info "Known tags: ${known[*]:-none}"
+            suite_unlock
+            return 1
+        fi
         if [ ! -d "$CASE_DIR/tags/$tag" ]; then
             ui_error "Tag directory not found: tags/$tag"
             suite_unlock
@@ -3227,19 +3207,25 @@ suite_renumber_tags() {
             suite_unlock
             return 1
         fi
-        if [ -z "$prefix" ]; then
-            prefix=$tagPrefix
-        elif [ "$tagPrefix" != "$prefix" ]; then
-            ui_error "All tags must use the same prefix (expected '$prefix', got '$tagPrefix' in '$tag')"
+        if [ -z "$SUITE_PREFIX" ]; then
+            SUITE_PREFIX=$tagPrefix
+        elif [ "$tagPrefix" != "$SUITE_PREFIX" ]; then
+            ui_error "All tags must use the same prefix (expected '$SUITE_PREFIX', got '$tagPrefix' in '$tag')"
             suite_unlock
             return 1
         fi
     done
-    SUITE_PREFIX=$prefix
 
+    # A tag named twice would be numbered twice.
+    local -a uniqueTags=()
+    for tag in "${tags[@]}"; do
+        suite_tag_in_list "$tag" "${uniqueTags[@]}" || uniqueTags+=("$tag")
+    done
+    tags=("${uniqueTags[@]}")
+
+    RN_TAG=() RN_OLD=() RN_NEW=() RN_IGNORE_TAGS=()
     counter=$start
     for tag in "${tags[@]}"; do
-        local -a cases=()
         mapfile -t cases < <(suite_tag_case_list "$tag" | sort -t$'\t' -k1,1n)
         if [ ${#cases[@]} -eq 0 ]; then
             ui_warn "Tag $tag has no cases to renumber"
@@ -3247,60 +3233,55 @@ suite_renumber_tags() {
         fi
         for line in "${cases[@]}"; do
             IFS=$'\t' read -r number caseName <<< "$line"
-            mapTags+=("$tag")
-            mapOld+=("$caseName")
-            mapNew+=("$counter")
+            RN_TAG+=("$tag")
+            RN_OLD+=("$caseName")
+            RN_NEW+=("${SUITE_PREFIX}${counter}")
             counter=$((counter + 1))
         done
     done
 
-    if [ ${#mapOld[@]} -eq 0 ]; then
+    if [ ${#RN_OLD[@]} -eq 0 ]; then
         ui_error "No cases found for the selected tags"
         suite_unlock
         return 1
     fi
 
-    for ((i=0;i<${#mapOld[@]};i++)); do
-        newName="${SUITE_PREFIX}${mapNew[$i]}"
+    for ((i=0;i<${#RN_OLD[@]};i++)); do
+        newName=${RN_NEW[$i]}
         if [ -n "${seenNew[$newName]:-}" ]; then
             ui_error "Renumbering would create duplicate case name: $newName"
-            ui_error "Run the command once per tag with a different --start value"
             suite_unlock
             return 1
         fi
         seenNew[$newName]=1
-    done
-
-    for ((i=0;i<${#mapOld[@]};i++)); do
-        tag=${mapTags[$i]}
-        oldName=${mapOld[$i]}
-        newName="${SUITE_PREFIX}${mapNew[$i]}"
-        state=$(suite_case_state "$tag" "$oldName")
+        state=$(suite_case_state "${RN_TAG[$i]}" "${RN_OLD[$i]}")
         case "$state" in
             RUNNING|QUEUED)
-                ui_error "Case $oldName in tag $tag is $state; stop the suite before renumbering"
+                ui_error "Case ${RN_OLD[$i]} in tag ${RN_TAG[$i]} is $state; stop the suite before renumbering"
                 suite_unlock
                 return 1
                 ;;
         esac
-        [ "$oldName" == "$newName" ] && continue
-        if suite_renumber_check_collision "$tag" "$oldName" "$newName"; then
-            ui_error "Target case already exists: $newName"
-            suite_unlock
-            return 1
-        fi
     done
+
+    suite_check_rename_targets || { suite_unlock; return 1; }
 
     ui_section "Renumber tags"
     ui_kv "Tags" "${tags[*]}"
     ui_kv "Start" "$start"
-    printf '\n  %-14s %-14s %s\n' "Old case" "New case" "Tag"
-    for ((i=0;i<${#mapOld[@]};i++)); do
-        printf '  %-14s %-14s %s\n' \
-            "${mapOld[$i]}" "${SUITE_PREFIX}${mapNew[$i]}" "${mapTags[$i]}"
-    done
+    ui_kv "Backup" "none (the old -> new names are written to parametricHistory.txt)"
+    suite_print_renumber_plan RN_TAG RN_OLD RN_NEW
+
+    if [ "$RN_CHANGED" -eq 0 ]; then
+        echo
+        ui_ok "Nothing to do: the cases are already numbered from $start"
+        suite_unlock
+        trap - EXIT
+        return 0
+    fi
 
     if [ "${DRY_RUN:-0}" -eq 1 ]; then
+        ui_info "Dry run; nothing was changed"
         suite_unlock
         trap - EXIT
         return 0
@@ -3311,65 +3292,25 @@ suite_renumber_tags() {
         return 1
     fi
 
-    RENUMBER_MAP_LINES=()
-    for ((i=0;i<${#mapOld[@]};i++)); do
-        RENUMBER_MAP_LINES+=("${mapOld[$i]} -> ${SUITE_PREFIX}${mapNew[$i]} (${mapTags[$i]})")
-    done
-
-    backup=$(suite_renumber_backup) || {
-        ui_error "Could not create metadata backup; aborting"
+    if ! suite_apply_renames; then
+        ui_error "Renumbering failed; earlier renames were undone"
+        history_log "Case renumbering failed" "Tags: ${tags[*]}" "Start: $start" "Result: rolled back"
         suite_unlock
         return 1
-    }
-    ui_kv "Backup" "$backup"
+    fi
 
-    for ((i=0;i<${#mapOld[@]};i++)); do
-        tag=${mapTags[$i]}
-        oldName=${mapOld[$i]}
-        newName="${SUITE_PREFIX}${mapNew[$i]}"
-        [ "$oldName" == "$newName" ] && continue
-
-        oldJob=$(suite_case_job_id "$tag" "$oldName")
-        if [ -n "$oldJob" ] && [[ "$oldJob" == *-"$oldName" ]]; then
-            newJob="${oldJob%-"$oldName"}-$newName"
-        else
-            newJob="$oldJob"
-        fi
-
-        if ! suite_renumber_case_files "$tag" "$oldName" "$newName"; then
-            ui_error "Failed to renumber $oldName -> $newName"
-            ui_error "Backup and mapping: $backup"
-            suite_unlock
-            return 1
-        fi
-
-        history_log "Case renumbered" \
-            "Tag: $tag" \
-            "Old case: $oldName" \
-            "New case: $newName" \
-            "Old job ID: ${oldJob:-none}" \
-            "New job ID: ${newJob:-none}"
-    done
-
-    suite_rebuild_case_index
-    suite_write_summary_all
-    suite_write_cases_csv
-
-    highest=$(suite_highest_number "$SUITE_PREFIX")
-    {
-        printf 'prefix=%s\n' "$SUITE_PREFIX"
-        printf 'lastCase=%s\n' "$highest"
-        printf 'nextCase=%s\n' "$((highest + 1))"
-    } > "$SUITE_ROOT/sequence"
-    rm -f "$SUITE_ROOT/queue.csv"
+    suite_refresh_after_edit
 
     history_log "Cases renumbered" \
         "Tags: ${tags[*]}" \
         "Start: $start" \
-        "Cases: ${#mapOld[@]}" \
-        "Backup: $backup"
+        "Cases renamed: $RN_CHANGED (unchanged: $RN_SAME)" \
+        "Next case: ${SUITE_PREFIX}$(( start + ${#RN_OLD[@]} ))" \
+        "Backup: none" \
+        "Renamed (tag: old -> new):" \
+        "$(suite_renumber_history_lines)"
 
-    ui_ok "Renumbered ${#mapOld[@]} case(s)"
+    ui_ok "Renumbered $RN_CHANGED case(s)"
     suite_unlock
     trap - EXIT
     return 0
@@ -3378,17 +3319,15 @@ suite_renumber_tags() {
 suite_renumber_cases() {
     local range=$1
     local oldStart oldEnd start
-    local tag t caseName number line state oldName newName oldJob newJob
-    local i j found hasKeep isDelete
+    local tag t caseName number line state oldName newName
+    local i found hasKeep isDelete
     local -a allTags=() allCases=() allNumbers=()
     local -A seenCase=()
     local -a keepTags=() keepCases=() keepNumbers=()
     local -a deleteTags=("${DELETE_TAGS[@]}")
     local -a remainingTags=()
-    local -a mapOld=() mapNew=()
     local -a sorted=()
-    local -A keepOld=()
-    local tmpSort backup highest
+    local tmpSort
 
     if [[ ! "$range" =~ ^([0-9]+)-([0-9]+)$ ]]; then
         ui_error "Invalid range: $range (expected START-END, e.g. 81-100)"
@@ -3430,44 +3369,31 @@ suite_renumber_cases() {
         allNumbers+=("$number")
     done < "$SUITE_ROOT/caseIndex.csv"
 
-    # Include cases that have a table row but no archive or status file.
-    for tag in "${SUITE_TAGS[@]}"; do
-        local tagTable="$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv"
-        [ -f "$tagTable" ] || continue
-        while IFS=, read -r caseName rest; do
-            [ "$caseName" == "caseName" ] && continue
-            [ -z "$caseName" ] && continue
-            [ -n "${seenCase[$caseName]:-}" ] && continue
-            number=${caseName#"$SUITE_PREFIX"}
-            [[ "$number" =~ ^[0-9]+$ ]] || continue
-            seenCase[$caseName]=1
-            allTags+=("$tag")
-            allCases+=("$caseName")
-            allNumbers+=("$number")
-        done < <(tail -n +2 "$tagTable")
-    done
-
-    if [ -f "$CASE_DIR/paramDatabase/paramTable.csv" ]; then
-        while IFS=, read -r caseName tag rest; do
-            [ "$caseName" == "caseName" ] && continue
-            [ -z "$caseName" ] && continue
-            suite_tag_in_list "$tag" "${SUITE_TAGS[@]}" || continue
-            [ -n "${seenCase[$caseName]:-}" ] && continue
-            number=${caseName#"$SUITE_PREFIX"}
-            [[ "$number" =~ ^[0-9]+$ ]] || continue
-            seenCase[$caseName]=1
-            allTags+=("$tag")
-            allCases+=("$caseName")
-            allNumbers+=("$number")
-        done < <(tail -n +2 "$CASE_DIR/paramDatabase/paramTable.csv")
-    fi
-
     if [ ${#allCases[@]} -eq 0 ]; then
         ui_error "No cases found in the suite"
         suite_unlock
         return 1
     fi
 
+    # Tags named on the command line must exist; duplicates are ignored.
+    local -a uniqueDelete=()
+    for tag in "${deleteTags[@]}"; do
+        found=0
+        for t in "${SUITE_TAGS[@]}"; do
+            [ "$tag" == "$t" ] && found=1
+        done
+        if [ "$found" -eq 0 ]; then
+            ui_error "Tag not found in tagCases: $tag"
+            ui_info "Tags in tagCases: ${SUITE_TAGS[*]}"
+            suite_unlock
+            return 1
+        fi
+        suite_tag_in_list "$tag" "${uniqueDelete[@]}" || uniqueDelete+=("$tag")
+    done
+    deleteTags=("${uniqueDelete[@]}")
+
+    # Without --delete-tags, tags that have no case inside the range are
+    # dropped; the plan below lists them and the safety question covers it.
     if [ ${#deleteTags[@]} -eq 0 ]; then
         for tag in "${SUITE_TAGS[@]}"; do
             hasKeep=0
@@ -3484,18 +3410,6 @@ suite_renumber_cases() {
     fi
 
     for tag in "${deleteTags[@]}"; do
-        found=0
-        for t in "${SUITE_TAGS[@]}"; do
-            [ "$tag" == "$t" ] && found=1
-        done
-        if [ "$found" -eq 0 ]; then
-            ui_error "Tag not found in tagCases: $tag"
-            suite_unlock
-            return 1
-        fi
-    done
-
-    for tag in "${deleteTags[@]}"; do
         hasKeep=0
         for ((i=0;i<${#allCases[@]};i++)); do
             [ "${allTags[$i]}" == "$tag" ] || continue
@@ -3507,25 +3421,15 @@ suite_renumber_cases() {
         done
         if [ "$hasKeep" -eq 1 ] && [ "${FORCE:-0}" -ne 1 ]; then
             ui_error "Tag $tag contains cases inside the keep range $oldStart-$oldEnd"
-            ui_error "Use --force to delete the whole tag anyway, or remove the wrong cases first"
+            ui_error "Use --force to delete the whole tag anyway, or choose a different range"
             suite_unlock
             return 1
         fi
     done
 
     for tag in "${SUITE_TAGS[@]}"; do
-        found=0
-        for t in "${deleteTags[@]}"; do
-            [ "$tag" == "$t" ] && found=1
-        done
-        [ "$found" -eq 0 ] && remainingTags+=("$tag")
+        suite_tag_in_list "$tag" "${deleteTags[@]}" || remainingTags+=("$tag")
     done
-
-    if [ ${#remainingTags[@]} -eq 0 ]; then
-        ui_error "Cannot delete every tag; use --clean --yes to remove the whole suite"
-        suite_unlock
-        return 1
-    fi
 
     for tag in "${remainingTags[@]}"; do
         for ((i=0;i<${#allCases[@]};i++)); do
@@ -3533,7 +3437,7 @@ suite_renumber_cases() {
             number=${allNumbers[$i]}
             if [ "$number" -lt "$oldStart" ] || [ "$number" -gt "$oldEnd" ]; then
                 ui_error "Tag $tag contains case ${allCases[$i]} outside the keep range $oldStart-$oldEnd"
-                ui_error "Add the tag to --delete-tags or remove the case first"
+                ui_error "Add the tag to --delete-tags (-t) or choose a range that covers it"
                 suite_unlock
                 return 1
             fi
@@ -3542,18 +3446,15 @@ suite_renumber_cases() {
 
     for ((i=0;i<${#allCases[@]};i++)); do
         tag=${allTags[$i]}
-        caseName=${allCases[$i]}
         number=${allNumbers[$i]}
 
         isDelete=0
-        for t in "${deleteTags[@]}"; do
-            [ "$tag" == "$t" ] && isDelete=1
-        done
+        suite_tag_in_list "$tag" "${deleteTags[@]}" && isDelete=1
         [ "$isDelete" -eq 1 ] && continue
 
         if [ "$number" -ge "$oldStart" ] && [ "$number" -le "$oldEnd" ]; then
             keepTags+=("$tag")
-            keepCases+=("$caseName")
+            keepCases+=("${allCases[$i]}")
             keepNumbers+=("$number")
         fi
     done
@@ -3592,12 +3493,12 @@ suite_renumber_cases() {
         fi
     done
 
+    RN_TAG=() RN_OLD=() RN_NEW=()
+    RN_IGNORE_TAGS=("${deleteTags[@]}")
     for ((i=0;i<${#keepCases[@]};i++)); do
-        mapOld+=("${keepCases[$i]}")
-        mapNew+=("$((start + i))")
-    done
-
-    for ((i=0;i<${#keepCases[@]};i++)); do
+        RN_TAG+=("${keepTags[$i]}")
+        RN_OLD+=("${keepCases[$i]}")
+        RN_NEW+=("${SUITE_PREFIX}$((start + i))")
         state=$(suite_case_state "${keepTags[$i]}" "${keepCases[$i]}")
         case "$state" in
             RUNNING|QUEUED)
@@ -3608,152 +3509,85 @@ suite_renumber_cases() {
         esac
     done
 
-    for ((i=0;i<${#keepCases[@]};i++)); do
-        keepOld["${keepCases[$i]}"]=1
-    done
-
-    for ((i=0;i<${#keepCases[@]};i++)); do
-        newName="${SUITE_PREFIX}${mapNew[$i]}"
-        [ -n "${keepOld[$newName]:-}" ] && continue
-        if suite_renumber_check_collision "${keepTags[$i]}" "${keepCases[$i]}" "$newName" "${deleteTags[@]}"; then
-            ui_error "Target case already exists: $newName"
-            suite_unlock
-            return 1
-        fi
-    done
+    suite_check_rename_targets || { suite_unlock; return 1; }
 
     ui_section "Renumber cases"
     ui_kv "Keep range" "$oldStart-$oldEnd"
     ui_kv "Tags to delete" "${deleteTags[*]:-none}"
-    ui_kv "Tags to keep" "${remainingTags[*]}"
+    ui_kv "Tags to keep" "${remainingTags[*]:-none}"
     ui_kv "Cases to keep" "${#keepCases[@]}"
     ui_kv "New range" "$start-$(( start + ${#keepCases[@]} - 1 ))"
-    ui_kv "New next case" "$(( start + ${#keepCases[@]} ))"
-    printf '\n  %-14s %-14s %s\n' "Old case" "New case" "Tag"
-    for ((i=0;i<${#keepCases[@]};i++)); do
-        printf '  %-14s %-14s %s\n' \
-            "${keepCases[$i]}" "${SUITE_PREFIX}${mapNew[$i]}" "${keepTags[$i]}"
-    done
+    ui_kv "New next case" "${SUITE_PREFIX}$(( start + ${#keepCases[@]} ))"
+    ui_kv "Backup" "none (the old -> new names are written to parametricHistory.txt)"
+    if [ ${#deleteTags[@]} -gt 0 ]; then
+        echo
+        printf '  Tags that will be deleted:\n'
+        suite_print_tag_details "${deleteTags[@]}"
+    fi
+    suite_print_renumber_plan RN_TAG RN_OLD RN_NEW
 
     if [ "${DRY_RUN:-0}" -eq 1 ]; then
+        ui_info "Dry run; nothing was changed"
         suite_unlock
         trap - EXIT
         return 0
     fi
 
-    if ! confirm_delete "Delete the listed tags and renumber the kept cases?"; then
+    if [ "$RN_CHANGED" -eq 0 ] && [ ${#deleteTags[@]} -eq 0 ]; then
+        echo
+        ui_ok "Nothing to do: the cases are already numbered $start-$(( start + ${#keepCases[@]} - 1 ))"
+        suite_unlock
+        trap - EXIT
+        return 0
+    fi
+
+    if ! confirm_delete "Delete the listed tags (no backup) and renumber the kept cases?"; then
         suite_unlock
         return 1
     fi
 
-    RENUMBER_MAP_LINES=()
-    for ((i=0;i<${#keepCases[@]};i++)); do
-        RENUMBER_MAP_LINES+=("${keepCases[$i]} -> ${SUITE_PREFIX}${mapNew[$i]} (${keepTags[$i]})")
-    done
-    RENUMBER_MAP_LINES+=("Deleted tags: ${deleteTags[*]:-none}")
-
-    backup=$(suite_renumber_backup) || {
-        ui_error "Could not create metadata backup; aborting"
-        suite_unlock
-        return 1
-    }
-    ui_kv "Backup" "$backup"
-
+    local deletedInfo=""
+    local -a deletedLines=()
+    local deletedCount=0 tagNodesNote=""
     if [ ${#deleteTags[@]} -gt 0 ]; then
         if ! suite_delete_tags_internal "${deleteTags[@]}"; then
-            ui_error "Tag deletion failed; backup at $backup"
+            ui_error "Tag deletion failed; nothing was renumbered"
+            history_log "Tag deletion failed" "Tags: ${deleteTags[*]}"
             suite_unlock
             return 1
         fi
+        deletedLines=("${SUITE_DELETED_LINES[@]}")
+        deletedCount=$SUITE_DELETED_CASE_COUNT
+        tagNodesNote=$SUITE_TAGNODES_NOTE
     fi
 
-    for ((i=0;i<${#keepCases[@]};i++)); do
-        oldName="${keepCases[$i]}"
-        newName="${SUITE_PREFIX}${mapNew[$i]}"
-        tag="${keepTags[$i]}"
+    if ! suite_apply_renames; then
+        ui_error "Renumbering failed; the renames were undone (deleted tags stay deleted)"
+        history_log "Case renumbering failed" \
+            "Keep range: $oldStart-$oldEnd" \
+            "Deleted tags: ${deleteTags[*]:-none}" \
+            "Result: renames rolled back"
+        suite_unlock
+        return 1
+    fi
 
-        [ "$oldName" == "$newName" ] && continue
-
-        oldJob=$(suite_case_job_id "$tag" "$oldName")
-        if [ -n "$oldJob" ] && [[ "$oldJob" == *-"$oldName" ]]; then
-            newJob="${oldJob%-"$oldName"}-$newName"
-        else
-            newJob="$oldJob"
-        fi
-
-        if ! suite_renumber_case_files "$tag" "$oldName" "$newName"; then
-            ui_error "Failed to renumber $oldName -> $newName"
-            ui_error "Backup and mapping: $backup"
-            suite_unlock
-            return 1
-        fi
-
-        history_log "Case renumbered" \
-            "Tag: $tag" \
-            "Old case: $oldName" \
-            "New case: $newName" \
-            "Old job ID: ${oldJob:-none}" \
-            "New job ID: ${newJob:-none}"
-    done
-
-    suite_rebuild_case_index
-    suite_write_summary_all
-    suite_write_cases_csv
-
-    highest=$(suite_highest_number "$SUITE_PREFIX")
-    {
-        printf 'prefix=%s\n' "$SUITE_PREFIX"
-        printf 'lastCase=%s\n' "$highest"
-        printf 'nextCase=%s\n' "$((highest + 1))"
-    } > "$SUITE_ROOT/sequence"
-    rm -f "$SUITE_ROOT/queue.csv"
+    suite_refresh_after_edit
 
     history_log "Cases renumbered" \
         "Keep range: $oldStart-$oldEnd" \
+        "Start: $start" \
+        "Cases kept: ${#keepCases[@]} (renamed: $RN_CHANGED, unchanged: $RN_SAME)" \
+        "Next case: ${SUITE_PREFIX}$(( start + ${#keepCases[@]} ))" \
         "Deleted tags: ${deleteTags[*]:-none}" \
-        "Cases kept: ${#keepCases[@]}" \
-        "New next case: $(( start + ${#keepCases[@]} ))" \
-        "Backup: $backup"
+        "Deleted cases: $deletedCount" \
+        "Backup: none" \
+        "${tagNodesNote}" \
+        "Renamed (tag: old -> new):" \
+        "$(suite_renumber_history_lines)" \
+        "$([ ${#deletedLines[@]} -gt 0 ] && printf 'Deleted tag details:\n')" \
+        "$([ ${#deletedLines[@]} -gt 0 ] && printf '  %s\n' "${deletedLines[@]}")"
 
-    ui_ok "Renumbered ${#keepCases[@]} case(s)"
-    suite_unlock
-    trap - EXIT
-    return 0
-}
-
-suite_reset_sequence() {
-    local prefix highest
-
-    suite_lock || return 1
-    trap 'suite_unlock' EXIT
-
-    if ! suite_read_tags 2>/dev/null; then
-        SUITE_TAGS=()
-    fi
-
-    if [ ${#SUITE_TAGS[@]} -gt 0 ]; then
-        prefix=$(suite_tag_prefix "${SUITE_TAGS[0]}")
-        highest=$(suite_highest_number "$prefix")
-    else
-        prefix=$(foamDictionary "$CASE_DIR/system/paramDict" -entry prefix -value 2>/dev/null | tr -d '"')
-        highest=$(suite_highest_number_main "$prefix")
-    fi
-
-    mkdir -p "$SUITE_ROOT"
-    {
-        printf 'prefix=%s\n' "$prefix"
-        printf 'lastCase=%s\n' "$highest"
-        printf 'nextCase=%s\n' "$((highest + 1))"
-    } > "$SUITE_ROOT/sequence"
-
-    ui_kv "Highest case" "${prefix}${highest}"
-    ui_kv "Next case" "${prefix}$((highest + 1))"
-
-    history_log "Sequence reset" \
-        "Prefix: $prefix" \
-        "Highest case: ${prefix}${highest}" \
-        "Next case: ${prefix}$((highest + 1))"
-
+    ui_ok "Renumbered $RN_CHANGED case(s); next case is ${SUITE_PREFIX}$(( start + ${#keepCases[@]} ))"
     suite_unlock
     trap - EXIT
     return 0
@@ -3817,24 +3651,70 @@ suite_merge_command() {
     return 0
 }
 
+# Live status table (read-only; safe while a suite is running).
 suite_status() {
-    local file tag
-    if [ -d "$SUITE_ROOT/tags" ]; then
-        for file in "$SUITE_ROOT"/tags/*.status; do
-            [ -f "$file" ] || continue
-            tag=$(basename "$file" .status)
-            ui_section "TAG $tag"
-            cat "$file"
-        done
+    local tag caseName number state
+    local highest nextNumber unfinished=0
+    local -A cases=() doneN=() failedN=() runN=() queuedN=() otherN=() firstC=() lastC=()
+    local -a tags=()
+
+    if ! suite_is_enabled; then
+        single_study_status
+        return $?
     fi
-    [ -f "$SUITE_ROOT/summary.csv" ] && {
-        ui_section "SUITE SUMMARY"
-        suite_print_summary_rows
-    }
-    [ -f "$SUITE_ROOT/cases.csv" ] && {
-        ui_section "CASES"
-        cat "$SUITE_ROOT/cases.csv"
-    }
+
+    suite_read_tag_cases_all
+    if ! suite_resolve_prefix; then
+        ui_error "Cannot determine the case prefix (no tag has a prefix and the main paramDict has none)"
+        return 1
+    fi
+
+    while IFS=, read -r tag caseName number; do
+        [ "$tag" == "tag" ] && continue
+        [ -z "$tag" ] && continue
+        state=$(suite_case_state "$tag" "$caseName")
+        [ -n "$state" ] || state=QUEUED
+        cases[$tag]=$(( ${cases[$tag]:-0} + 1 ))
+        [ -z "${firstC[$tag]:-}" ] && firstC[$tag]=$caseName
+        lastC[$tag]=$caseName
+        case "$state" in
+            DONE)    doneN[$tag]=$(( ${doneN[$tag]:-0} + 1 )) ;;
+            FAILED)  failedN[$tag]=$(( ${failedN[$tag]:-0} + 1 )) ;;
+            RUNNING) runN[$tag]=$(( ${runN[$tag]:-0} + 1 )) ;;
+            QUEUED)  queuedN[$tag]=$(( ${queuedN[$tag]:-0} + 1 )) ;;
+            *)       otherN[$tag]=$(( ${otherN[$tag]:-0} + 1 )) ;;
+        esac
+    done < <(suite_emit_case_index)
+
+    mapfile -t tags < <(suite_all_tags_for_metadata)
+
+    ui_section "Tag status"
+    {
+    printf '  %-16s %-6s %-5s %-5s %-6s %-7s %-6s %s\n' \
+        "Tag" "Listed" "Cases" "Done" "Failed" "Running" "Queued" "Range"
+    for tag in "${tags[@]}"; do
+        local listed=no
+        suite_tag_in_list "$tag" "${SUITE_TAGS[@]}" && listed=yes
+        printf '  %-16s %-6s %-5s %-5s %-6s %-7s %-6s %s\n' \
+            "$(ui_fit "$tag" 16)" "$listed" "${cases[$tag]:-0}" "${doneN[$tag]:-0}" \
+            "${failedN[$tag]:-0}" "${runN[$tag]:-0}" \
+            "$(( ${queuedN[$tag]:-0} + ${otherN[$tag]:-0} ))" \
+            "${firstC[$tag]:+${firstC[$tag]}..${lastC[$tag]}}"
+    done
+    } | ui_paint
+    for tag in "${tags[@]}"; do
+        unfinished=$(( unfinished + ${failedN[$tag]:-0} + ${runN[$tag]:-0} + ${queuedN[$tag]:-0} + ${otherN[$tag]:-0} ))
+    done
+
+    highest=$(suite_highest_number "$SUITE_PREFIX")
+    nextNumber=$((highest + 1))
+    echo
+    ui_kv "Highest case" "${SUITE_PREFIX}${highest}"
+    ui_kv "Next case" "${SUITE_PREFIX}${nextNumber}"
+    ui_kv "Suite files" "$SUITE_ROOT"
+    if [ "$unfinished" -gt 0 ]; then
+        ui_info "$unfinished case(s) are not DONE; preview with: allParametric -r -n"
+    fi
     return 0
 }
 
@@ -3987,10 +3867,11 @@ suite_case_values_from_matrix() {
 }
 
 suite_rerun_unfinished() {
-    local index tag caseName number state archive row matrix values
-    local total=0 runnable=0 blocked=0
-    local rc=0 answer mainMatrix highest totalCases
-    local -A tagTotal=()
+    local index tag caseName number state archive row matrix values action
+    local total=0 runnable=0 blocked=0 finalizeOnly=0
+    local rc=0 answer mainMatrix highest
+    local -A tagTotal=() finalizeTags=()
+    local -a plan=() finalizeList=() blockedList=() rerunList=()
 
     suite_lock || return 1
     trap 'suite_on_exit' EXIT
@@ -4023,6 +3904,11 @@ suite_rerun_unfinished() {
 
     mainMatrix="$CASE_DIR/paramDatabase/caseMatrix.csv"
 
+    # These maps are keyed by "tag|case".  They must be associative arrays:
+    # an undeclared name becomes an indexed array and every key collapses to
+    # element 0, so only the first finished case would ever be reported.
+    declare -gA SUITE_CASE_NODE=()
+    declare -gA SUITE_REPORTED=()
     SUITE_Q_TAG=()
     SUITE_Q_CASE=()
     SUITE_Q_VALUES=()
@@ -4032,14 +3918,10 @@ suite_rerun_unfinished() {
         tagTotal[$tag]=$(awk -F, -v t="$tag" 'NR>1 && $1==t {n++} END {print n+0}' "$index")
     done
 
-    ui_section "Unfinished cases"
-    printf '  %-24s %-14s %-6s %-9s %-8s %-4s %s\n' \
-        "Tag" "Case" "Number" "State" "Archive" "Row" "Matrix"
-
     while IFS=, read -r tag caseName number <&3; do
         [ "$tag" == "tag" ] && continue
         [ -n "$tag" ] || continue
-        printf '%s\n' "${SUITE_TAGS[@]}" | grep -qx -- "$tag" || continue
+        suite_tag_in_list "$tag" "${SUITE_TAGS[@]}" || continue
 
         if suite_case_complete "$tag" "$caseName"; then
             continue
@@ -4065,25 +3947,37 @@ suite_rerun_unfinished() {
         fi
 
         matrix=no
-        if [ -f "$CASE_DIR/tags/$tag/paramDatabase/caseMatrix.csv" ]; then
+        if [ -f "$CASE_DIR/tags/$tag/paramDatabase/caseMatrix.csv" ] && \
+           grep -q "^$caseName," "$CASE_DIR/tags/$tag/paramDatabase/caseMatrix.csv"; then
             matrix=yes
         elif [ -f "$mainMatrix" ] && grep -q "^$caseName," "$mainMatrix" && \
              [ -d "$CASE_DIR/parametricStudy/$caseName" ]; then
             matrix=seed
         fi
 
-        printf '  %-24s %-14s %-6s %-9s %-8s %-4s %s\n' \
-            "$tag" "$caseName" "$number" "$state" "$archive" "$row" "$matrix"
+        action=$(suite_resume_action "$tag" "$caseName" "$state" "$archive" "$row" "$matrix")
+        plan+=("$(printf '  %-20s %-12s %-6s %-9s %-8s %-4s %-7s %s' \
+            "$tag" "$caseName" "$number" "$state" "$archive" "$row" "$matrix" "$action")")
 
-        if [ "$matrix" == "no" ]; then
-            blocked=$((blocked + 1))
-            continue
-        fi
+        case "$action" in
+            blocked)
+                blocked=$((blocked + 1))
+                blockedList+=("$tag/$caseName")
+                continue
+                ;;
+            finalize)
+                finalizeOnly=$((finalizeOnly + 1))
+                finalizeTags[$tag]=1
+                finalizeList+=("$tag/$caseName")
+                continue
+                ;;
+        esac
 
         if [ "$matrix" == "seed" ]; then
             if ! suite_seed_tag_matrix "$tag" "$caseName"; then
                 ui_warn "Cannot rebuild the tag matrix for $tag/$caseName"
                 blocked=$((blocked + 1))
+                blockedList+=("$tag/$caseName")
                 continue
             fi
         fi
@@ -4091,39 +3985,45 @@ suite_rerun_unfinished() {
         if ! values=$(suite_case_values_from_matrix "$tag" "$caseName"); then
             ui_warn "Cannot read parameter values for $tag/$caseName"
             blocked=$((blocked + 1))
+            blockedList+=("$tag/$caseName")
             continue
         fi
 
         SUITE_Q_TAG+=("$tag")
         SUITE_Q_CASE+=("$caseName")
         SUITE_Q_VALUES+=("$values")
+        rerunList+=("$tag/$caseName")
         SUITE_COUNTS[$tag]=$(( ${SUITE_COUNTS[$tag]:-0} + 1 ))
         runnable=$((runnable + 1))
     done 3< "$index"
 
     if [ "$total" -eq 0 ]; then
-        ui_ok "Nothing to rerun: every case is DONE with an archive and a table row"
+        ui_ok "Nothing to resume: every case is DONE with an archive and a table row"
         suite_unlock
         trap - EXIT INT TERM
         return 0
     fi
 
+    ui_section "Unfinished cases"
+    {
+        printf '  %-20s %-12s %-6s %-9s %-8s %-4s %-7s %s\n' \
+            "Tag" "Case" "Number" "State" "Archive" "Row" "Matrix" "Action"
+        printf '%s\n' "${plan[@]}"
+    } | ui_paint
+    echo
     ui_kv "Unfinished" "$total"
-    ui_kv "Runnable" "$runnable"
+    ui_kv "To rerun" "$runnable"
+    ui_kv "Finalize only" "$finalizeOnly (finished, only the tag database is missing)"
     [ "$blocked" -gt 0 ] && ui_warn "$blocked case(s) cannot be rerun: missing case matrix (restore it from a backup)"
 
     if [ "${DRY_RUN:-0}" -eq 1 ]; then
         ui_info "Dry run; no cases were rerun"
-        history_log "Rerun unfinished dry run" \
-            "Tags: ${SUITE_TAGS[*]}" \
-            "Unfinished: $total" \
-            "Runnable: $runnable"
         suite_unlock
         trap - EXIT INT TERM
         return 0
     fi
 
-    if [ "$runnable" -eq 0 ]; then
+    if [ "$runnable" -eq 0 ] && [ "$finalizeOnly" -eq 0 ]; then
         ui_error "No unfinished case can be rerun"
         suite_unlock
         trap - EXIT INT TERM
@@ -4131,31 +4031,45 @@ suite_rerun_unfinished() {
     fi
 
     if [ "${CLEAN_YES:-0}" -ne 1 ]; then
-        read -r -p "Rerun $runnable unfinished case(s) using the normal scheduler? [y/N] " answer
+        if [ ! -t 0 ]; then
+            ui_error "Resume needs confirmation; run interactively or use --yes (-y)"
+            suite_unlock
+            trap - EXIT INT TERM
+            return 1
+        fi
+        read -r -p "Rerun $runnable case(s) and finalize $finalizeOnly using the normal scheduler? [y/N] " answer
         case "$answer" in
             [yY]*) ;;
             *)
                 ui_info "Cancelled"
                 suite_unlock
                 trap - EXIT INT TERM
-                return 0
+                return 1
                 ;;
         esac
     fi
 
     mapfile -t histMeta < <(history_metadata_bullets)
-    history_log "Rerun unfinished started" \
+    history_log "Resume started" \
         "Tags: ${SUITE_TAGS[*]}" \
-        "Runnable: $runnable" \
-        "Blocked: $blocked" \
+        "Cases to rerun ($runnable): ${rerunList[*]:-none}" \
+        "Finalize only ($finalizeOnly): ${finalizeList[*]:-none}" \
+        "Blocked ($blocked): ${blockedList[*]:-none}" \
         "${histMeta[@]}"
 
-    # Only the selected cases restart from QUEUED.  All other cases keep their
-    # archives, tables, and statuses.
+    SUITE_START_EPOCH=$(date +%s)
+
+    # Only the selected cases restart from QUEUED.  Everything else keeps its
+    # archive, table row, and status.  Old files of a case being rerun are
+    # removed so old and new results cannot mix.
     for tag in "${SUITE_TAGS[@]}"; do
         mkdir -p "$CASE_DIR/tags/$tag/parametricWork" \
                  "$CASE_DIR/tags/$tag/parametricLogs" \
                  "$CASE_DIR/tags/$tag/parametricStatus"
+    done
+    local q
+    for ((q=0;q<${#SUITE_Q_TAG[@]};q++)); do
+        suite_clear_stale_case "${SUITE_Q_TAG[$q]}" "${SUITE_Q_CASE[$q]}"
     done
     suite_init_tag_statuses
 
@@ -4170,93 +4084,104 @@ suite_rerun_unfinished() {
     declare -gA SUITE_TAG_DONE=()
     declare -gA SUITE_TAG_FAILED=()
 
-    if distributed_enabled; then
-        distributed_init || {
-            suite_unlock
-            trap - EXIT INT TERM
-            return 1
-        }
-        suite_load_tag_affinity || {
-            suite_unlock
-            trap - EXIT INT TERM
-            return 1
-        }
+    if [ ${#SUITE_Q_TAG[@]} -gt 0 ]; then
+        if distributed_enabled; then
+            distributed_init || {
+                suite_unlock
+                trap - EXIT INT TERM
+                return 1
+            }
+            suite_load_tag_affinity || {
+                suite_unlock
+                trap - EXIT INT TERM
+                return 1
+            }
+        else
+            DIST_ENABLED=0
+            if ! suite_available_cores; then
+                suite_unlock
+                trap - EXIT INT TERM
+                return 1
+            fi
+        fi
+
+        if [ "$DIST_ENABLED" -eq 0 ]; then
+            for ((q=0;q<${#SUITE_Q_TAG[@]};q++)); do
+                SUITE_CASE_NODE["${SUITE_Q_TAG[$q]}|${SUITE_Q_CASE[$q]}"]=$(suite_local_node_label)
+            done
+        fi
+
+        ui_section "Resume plan"
+        ui_kv "Tags" "${SUITE_TAGS[*]}"
+        ui_kv "Suite ID" "$SUITE_ID"
+        ui_kv "Cases" "${#SUITE_Q_TAG[@]}"
+        if [ "$SUITE_MIN_PROCESSORS" -eq "$SUITE_MAX_PROCESSORS" ]; then
+            ui_kv "Processors / case" "$SUITE_MAX_PROCESSORS"
+        else
+            ui_kv "Processors / case" "$SUITE_MIN_PROCESSORS..$SUITE_MAX_PROCESSORS (per tag)"
+        fi
+        ui_kv "Concurrent cases" "$SUITE_MAX_PARALLEL"
+        ui_kv "Execution" "$([ "$DIST_ENABLED" -eq 1 ] && printf 'distributed' || printf 'local')"
+        if [ "$DIST_ENABLED" -eq 1 ]; then
+            ui_kv "Worker runtime" "$DIST_RUNTIME"
+            if [ "$DIST_RUNTIME" == "container" ]; then
+                ui_kv "Container image" "$DIST_CONTAINER_IMAGE"
+                ui_kv "Container mount" "$DIST_CONTAINER_MOUNT"
+                ui_kv "Allmake" "$([ "$DIST_CONTAINER_ALLMAKE" -eq 1 ] && printf 'yes' || printf 'no')"
+            fi
+            distributed_print_plan
+            if [ "${SUITE_AFFINITY_ENABLED:-0}" -eq 1 ]; then
+                ui_section "Tag affinity"
+                local value
+                for tag in "${SUITE_TAGS[@]}"; do
+                    value=${SUITE_TAG_ALLOWED[$tag]:-}
+                    [ -z "$value" ] && value="all nodes"
+                    [ "$value" == "__ALL__" ] && value="all nodes"
+                    printf '  %-24s %s\n' "$tag" "$value"
+                done
+                ui_kv "Affinity fallback" "$([ "${SUITE_AFFINITY_FALLBACK:-1}" -eq 1 ] && echo yes || echo 'no (strict)')"
+            fi
+        else
+            ui_kv "Available cores" "${SUITE_AVAILABLE_CORES:-?}"
+            ui_kv "Safe ranks" "${SUITE_LOCAL_SAFE_RANKS:-?}"
+        fi
+        suite_print_case_table
+
+        if [ "$DIST_ENABLED" -eq 1 ]; then
+            if ! distributed_run_queue; then
+                ui_error "Distributed resume failed"
+                rc=1
+            fi
+        else
+            suite_run_queue
+        fi
     else
         DIST_ENABLED=0
-        if ! suite_available_cores; then
-            suite_unlock
-            trap - EXIT INT TERM
-            return 1
-        fi
-    fi
-
-    suite_rebuild_case_index
-
-    ui_section "Resume plan"
-    ui_kv "Tags" "${SUITE_TAGS[*]}"
-    ui_kv "Suite ID" "$SUITE_ID"
-    ui_kv "Cases" "${#SUITE_Q_TAG[@]}"
-    if [ "$SUITE_MIN_PROCESSORS" -eq "$SUITE_MAX_PROCESSORS" ]; then
-        ui_kv "Processors / case" "$SUITE_MAX_PROCESSORS"
-    else
-        ui_kv "Processors / case" "$SUITE_MIN_PROCESSORS..$SUITE_MAX_PROCESSORS (per tag)"
-    fi
-    ui_kv "Concurrent cases" "$SUITE_MAX_PARALLEL"
-    ui_kv "Execution" "$([ "$DIST_ENABLED" -eq 1 ] && printf 'distributed' || printf 'local')"
-    if [ "$DIST_ENABLED" -eq 1 ]; then
-        ui_kv "Worker runtime" "$DIST_RUNTIME"
-        if [ "$DIST_RUNTIME" == "container" ]; then
-            ui_kv "Container image" "$DIST_CONTAINER_IMAGE"
-            ui_kv "Container mount" "$DIST_CONTAINER_MOUNT"
-            ui_kv "Allmake" "$([ "$DIST_CONTAINER_ALLMAKE" -eq 1 ] && printf 'yes' || printf 'no')"
-        fi
-        distributed_print_plan
-        if [ "${SUITE_AFFINITY_ENABLED:-0}" -eq 1 ]; then
-            ui_section "Tag affinity"
-            for tag in "${SUITE_TAGS[@]}"; do
-                value=${SUITE_TAG_ALLOWED[$tag]:-}
-                [ -z "$value" ] && value="all nodes"
-                [ "$value" == "__ALL__" ] && value="all nodes"
-                printf '  %-24s %s\n' "$tag" "$value"
-            done
-            ui_kv "Affinity fallback" "$([ "${SUITE_AFFINITY_FALLBACK:-1}" -eq 1 ] && echo yes || echo 'no (strict)')"
-        fi
-    else
-        ui_kv "Available cores" "${SUITE_AVAILABLE_CORES:-?}"
-        ui_kv "Safe ranks" "${SUITE_LOCAL_SAFE_RANKS:-?}"
-    fi
-    suite_print_case_table
-
-    if [ "$DIST_ENABLED" -eq 1 ]; then
-        if ! distributed_run_queue; then
-            ui_error "Distributed resume failed"
-            rc=1
-        fi
-    else
-        suite_run_queue
+        ui_info "No case needs a new run; only finalizing finished cases"
     fi
 
     if [ "${SUITE_INTERRUPTED:-0}" -eq 1 ]; then
-        ui_warn "Interrupted; stopping active cases"
-        suite_cancel_active
-        history_log "Rerun unfinished interrupted" \
-            "Tags: ${SUITE_TAGS[*]}" \
-            "Cases: ${#SUITE_Q_TAG[@]}"
+        suite_handle_interrupt "Resume"
         suite_unlock
         trap - EXIT INT TERM
         return 130
     fi
 
-    local qdone qfailed
+    local qdone qfailed doneCount failedCount
+    local -a failedLines=()
+    suite_collect_failures failedLines
 
     for tag in "${SUITE_TAGS[@]}"; do
-        [ "${SUITE_COUNTS[$tag]:-0}" -gt 0 ] || continue
+        [ "${SUITE_COUNTS[$tag]:-0}" -gt 0 ] || [ -n "${finalizeTags[$tag]:-}" ] || continue
 
         # Count this batch first; the tag table may still contain old rows if
         # the tag cannot be finalized because of a failure.
         suite_update_tag_status "$tag"
         qdone=${SUITE_TAG_DONE[$tag]:-0}
         qfailed=${SUITE_TAG_FAILED[$tag]:-0}
+
+        # suite_finalize_tag skips a tag whose count is zero.
+        [ "${SUITE_COUNTS[$tag]:-0}" -eq 0 ] && SUITE_COUNTS[$tag]=${finalizeOnly}
 
         suite_finalize_tag "$tag" || true
 
@@ -4307,9 +4232,14 @@ suite_rerun_unfinished() {
 
     local histStatus="completed"
     [ "$rc" -ne 0 ] && histStatus="completed with failures"
-    history_log "Rerun unfinished $histStatus" \
+    history_log "Resume $histStatus" \
         "Tags: ${SUITE_TAGS[*]}" \
-        "Cases: ${#SUITE_Q_TAG[@]}"
+        "Cases rerun: ${#SUITE_Q_TAG[@]}" \
+        "Finalized only: $finalizeOnly" \
+        "Elapsed: $(fmt_duration $(( $(date +%s) - ${SUITE_START_EPOCH:-$(date +%s)} )))" \
+        "$(suite_result_history_lines)" \
+        "$([ ${#failedLines[@]} -gt 0 ] && printf 'Failed cases:\n')" \
+        "$([ ${#failedLines[@]} -gt 0 ] && printf '  %s\n' "${failedLines[@]}")"
 
     suite_unlock
     trap - EXIT INT TERM
@@ -4324,6 +4254,13 @@ suite_case() {
     }
     IFS=$'\t' read -r tag caseName <<< "$line"
 
+    # A case running on another node: show its details and the node's live log.
+    if [ -f "$SUITE_ROOT/running/$tag.$caseName" ] && \
+       [ "$(suite_case_state "$tag" "$caseName")" == "RUNNING" ]; then
+        suite_case_remote_view "$tag" "$caseName"
+        return $?
+    fi
+
     if [ ! -d "$CASE_DIR/tags/$tag/parametricStudy/$caseName" ] && \
        [ -d "$CASE_DIR/parametricStudy/$caseName" ]; then
         PARAMETRIC_SUITE_BYPASS=1 PARAMETRIC_TAG="$tag" \
@@ -4331,6 +4268,97 @@ suite_case() {
     else
         PARAMETRIC_TAG="$tag" "$(suite_engine)" "$CASE_DIR/tags/$tag" --case "$caseName"
     fi
+}
+
+# Run a command on the node that holds a running job (ssh) or here (local).
+suite_loc_run() {
+    if [ "$LOC_TRANSPORT" == "local" ]; then
+        bash -c "$1"
+    else
+        ssh -o BatchMode=yes -o ConnectTimeout=10 "$LOC_NODE" "$1"
+    fi
+}
+
+suite_case_remote_view() {
+    local tag=$1 caseName=$2
+    local LOC_NODE LOC_TRANSPORT LOC_RUNTIME LOC_ROOT
+    local dict names values i answer elapsed log candidate where=""
+    local -a header=() vals=()
+
+    # shellcheck disable=SC1090
+    . "$SUITE_ROOT/running/$tag.$caseName"
+
+    PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/$tag/parametricStatus" status_load "$caseName"
+    dict="$CASE_DIR/tags/$tag/system/paramDict"
+    elapsed=""
+    [[ "${ST_START:-}" =~ ^[0-9]+$ ]] && elapsed=$(( $(date +%s) - ST_START ))
+
+    ui_section "CASE $caseName   [running on $LOC_NODE]"
+    {
+        printf 'Tag\t%s\n' "$tag"
+        printf 'State\t%s\n' "RUNNING"
+        printf 'Node\t%s (%s, %s)\n' "$LOC_NODE" "$LOC_TRANSPORT" "$LOC_RUNTIME"
+        [ -n "${ST_START:-}" ] && printf 'Started\t%s\n' "$(format_case_time "$ST_START")"
+        [ -n "$elapsed" ] && printf 'Elapsed\t%s\n' "$(fmt_duration "$elapsed")"
+        printf 'Run tag\t%s\n' "$(suite_dict_simple "$dict" runTag)"
+        printf 'Comment\t%s\n' "$(suite_dict_simple "$dict" runComment)"
+        printf 'Note\t%s\n' "$(suite_dict_simple "$dict" authorNote)"
+        printf 'Job folder\t%s\n' "$LOC_ROOT"
+    } | ui_columns2 | ui_paint
+
+    # parameters from the tag's case matrix
+    if values=$(suite_case_values_from_matrix "$tag" "$caseName"); then
+        IFS=, read -r -a header < "$CASE_DIR/tags/$tag/paramDatabase/caseMatrix.csv" 2>/dev/null || true
+        read -r -a vals <<< "$values"
+        ui_section "PARAMETERS"
+        for ((i=0;i<${#vals[@]};i++)); do
+            ui_kv "${header[$((i+1))]:-p$i}" "${vals[$i]}"
+        done
+    fi
+
+    # the log: full log first, then the summary log inside the workspace
+    log=""
+    for candidate in \
+        "$LOC_ROOT/case/parametricLogs/full.$caseName.log" \
+        "$LOC_ROOT/case/parametricWork/$caseName/parametricLogs/log.Allrun.$caseName" \
+        "$LOC_ROOT/worker.log"; do
+        if suite_loc_run "test -f '$candidate'" </dev/null >/dev/null 2>&1; then
+            log=$candidate
+            break
+        fi
+    done
+
+    if [ -z "$log" ]; then
+        ui_warn "No log file yet on $LOC_NODE under $LOC_ROOT"
+        return 0
+    fi
+
+    answer=y
+    if [ -t 0 ]; then
+        read -r -p "Follow the live log from $LOC_NODE? [Y/n]: " answer
+    fi
+    case "$answer" in
+        n|N|no|NO)
+            return 0
+            ;;
+    esac
+
+    if [ -t 0 ]; then
+        ui_section "LIVE LOG on $LOC_NODE (last 20 lines, Ctrl-C to stop)"
+        printf '  %s%s%s\n' "$UI_DIM" "$log" "$UI_RESET"
+        trap ':' INT
+        if [ "$LOC_TRANSPORT" == "local" ]; then
+            tail -n 20 -F "$log"
+        else
+            ssh -tt -o BatchMode=yes -o ConnectTimeout=10 "$LOC_NODE" "tail -n 20 -F '$log'"
+        fi
+        trap - INT
+    else
+        ui_section "LOG on $LOC_NODE (last 20 lines)"
+        printf '  %s%s%s\n' "$UI_DIM" "$log" "$UI_RESET"
+        suite_loc_run "tail -n 20 '$log'" </dev/null
+    fi
+    return 0
 }
 
 suite_clean_main_tags() {
@@ -4451,6 +4479,15 @@ suite_clean() {
         return 1
     fi
 
+    if [ "${DRY_RUN:-0}" -eq 1 ]; then
+        [ "${CLEAN_YES:-0}" -eq 1 ] && scope=whole
+        suite_print_clean_plan "$scope"
+        ui_info "Dry run; nothing was changed"
+        suite_unlock
+        trap - EXIT
+        return 0
+    fi
+
     if [ "${CLEAN_YES:-0}" -eq 1 ]; then
         scope=whole
     elif [ -t 0 ]; then
@@ -4468,12 +4505,12 @@ suite_clean() {
     suite_print_run_metadata
 
     if [ "$scope" == "individual" ]; then
-        if ! confirm_delete "Clean these tags, their merged main cases, and generated work/log/status folders?"; then
+        if ! confirm_delete "Clean these tags, their merged main cases, and generated work/log/status folders?" "$(basename "$CASE_DIR")"; then
             suite_unlock
             return 1
         fi
     else
-        if ! confirm_delete "Remove the selected tag results, merged main results, and generated work/log/status folders?"; then
+        if ! confirm_delete "Remove the selected tag results, merged main results, and generated work/log/status folders?" "$(basename "$CASE_DIR")"; then
             suite_unlock
             return 1
         fi
@@ -4550,3 +4587,685 @@ suite_clean() {
 
     return 0
 }
+
+# --------------------------------------------------
+# Helpers
+# --------------------------------------------------
+
+# Determine the case-name prefix without requiring every tag to be valid.
+# Tags are authoritative (they must all share one prefix); the main paramDict
+# is the fallback.  Sets SUITE_PREFIX; returns 1 when none can be found.
+suite_resolve_prefix() {
+    local tag value=""
+
+    for tag in "${SUITE_TAGS[@]}"; do
+        [ -f "$CASE_DIR/tags/$tag/system/paramDict" ] || continue
+        value=$(suite_tag_prefix "$tag" | tr -d '[:space:]')
+        [ -n "$value" ] && break
+    done
+    if [ -z "$value" ]; then
+        for tag in $(suite_all_tag_dirs); do
+            [ -f "$CASE_DIR/tags/$tag/system/paramDict" ] || continue
+            value=$(suite_tag_prefix "$tag" | tr -d '[:space:]')
+            [ -n "$value" ] && break
+        done
+    fi
+    [ -n "$value" ] || value=$(suite_main_value prefix | tr -d '[:space:]')
+
+    SUITE_PREFIX=$value
+    [ -n "$SUITE_PREFIX" ]
+}
+
+# Fast, read-only lookup of a simple "key value;" or key "text"; entry.
+# foamDictionary costs ~20 ms a call; metadata reports read hundreds of keys.
+suite_dict_simple() {
+    local file=$1
+    local key=$2
+
+    [ -f "$file" ] || return 0
+
+    awk -v k="$key" '
+        $0 ~ ("^[[:space:]]*" k "[[:space:]]") {
+            line = $0
+            sub("^[[:space:]]*" k "[[:space:]]+", "", line)
+            if (substr(line, 1, 1) == "\"") {
+                line = substr(line, 2)
+                i = index(line, "\"")
+                if (i > 0) line = substr(line, 1, i - 1)
+            } else {
+                sub(/[[:space:]]*;.*$/, "", line)
+                sub(/[[:space:]]*\/\/.*$/, "", line)
+            }
+            print line
+            exit
+        }
+    ' "$file"
+}
+
+# Case names on stdin -> "c1-4, c7, c9-12"
+suite_format_case_ranges() {
+    awk -v p="$SUITE_PREFIX" '
+        {
+            n = substr($0, length(p) + 1)
+            if (n ~ /^[0-9]+$/) a[++c] = n + 0
+            else other = other (other == "" ? "" : ", ") $0
+        }
+        END {
+            for (i = 1; i <= c; i++)
+                for (j = i + 1; j <= c; j++)
+                    if (a[j] < a[i]) { t = a[i]; a[i] = a[j]; a[j] = t }
+            out = ""
+            i = 1
+            while (i <= c) {
+                s = a[i]; e = s
+                while (i < c && a[i + 1] == e + 1) { i++; e = a[i] }
+                seg = (s == e) ? p s : p s "-" e
+                out = out (out == "" ? "" : ", ") seg
+                i++
+            }
+            if (other != "") out = out (out == "" ? "" : ", ") other
+            print out
+        }
+    '
+}
+
+# Case names of one tag (sorted), from the case index.
+suite_tag_case_names() {
+    local tag=$1
+    local index="$SUITE_ROOT/caseIndex.csv"
+
+    [ -f "$index" ] || return 0
+    awk -F, -v t="$tag" 'NR > 1 && $1 == t { print $2 }' "$index" | sort -V
+}
+
+# One human-readable description of a tag for plans and history.
+#   alpha: 4 case(s) c1-4; Run tag: x; Comment: y; Note: z
+suite_tag_summary_line() {
+    local tag=$1
+    local dict="$CASE_DIR/tags/$tag/system/paramDict"
+    local names count ranges runTag comment note
+
+    names=$(suite_tag_case_names "$tag")
+    count=$(printf '%s' "$names" | grep -c . || true)
+    ranges=$(printf '%s\n' "$names" | suite_format_case_ranges)
+    runTag=$(suite_dict_simple "$dict" runTag)
+    comment=$(suite_dict_simple "$dict" runComment)
+    note=$(suite_dict_simple "$dict" authorNote)
+
+    printf '%s: %s case(s)%s' "$tag" "$count" "${ranges:+ ($ranges)}"
+    [ -n "$runTag" ] && printf '; Run tag: %s' "$runTag"
+    [ -n "$comment" ] && printf '; Comment: %s' "$comment"
+    [ -n "$note" ] && printf '; Note: %s' "$note"
+    printf '\n'
+}
+
+suite_print_tag_details() {
+    local tag cases doneCount failedCount names ranges dict
+    local runTag comment note listed
+
+    for tag in "$@"; do
+        dict="$CASE_DIR/tags/$tag/system/paramDict"
+        names=$(suite_tag_case_names "$tag")
+        cases=$(printf '%s' "$names" | grep -c . || true)
+        ranges=$(printf '%s\n' "$names" | suite_format_case_ranges)
+        read -r doneCount failedCount < <(suite_tag_counts_from_table "$tag")
+        runTag=$(suite_dict_simple "$dict" runTag)
+        comment=$(suite_dict_simple "$dict" runComment)
+        note=$(suite_dict_simple "$dict" authorNote)
+        listed=no
+        suite_tag_in_list "$tag" "${SUITE_TAGS[@]}" && listed=yes
+
+        printf '  %-14s %s case(s)%s  done %s, failed %s  [listed in tagCases: %s]\n' \
+            "$tag" "$cases" "${ranges:+ ($ranges)}" "${doneCount:-0}" "${failedCount:-0}" "$listed"
+        printf '      Run tag : %s\n' "${runTag:--}"
+        printf '      Comment : %s\n' "${comment:--}"
+        printf '      Note    : %s\n' "${note:--}"
+    done
+}
+
+suite_tag_nodes_file() {
+    local rel
+
+    rel=$(suite_main_value tagNodesFile | tr -d '[:space:]')
+    [ -z "$rel" ] && rel=system/tagNodes.conf
+
+    if [ -f "$CASE_DIR/$rel" ]; then
+        printf '%s' "$CASE_DIR/$rel"
+    elif [ -f "$rel" ]; then
+        printf '%s' "$rel"
+    fi
+}
+
+# tagNodes.conf is positional: entry N belongs to the Nth tag in tagCases.
+# When tags leave tagCases the matching entries must leave the file too, or
+# every later tag silently inherits the wrong nodes.
+#
+#   suite_drop_tag_node_lines "<0-based positions>" "<new tag list>"
+suite_drop_tag_node_lines() {
+    local positions=$1
+    local newList=$2
+    local file tmp before after
+
+    SUITE_TAGNODES_NOTE=""
+    file=$(suite_tag_nodes_file)
+    [ -n "$file" ] || return 0
+
+    tmp="${file}.edit.$$"
+    before=$(sed 's/#.*//' "$file" | grep -c '[^[:space:]]' || true)
+
+    awk -v drop="$positions" -v newlist="$newList" '
+        function flush() { if (have) { print held; have = 0 } }
+        BEGIN { n = split(drop, d, " "); for (i = 1; i <= n; i++) dropIdx[d[i]] = 1; k = 0; kept = 0; have = 0 }
+        {
+            line = $0
+            stripped = line
+            sub(/#.*/, "", stripped)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", stripped)
+
+            if (stripped == "") {
+                if (line ~ /^[[:space:]]*#/ && line ~ /->/) {
+                    flush()
+                    held = line
+                    have = 1
+                    next
+                }
+                flush()
+                if (line ~ /^[[:space:]]*#[[:space:]]*tagCases:/) line = "# tagCases: " newlist
+                print line
+                next
+            }
+
+            if (k in dropIdx) {
+                have = 0          # also drops its "# line N -> tag" label
+                k++
+                next
+            }
+            if (have) {
+                sub(/line [0-9]+/, "line " (kept + 1), held)
+                print held
+                have = 0
+            }
+            print line
+            k++
+            kept++
+        }
+        END { flush() }
+    ' "$file" > "$tmp" && mv "$tmp" "$file" || { rm -f "$tmp"; return 1; }
+
+    after=$(sed 's/#.*//' "$file" | grep -c '[^[:space:]]' || true)
+    if [ "$before" != "$after" ]; then
+        SUITE_TAGNODES_NOTE="Removed $((before - after)) entry line(s) from ${file#"$CASE_DIR"/} (positional file)"
+    fi
+    return 0
+}
+
+# Print the case index (tag,caseName,number) to stdout without touching disk.
+suite_emit_case_index() {
+    local tag dir base number statusFile statusCase statusTag
+    local tagName tagTable tcase tnumber rest
+    local mheader mtag mcase mnumber
+
+    {
+        printf 'tag,caseName,number\n'
+        shopt -s nullglob
+        for tag in "$CASE_DIR"/tags/*; do
+            [ -d "$tag" ] || continue
+            for dir in "$tag"/parametricStudy/"${SUITE_PREFIX}"[0-9]*; do
+                [ -d "$dir" ] || continue
+                base=${dir##*/}
+                number=${base#"$SUITE_PREFIX"}
+                [[ "$number" =~ ^[0-9]+$ ]] || continue
+                printf '%s,%s,%s\n' "${tag##*/}" "$base" "$number"
+            done
+        done
+        shopt -u nullglob
+
+        # Failed or still-running cases have status files but no archive.
+        shopt -s nullglob
+        for statusFile in "$CASE_DIR"/tags/*/parametricStatus/"${SUITE_PREFIX}"[0-9]*.status; do
+            [ -f "$statusFile" ] || continue
+            statusCase=${statusFile##*/}
+            statusCase=${statusCase%.status}
+            statusTag=${statusFile#*/tags/}
+            statusTag=${statusTag%%/*}
+            number=${statusCase#"$SUITE_PREFIX"}
+            [[ "$number" =~ ^[0-9]+$ ]] || continue
+            printf '%s,%s,%s\n' "$statusTag" "$statusCase" "$number"
+        done
+        shopt -u nullglob
+
+        # Cases that have a table row but no archive or status file.
+        for tag in "$CASE_DIR"/tags/*; do
+            [ -d "$tag" ] || continue
+            tagName=${tag##*/}
+            tagTable="$tag/paramDatabase/paramTable.csv"
+            [ -f "$tagTable" ] || continue
+            while IFS=, read -r tcase rest; do
+                [ "$tcase" == "caseName" ] && continue
+                [ -z "$tcase" ] && continue
+                tnumber=${tcase#"$SUITE_PREFIX"}
+                [[ "$tnumber" =~ ^[0-9]+$ ]] || continue
+                printf '%s,%s,%s\n' "$tagName" "$tcase" "$tnumber"
+            done < <(tail -n +2 "$tagTable")
+        done
+
+        # Cases merged into the main result tree.
+        if [ -f "$CASE_DIR/paramDatabase/caseMatrix.csv" ]; then
+            local -a mfields
+            IFS= read -r mheader < "$CASE_DIR/paramDatabase/caseMatrix.csv"
+            IFS=, read -r -a mfields <<< "$mheader"
+            if [ "${mfields[1]:-}" == "tag" ]; then
+                while IFS=, read -r mcase mtag mnumber; do
+                    [ "$mcase" == "caseName" ] && continue
+                    [ -z "$mcase" ] && continue
+                    mnumber=${mcase#"$SUITE_PREFIX"}
+                    [[ "$mnumber" =~ ^[0-9]+$ ]] || continue
+                    printf '%s,%s,%s\n' "$mtag" "$mcase" "$mnumber"
+                done < <(tail -n +2 "$CASE_DIR/paramDatabase/caseMatrix.csv")
+            fi
+        fi
+    } | sort -t, -k3,3n -u
+}
+
+# Case groups: consecutive cases that share tag + run tag + comment + note are
+# shown once, so a decision about 200 cases is a handful of lines.
+suite_print_case_groups() {
+    local tag caseName number state dict key
+    local runTag comment note
+    local curKey="" curTag="" curRunTag="" curComment="" curNote=""
+    local -a names=()
+    local -A stateCount=()
+    local tagRunTag tagComment tagNote
+    local differs=0
+
+    # Emits one TSV row for the group collected so far.
+    flush_group() {
+        local ranges states s mark=""
+        [ -n "$curKey" ] || return 0
+        ranges=$(printf '%s\n' "${names[@]}" | suite_format_case_ranges)
+        states=""
+        for s in DONE FAILED RUNNING QUEUED; do
+            [ -n "${stateCount[$s]:-}" ] && states+="${states:+, }$s ${stateCount[$s]}"
+        done
+        for s in "${!stateCount[@]}"; do
+            case "$s" in DONE|FAILED|RUNNING|QUEUED) continue ;; esac
+            states+="${states:+, }${s:-unknown} ${stateCount[$s]}"
+        done
+
+        dict="$CASE_DIR/tags/$curTag/system/paramDict"
+        tagRunTag=$(suite_dict_simple "$dict" runTag)
+        tagComment=$(suite_dict_simple "$dict" runComment)
+        tagNote=$(suite_dict_simple "$dict" authorNote)
+        if [ "$curRunTag" != "$tagRunTag" ] || [ "$curComment" != "$tagComment" ] || [ "$curNote" != "$tagNote" ]; then
+            mark=" *"
+            differs=1
+        fi
+
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$ranges$mark" "$curTag" "$states" \
+            "$curRunTag" "$curComment" "$curNote"
+    }
+
+    ui_section "Case groups (same tag, run tag, comment and note)"
+
+    local file
+    file=$(mktemp "${TMPDIR:-/tmp}/parametricGroups.XXXXXX") || return 1
+
+    {
+        printf 'Cases\tTag\tState\tRun tag\tComment\tNote\n'
+        while IFS=, read -r tag caseName number; do
+            [ "$tag" == "tag" ] && continue
+            [ -z "$tag" ] && continue
+
+            dict="$CASE_DIR/tags/$tag/parametricStudy/$caseName/system/paramDict"
+            [ -f "$dict" ] || dict="$CASE_DIR/parametricStudy/$caseName/system/paramDict"
+            [ -f "$dict" ] || dict="$CASE_DIR/tags/$tag/system/paramDict"
+
+            runTag=$(suite_dict_simple "$dict" runTag)
+            comment=$(suite_dict_simple "$dict" runComment)
+            note=$(suite_dict_simple "$dict" authorNote)
+            state=$(suite_case_state "$tag" "$caseName")
+            [ -n "$state" ] || state=QUEUED
+
+            key="$tag|$runTag|$comment|$note"
+            if [ "$key" != "$curKey" ]; then
+                flush_group
+                curKey=$key
+                curTag=$tag
+                curRunTag=$runTag
+                curComment=$comment
+                curNote=$note
+                names=()
+                stateCount=()
+            fi
+            names+=("$caseName")
+            stateCount[$state]=$(( ${stateCount[$state]:-0} + 1 ))
+        done < <(suite_emit_case_index)
+        flush_group
+        # the footnote flag travels through the subshell below via a marker row
+        [ "$differs" -eq 1 ] && printf '@@DIFFERS@@\n'
+    } > "$file" 2>/dev/null || true
+
+    if [ ! -s "$file" ] || [ "$(wc -l < "$file")" -le 1 ]; then
+        printf '  No cases yet.\n'
+        rm -f "$file"
+        unset -f flush_group
+        return 0
+    fi
+
+    grep -v '^@@DIFFERS@@$' "$file" | ui_table "14,9,15,14,20,0" | ui_paint
+    if grep -q '^@@DIFFERS@@$' "$file"; then
+        printf '  %s* the case ran with metadata that differs from the tag'"'"'s current paramDict%s\n' "$UI_DIM" "$UI_RESET"
+    fi
+    rm -f "$file"
+    unset -f flush_group
+}
+
+# Apply a set of renames safely, even when new names overlap old ones
+# (c1->c3, c2->c4, c3->c5 ...).  Every case first moves to a temporary name and
+# then to its final name.  If any step fails, everything done so far is undone.
+#
+# Input (parallel global arrays): RN_TAG  RN_OLD  RN_NEW   (full case names)
+suite_apply_renames() {
+    local i n=${#RN_OLD[@]} tmp
+    local -a stepTag=() stepFrom=() stepTo=()
+    local failed=0 k
+
+    for ((i=0;i<n;i++)); do
+        [ "${RN_OLD[$i]}" == "${RN_NEW[$i]}" ] && continue
+        tmp="${SUITE_PREFIX}__r${$}_${i}"
+        stepTag+=("${RN_TAG[$i]}")
+        stepFrom+=("${RN_OLD[$i]}")
+        stepTo+=("$tmp")
+    done
+    for ((i=0;i<n;i++)); do
+        [ "${RN_OLD[$i]}" == "${RN_NEW[$i]}" ] && continue
+        tmp="${SUITE_PREFIX}__r${$}_${i}"
+        stepTag+=("${RN_TAG[$i]}")
+        stepFrom+=("$tmp")
+        stepTo+=("${RN_NEW[$i]}")
+    done
+
+    local done=0
+    for ((k=0;k<${#stepFrom[@]};k++)); do
+        if suite_renumber_case_files "${stepTag[$k]}" "${stepFrom[$k]}" "${stepTo[$k]}"; then
+            done=$((k + 1))
+        else
+            ui_error "Renaming ${stepFrom[$k]} -> ${stepTo[$k]} failed; undoing earlier renames"
+            # The failed step may have moved part of its files.
+            suite_renumber_case_files "${stepTag[$k]}" "${stepTo[$k]}" "${stepFrom[$k]}" 2>/dev/null || true
+            for ((k=done-1;k>=0;k--)); do
+                suite_renumber_case_files "${stepTag[$k]}" "${stepTo[$k]}" "${stepFrom[$k]}" || \
+                    ui_error "Could not undo ${stepTo[$k]} -> ${stepFrom[$k]}"
+            done
+            failed=1
+            break
+        fi
+    done
+
+    return "$failed"
+}
+
+# Rebuild every derived file after cases or tags changed.
+suite_refresh_after_edit() {
+    local highest
+
+    suite_rebuild_case_index
+    suite_write_summary_all
+    suite_write_cases_csv
+
+    if [ -n "${SUITE_PREFIX:-}" ]; then
+        highest=$(suite_highest_number "$SUITE_PREFIX")
+        {
+            printf 'prefix=%s\n' "$SUITE_PREFIX"
+            printf 'lastCase=%s\n' "$highest"
+            printf 'nextCase=%s\n' "$((highest + 1))"
+        } > "$SUITE_ROOT/sequence"
+    fi
+
+    rm -f "$SUITE_ROOT/queue.csv"
+}
+
+# Print the renumber plan table: Old / New / Tag; no-op rows are marked.
+suite_print_renumber_plan() {
+    local -n _tags=$1 _old=$2 _new=$3
+    local i changed=0 same=0
+
+    printf '\n  %-16s %-16s %s\n' "Old case" "New case" "Tag"
+    for ((i=0;i<${#_old[@]};i++)); do
+        if [ "${_old[$i]}" == "${_new[$i]}" ]; then
+            same=$((same + 1))
+            printf '  %-16s %-16s %s  (unchanged)\n' "${_old[$i]}" "${_new[$i]}" "${_tags[$i]}"
+        else
+            changed=$((changed + 1))
+            printf '  %-16s %-16s %s\n' "${_old[$i]}" "${_new[$i]}" "${_tags[$i]}"
+        fi
+    done
+    RN_CHANGED=$changed
+    RN_SAME=$same
+}
+
+# Lines "tag: old -> new" for the history (changed cases only).
+suite_renumber_history_lines() {
+    local i
+    for ((i=0;i<${#RN_OLD[@]};i++)); do
+        [ "${RN_OLD[$i]}" == "${RN_NEW[$i]}" ] && continue
+        printf '  %s: %s -> %s\n' "${RN_TAG[$i]}" "${RN_OLD[$i]}" "${RN_NEW[$i]}"
+    done
+}
+
+# Check that no target name is taken by a case that is not itself moving.
+# Uses the RN_* arrays; prints the clash and returns 1.
+suite_check_rename_targets() {
+    local i new idxTag idxCase idxNumber
+    local -A movingOld=() existing=() ignoreTag=()
+    local t
+
+    for ((i=0;i<${#RN_OLD[@]};i++)); do
+        movingOld["${RN_OLD[$i]}"]=1
+    done
+    for t in "${RN_IGNORE_TAGS[@]}"; do
+        ignoreTag[$t]=1
+    done
+
+    # Case names are unique across ALL tags, so a target must be free in the
+    # whole suite, not only inside the tag that is being renumbered.
+    if [ -f "$SUITE_ROOT/caseIndex.csv" ]; then
+        while IFS=, read -r idxTag idxCase idxNumber; do
+            [ "$idxTag" == "tag" ] && continue
+            [ -n "${ignoreTag[$idxTag]:-}" ] && continue
+            existing[$idxCase]=$idxTag
+        done < "$SUITE_ROOT/caseIndex.csv"
+    fi
+
+    for ((i=0;i<${#RN_OLD[@]};i++)); do
+        new=${RN_NEW[$i]}
+        [ "${RN_OLD[$i]}" == "$new" ] && continue
+        [ -n "${movingOld[$new]:-}" ] && continue
+
+        if [ -n "${existing[$new]:-}" ]; then
+            ui_error "Target case already exists: $new (in tag ${existing[$new]}; needed for ${RN_OLD[$i]} in tag ${RN_TAG[$i]})"
+            ui_error "Choose a different --start so the new numbers do not hit other cases"
+            return 1
+        fi
+        if suite_renumber_check_collision "${RN_TAG[$i]}" "${RN_OLD[$i]}" "$new" "${RN_IGNORE_TAGS[@]}"; then
+            ui_error "Target case already exists: $new (leftover files; needed for ${RN_OLD[$i]} in tag ${RN_TAG[$i]})"
+            ui_error "Choose a different --start so the new numbers do not hit other cases"
+            return 1
+        fi
+    done
+    return 0
+}
+
+# Called once after the run loop stopped because of Ctrl-C / SIGTERM.
+# Stops everything, recovers partial files from the nodes, marks the cases
+# that were running as FAILED (interrupted), and records it in the history.
+suite_handle_interrupt() {
+    local context=$1
+    local i tag caseName state node reason now start
+    local -a interrupted=() notStarted=() finished=() recovered=()
+
+    ui_warn "Interrupted; stopping active cases"
+    SUITE_RECOVERED=()
+    rm -rf "$SUITE_ROOT/running"
+
+    suite_cancel_active
+
+    now=$(date +%s)
+    for ((i=0;i<${#SUITE_Q_TAG[@]};i++)); do
+        tag=${SUITE_Q_TAG[$i]}
+        caseName=${SUITE_Q_CASE[$i]}
+        state=$(suite_case_state "$tag" "$caseName")
+
+        case "$state" in
+            RUNNING)
+                PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/$tag/parametricStatus" \
+                    status_load "$caseName"
+                node=${ST_NODE:-${SUITE_CASE_NODE["$tag|$caseName"]:-}}
+                start=${ST_START:-$now}
+                reason="interrupted by user"
+                if [ -d "$CASE_DIR/tags/$tag/parametricWork/$caseName" ]; then
+                    reason+="; partial files in tags/$tag/parametricWork/$caseName"
+                fi
+                PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/$tag/parametricStatus" \
+                    status_set "$caseName" FAILED "$start" "$now" "$((now - start))" 130 "$reason" "$node"
+                interrupted+=("$tag/$caseName${node:+ @ $node}")
+                ;;
+            QUEUED) notStarted+=("$tag/$caseName") ;;
+            DONE)   finished+=("$tag/$caseName") ;;
+        esac
+    done
+
+    ui_section "Interrupted"
+    ui_kv "Finished before the stop" "${#finished[@]}"
+    ui_kv "Stopped while running" "${#interrupted[@]}"
+    ui_kv "Never started" "${#notStarted[@]}"
+    [ ${#interrupted[@]} -gt 0 ] && ui_kv "Stopped cases" "${interrupted[*]}"
+    if [ ${#SUITE_RECOVERED[@]} -gt 0 ]; then
+        ui_kv "Recovered files" "${#SUITE_RECOVERED[@]} case(s)"
+        for line in "${SUITE_RECOVERED[@]}"; do
+            printf '      %s\n' "$line"
+        done
+    fi
+    ui_info "Continue later with: allParametric -r   (preview with -r -n)"
+
+    history_log "$context interrupted" \
+        "Tags: ${SUITE_TAGS[*]}" \
+        "Finished before the stop: ${finished[*]:-none}" \
+        "Stopped while running: ${interrupted[*]:-none}" \
+        "Never started: ${notStarted[*]:-none}" \
+        "Recovered from nodes: ${SUITE_RECOVERED[*]:-nothing}" \
+        "Resume with: allParametric -r"
+}
+
+# Remove everything a previous attempt left for one case so that a rerun
+# starts from the base case and cannot mix old and new files.
+suite_clear_stale_case() {
+    local tag=$1
+    local caseName=$2
+    local tagDir="$CASE_DIR/tags/$tag"
+
+    rm -rf "$tagDir/parametricStudy/$caseName" \
+           "$tagDir/parametricWork/$caseName"
+    rm -f "$tagDir/parametricStatus/${caseName}.status"
+    rm -f "$tagDir/parametricLogs/worker.${caseName}.log" \
+          "$tagDir/parametricLogs/full.${caseName}.log" \
+          "$tagDir/parametricLogs/log.Allrun.${caseName}"
+}
+
+# Classify one unfinished case.  Prints: rerun | finalize | blocked
+suite_resume_action() {
+    local tag=$1 caseName=$2 state=$3 archive=$4 row=$5 matrix=$6
+
+    if [ "$matrix" == "no" ]; then
+        printf 'blocked'
+    elif [ "$state" == "DONE" ] && [ "$archive" == "yes" ] && [ "$row" == "no" ]; then
+        # Finished and archived, only the tag database was never written
+        # (another case of the tag failed or the run was stopped).
+        printf 'finalize'
+    else
+        printf 'rerun'
+    fi
+}
+
+# Failed cases of the current queue with their reasons (call before the status
+# files are removed by finalizing).  Usage: suite_collect_failures arrayName
+suite_collect_failures() {
+    local -n _out=$1
+    local i tag caseName state node
+
+    _out=()
+    for ((i=0;i<${#SUITE_Q_TAG[@]};i++)); do
+        tag=${SUITE_Q_TAG[$i]}
+        caseName=${SUITE_Q_CASE[$i]}
+        PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/$tag/parametricStatus" \
+            status_load "$caseName"
+        [ "$ST_STATE" == "FAILED" ] || continue
+        _out+=("$tag/$caseName on ${ST_NODE:--}: ${ST_REASON:-unknown} (exit ${ST_RC:-?})")
+    done
+}
+
+# Per-tag results of the queue for the history.
+suite_result_history_lines() {
+    local tag total done failed
+
+    for tag in "${SUITE_TAGS[@]}"; do
+        total=${SUITE_COUNTS[$tag]:-0}
+        done=${SUITE_TAG_DONE[$tag]:-0}
+        failed=${SUITE_TAG_FAILED[$tag]:-0}
+        printf 'Tag %s: %s done, %s failed (of %s)\n' "$tag" "$done" "$failed" "$total"
+    done
+}
+
+# What --clean would remove (used by --dry-run).
+suite_print_clean_plan() {
+    local scope=$1
+    local tag dir n
+    local -a items
+
+    ui_section "Clean plan ($scope)"
+    printf '  Scope: %s\n' "$([ "$scope" == whole ] && echo 'whole suite (-y)' || echo 'per tag; each selected tag and its merged cases')"
+    for dir in "$CASE_DIR" ; do
+        items=()
+        for n in parametricStudy paramDatabase parametricWork parametricLogs parametricStatus coreScalingLogs; do
+            [ -e "$dir/$n" ] && items+=("$n")
+        done
+        printf '  %-18s %s\n' "main" "${items[*]:-nothing}"
+    done
+    for tag in "${SUITE_TAGS[@]}"; do
+        items=()
+        for n in parametricStudy paramDatabase parametricWork parametricLogs parametricStatus coreScalingLogs; do
+            [ -e "$CASE_DIR/tags/$tag/$n" ] && items+=("$n")
+        done
+        printf '  %-18s %s\n' "tag $tag" "${items[*]:-nothing}"
+    done
+    [ "$scope" == whole ] && [ ${#TAG_FILTER[@]} -eq 0 ] && \
+        printf '  %-18s %s\n' "suite files" "parametricSuite/ (index, summary, logs)"
+    return 0
+}
+
+# --status for a plain (untagged) study.
+single_study_status() {
+    local table="$CASE_DIR/paramDatabase/paramTable.csv"
+    local prefix highest total=0 doneN=0 failedN=0 state
+
+    prefix=$(suite_main_value prefix | tr -d '[:space:]')
+    highest=$(suite_highest_number_main "$prefix")
+
+    if [ -f "$table" ]; then
+        total=$(( $(wc -l < "$table") - 1 ))
+        doneN=$(awk -F, 'NR==1 { for (i=1;i<=NF;i++) if ($i=="status") s=i; next } s && $s=="DONE" { n++ } END { print n+0 }' "$table")
+        failedN=$(awk -F, 'NR==1 { for (i=1;i<=NF;i++) if ($i=="status") s=i; next } s && $s=="FAILED" { n++ } END { print n+0 }' "$table")
+    fi
+
+    ui_section "Case status (plain study)"
+    printf '  %-6s %-5s %-6s\n' "Cases" "Done" "Failed"
+    printf '  %-6s %-5s %-6s\n' "$total" "$doneN" "$failedN"
+    echo
+    ui_kv "Highest case" "${prefix}${highest}"
+    ui_kv "Next case" "${prefix}$((highest + 1))"
+    if [ "$total" -ne "$doneN" ]; then
+        ui_info "$((total - doneN)) case(s) are not DONE; preview with: allParametric -r -n"
+    fi
+    return 0
+}
+

@@ -1,0 +1,12 @@
+#!/bin/bash
+# Test double for scp: strips "host:" from the arguments and copies locally.
+args=()
+for a in "$@"; do
+    case "$a" in
+        -q|-r|-p|-B) ;;
+        -o) ;;
+        *:*) args+=("${a#*:}") ;;
+        *) args+=("$a") ;;
+    esac
+done
+exec cp -a "${args[@]}"

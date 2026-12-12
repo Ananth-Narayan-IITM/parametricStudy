@@ -105,21 +105,58 @@ For container workers:
 `testMultiNode` replaces the real solver with a short node-reporting run, so it
 does not test the production solver itself.
 
+## Every setting in one place
+
+`testCase/openfoam/system/paramDict` lists **every** key the engine reads, with
+its default, the allowed values and where it applies (main file or tag file).
+Copy it and delete what you do not need.  The tag files
+(`tags/<tag>/system/paramDict`) show the keys a tag may override.
+
+## Managing the suite
+
+```bash
+allParametric -m                    # settings, tag comments, case groups (read-only)
+allParametric -l                    # status table, next case number
+allParametric -t coarse -n          # preview deleting a tag (no backup is ever made)
+allParametric -t coarse -y
+allParametric -N 81-100 -t coarse -n   # keep cases 81-100, renumber from 1
+allParametric --renumber-tags fine -S 10 -n
+allParametric -H 5                  # the five newest history entries
+```
+
+`parametricHistory.txt` records every change: who ran it, the command line, the
+tags and cases involved with their comments, and every `old -> new` case name.
+
 ## Recovering unfinished cases
 
-If a case was cancelled or a node disappeared, do not restart with `-d`.
+If a case was cancelled, failed, or a node disappeared, do not restart with `-d`.
 Instead:
 
 ```bash
-./allParametric <case> --rerun-unfinished --dry-run
-./allParametric <case> --rerun-unfinished --yes
+./allParametric <case> -r -n     # preview (--resume --dry-run)
+./allParametric <case> -r -y     # do it
 ```
 
 This reruns only cases that are not `DONE` with an archive and a table row,
-reusing their original case numbers and parameter values.  It builds a resume
+reusing their original case numbers and parameter values.  Cases that finished
+and only lack the tag database are finalized, not rerun.  It builds a resume
 queue and uses the normal scheduler (parallel locally, or across the configured
 nodes), including per-tag `processors`, affinity, and the load guard.
-`--tag <name>` limits it to one tag.
+`-T <name>` limits it to one tag.
+
+Ctrl-C copies the partial files of every running case back from the nodes into
+`tags/<tag>/parametricWork/<case>/` before the node work areas are removed.
+
+## Tests
+
+```bash
+tests/run_tests.sh          # everything (about 10 minutes)
+tests/run_tests.sh -q       # skip the slow runs that start real schedulers
+tests/run_tests.sh -k renumber tests/renumber.test.sh
+```
+
+The tests use a fake solver and a test double for ssh/scp/rsync, so they need
+only OpenFOAM's `foamDictionary` and run on one machine.  See `tests/README.md`.
 
 ## Failure and scheduling checks
 

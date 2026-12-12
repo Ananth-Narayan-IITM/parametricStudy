@@ -306,10 +306,24 @@ history_init() {
     return 0
 }
 
+history_actor() {
+    local user host
+
+    user=${PARAMETRIC_HOST_USER:-$(id -un 2>/dev/null || printf '%s' "${USER:-unknown}")}
+    host=${PARAMETRIC_HOST_NODE:-$(hostname 2>/dev/null || printf 'local')}
+    printf '%s@%s' "$user" "$host"
+}
+
+# Write one entry at the top of parametricHistory.txt.
+#
+#   history_log "Title" "Key: value" "Key: value" ...
+#
+# Every entry also records who ran it and the command line as typed, unless
+# the caller sets HISTORY_NO_CONTEXT=1 (used for worker processes).
 history_log() {
     local title=$1
     shift
-    local file stamp item tz tmp
+    local file stamp item tz tmp line
 
     file=$(history_file)
     history_init || {
@@ -334,8 +348,16 @@ history_log() {
     {
         history_header
         printf '\n%s\n%s\n' "$stamp" "$title"
+        if [ "${HISTORY_NO_CONTEXT:-0}" -ne 1 ]; then
+            printf '  By: %s\n' "$(history_actor)"
+            [ -n "${PARAMETRIC_CMDLINE:-}" ] && printf '  Command: %s\n' "$PARAMETRIC_CMDLINE"
+        fi
         for item in "$@"; do
-            [ -n "$item" ] && printf '  %s\n' "$item"
+            [ -n "$item" ] || continue
+            # Multi-line items (lists of cases) keep one indent per line.
+            while IFS= read -r line; do
+                printf '  %s\n' "$line"
+            done <<< "$item"
         done
         printf '%s\n' '----------------------------------------------------------------------'
         if [ -s "$file" ]; then
@@ -351,6 +373,29 @@ history_log() {
     }
 
     return 0
+}
+
+# Show the newest N entries (-H / --history).
+history_show() {
+    local count=${1:-10}
+    local file total
+
+    file=$(history_file)
+    if [ ! -s "$file" ]; then
+        ui_info "No history yet: $file"
+        return 0
+    fi
+
+    total=$(grep -c '^----------------------------------------------------------------------$' "$file")
+
+    awk -v n="$count" '
+        { print }
+        /^----------------------------------------------------------------------$/ { c++; if (c >= n) exit }
+    ' "$file"
+
+    if [ "$total" -gt "$count" ]; then
+        ui_info "Showing the newest $count of $total entries; full file: $file"
+    fi
 }
 
 history_metadata_bullets() {
@@ -396,7 +441,7 @@ handle_existing_data() {
 
     case "$MODE" in
         --delete)
-            if ! confirm_delete "Delete previous results (parametricStudy, paramDatabase, coreScalingLogs, backups, and temporary work/log/status folders)?"; then
+            if ! confirm_delete "Delete previous results (parametricStudy, paramDatabase, coreScalingLogs, backups, and temporary work/log/status folders)?" "$(basename "$CASE_DIR")"; then
                 ui_info "Aborted"
                 return 1
             fi

@@ -23,13 +23,22 @@ clean_generated_data() {
     compgen -G "paramDatabase/${prefix:-}[0-9]*.txt" >/dev/null 2>&1 && hasData=1
     compgen -G "paramDatabase/*_mesh.txt" >/dev/null 2>&1 && hasData=1
 
+    if [ "${DRY_RUN:-0}" -eq 1 ]; then
+        for dir in parametricStudy paramDatabase parametricWork parametricLogs parametricStatus coreScalingLogs; do
+            [ -d "$dir" ] && printf '  would remove: %s\n' "$dir"
+        done
+        [ "$hasData" -eq 0 ] && printf '  nothing to remove\n'
+        ui_info "Dry run; nothing was changed"
+        return 0
+    fi
+
     if [ "$hasData" -eq 1 ] && [ "${CLEAN_YES:-0}" -eq 0 ] && [ ! -t 0 ]; then
         ui_error "Cleanup needs confirmation; run interactively or use --yes"
         return 1
     fi
 
     if [ -d "parametricStudy" ]; then
-        if confirm_delete "Delete parametricStudy (all archived cases)?"; then
+        if confirm_delete "Delete parametricStudy (all archived cases)?" "$(basename "$CASE_DIR")"; then
             rm -rf "parametricStudy"
             ui_ok "Removed parametricStudy"
             removed=$((removed + 1))
@@ -40,7 +49,7 @@ clean_generated_data() {
     fi
 
     if [ -d "paramDatabase" ]; then
-        if confirm_delete "Delete paramDatabase (tables, matrices, status)?"; then
+        if confirm_delete "Delete paramDatabase (tables, matrices, status)?" "$(basename "$CASE_DIR")"; then
             rm -rf "paramDatabase"
             ui_ok "Removed paramDatabase"
             removed=$((removed + 1))
@@ -62,7 +71,7 @@ clean_generated_data() {
     compgen -G "paramDatabase/*_mesh.txt" >/dev/null 2>&1 && aux=1
 
     if [ "$aux" -eq 1 ]; then
-        if confirm_delete "Delete generated work, log, status, scaling folders and temporary files?"; then
+        if confirm_delete "Delete generated work, log, status, scaling folders and temporary files?" "$(basename "$CASE_DIR")"; then
             for dir in parametricWork parametricLogs parametricStatus coreScalingLogs; do
                 if [ -d "$dir" ]; then
                     rm -rf "$dir"

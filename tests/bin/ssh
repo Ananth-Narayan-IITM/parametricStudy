@@ -1,0 +1,17 @@
+#!/bin/bash
+# Test double for ssh: "connects" to any host by running the command locally.
+# Usage matches: ssh [-o opt]... host command...
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o|-i|-p|-l) shift 2 ;;
+        -*) shift ;;
+        *) break ;;
+    esac
+done
+host=$1; shift
+# FAKE_SSH_DOWN="nodeA nodeB": those hosts refuse connections
+for d in ${FAKE_SSH_DOWN:-}; do
+    if [ "$d" == "$host" ]; then echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; fi
+done
+if [ $# -eq 0 ]; then exec bash -l; fi
+exec bash -c "$*"

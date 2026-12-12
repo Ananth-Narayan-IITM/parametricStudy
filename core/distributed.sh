@@ -1006,6 +1006,9 @@ distributed_cancel_jobs() {
         fi
     done
 
+    # Files must come back before the remote work areas are removed.
+    distributed_recover_active_jobs
+
     distributed_cleanup_remote all
 }
 
@@ -1265,7 +1268,10 @@ distributed_copy_remote_dir() {
     mkdir -p "$localDir" || return 1
 
     if command -v rsync >/dev/null 2>&1; then
-        rsync -a "$node:$remoteDir/" "$localDir/"
+        # BatchMode + ConnectTimeout: an unreachable node must not hang the
+        # recovery after a stop.
+        rsync -a -e "ssh -o BatchMode=yes -o ConnectTimeout=10" \
+            "$node:$remoteDir/" "$localDir/"
         return $?
     fi
 
@@ -1283,7 +1289,8 @@ distributed_copy_remote_file() {
     mkdir -p "$(dirname "$localFile")" || return 1
 
     if command -v rsync >/dev/null 2>&1; then
-        rsync -a "$node:$remoteFile" "$localFile"
+        rsync -a -e "ssh -o BatchMode=yes -o ConnectTimeout=10" \
+            "$node:$remoteFile" "$localFile"
         return $?
     fi
 
@@ -1419,7 +1426,7 @@ distributed_pull_failure() {
     local archivePath startTime endTime elapsedTime
 
     rm -rf "$staging"
-    mkdir -p "$staging/logs" || return 1
+    mkdir -p "$staging/logs" "$staging/archive" || return 1
 
     if [ "${DIST_NODE_TRANSPORT[$expectedNode]}" == "local" ]; then
         [ -f "$expectedJobRoot/case/parametricStatus/${expectedCase}.status" ] && \
@@ -1428,6 +1435,8 @@ distributed_pull_failure() {
             cp -a "$expectedJobRoot/case/parametricLogs/." "$staging/logs/" || true
         [ -f "$expectedJobRoot/FAILED" ] && \
             cp -a "$expectedJobRoot/FAILED" "$staging/FAILED" || true
+        [ -d "$expectedJobRoot/case/parametricStudy/$expectedCase" ] && \
+            cp -a "$expectedJobRoot/case/parametricStudy/$expectedCase/." "$staging/archive/" || true
     else
         distributed_copy_remote_file "$expectedNode" \
             "$expectedJobRoot/case/parametricStatus/${expectedCase}.status" "$staging/status" 2>/dev/null || true
@@ -1435,6 +1444,13 @@ distributed_pull_failure() {
             "$expectedJobRoot/case/parametricLogs" "$staging/logs" 2>/dev/null || true
         distributed_copy_remote_file "$expectedNode" \
             "$expectedJobRoot/FAILED" "$staging/FAILED" 2>/dev/null || true
+        # A failed case is archived like a finished one; bring it back so the
+        # solver output can be inspected exactly as for a local failure.
+        if distributed_remote_dir_exists "$expectedNode" \
+            "$expectedJobRoot/case/parametricStudy/$expectedCase"; then
+            distributed_copy_remote_dir "$expectedNode" \
+                "$expectedJobRoot/case/parametricStudy/$expectedCase" "$staging/archive" 2>/dev/null || true
+        fi
     fi
 
     if [ -f "$staging/FAILED" ]; then
@@ -1447,6 +1463,12 @@ distributed_pull_failure() {
 
     mkdir -p "$tagDir/parametricStatus" "$tagDir/parametricLogs" \
              "$tagDir/paramDatabase" "$SUITE_ROOT/jobs/$expectedJob"
+
+    if [ -n "$(find "$staging/archive" -mindepth 1 -print -quit 2>/dev/null)" ]; then
+        mkdir -p "$tagDir/parametricStudy"
+        rm -rf "$tagDir/parametricStudy/$expectedCase"
+        mv "$staging/archive" "$tagDir/parametricStudy/$expectedCase" 2>/dev/null || true
+    fi
 
     if [ -f "$staging/status" ]; then
         cp -a "$staging/status" "$tagDir/parametricStatus/${expectedCase}.status" || true
@@ -1672,6 +1694,7 @@ distributed_run_queue() {
                 pending[$idx]=0
                 pendingCount=$((pendingCount - 1))
                 SUITE_CASE_NODE["$tag|$caseName"]=$node
+                distributed_register_job "$tag" "$caseName" "$node" "$JOB_ROOT"
 
                 PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/$tag/parametricStatus" \
                     status_set "$caseName" RUNNING "$(date +%s)" "" "" "" "" "$node"
@@ -1712,6 +1735,7 @@ distributed_run_queue() {
                     fi
                     completedAny=1
                     unset 'DIST_ACTIVE[$job]'
+                    distributed_unregister_job "$tag" "$caseName"
                     activeTotal=$((activeTotal - 1))
                     DIST_NODE_ACTIVE[$node]=$(( ${DIST_NODE_ACTIVE[$node]:-1} - 1 ))
                     DIST_NODE_ACTIVE_RANKS[$node]=$(( ${DIST_NODE_ACTIVE_RANKS[$node]:-0} - ${DIST_JOB_PROCESSORS[$job]:-0} ))
@@ -1724,6 +1748,7 @@ distributed_run_queue() {
                     suite_update_tag_status "$tag" >/dev/null 2>&1 || true
                     completedAny=1
                     unset 'DIST_ACTIVE[$job]'
+                    distributed_unregister_job "$tag" "$caseName"
                     activeTotal=$((activeTotal - 1))
                     DIST_NODE_ACTIVE[$node]=$(( ${DIST_NODE_ACTIVE[$node]:-1} - 1 ))
                     DIST_NODE_ACTIVE_RANKS[$node]=$(( ${DIST_NODE_ACTIVE_RANKS[$node]:-0} - ${DIST_JOB_PROCESSORS[$job]:-0} ))
@@ -1735,6 +1760,7 @@ distributed_run_queue() {
                         "node unreachable" "$values"
                     completedAny=1
                     unset 'DIST_ACTIVE[$job]'
+                    distributed_unregister_job "$tag" "$caseName"
                     activeTotal=$((activeTotal - 1))
                     DIST_NODE_ACTIVE[$node]=$(( ${DIST_NODE_ACTIVE[$node]:-1} - 1 ))
                     DIST_NODE_ACTIVE_RANKS[$node]=$(( ${DIST_NODE_ACTIVE_RANKS[$node]:-0} - ${DIST_JOB_PROCESSORS[$job]:-0} ))
@@ -1747,6 +1773,7 @@ distributed_run_queue() {
                         "worker exited without PULL_COMPLETE" "$values"
                     completedAny=1
                     unset 'DIST_ACTIVE[$job]'
+                    distributed_unregister_job "$tag" "$caseName"
                     activeTotal=$((activeTotal - 1))
                     DIST_NODE_ACTIVE[$node]=$(( ${DIST_NODE_ACTIVE[$node]:-1} - 1 ))
                     DIST_NODE_ACTIVE_RANKS[$node]=$(( ${DIST_NODE_ACTIVE_RANKS[$node]:-0} - ${DIST_JOB_PROCESSORS[$job]:-0} ))
@@ -1797,6 +1824,14 @@ distributed_run_queue() {
             sleep 1
         fi
     done
+
+    # Stopped by the user: leave the jobs and their remote work areas alone.
+    # suite_handle_interrupt stops them, copies the partial files back, and only
+    # then removes the remote folders.  Cleaning up here would delete the files
+    # before they could be recovered.
+    if [ "${SUITE_INTERRUPTED:-0}" -eq 1 ]; then
+        return 130
+    fi
 
     suite_report_finished_cases
 
@@ -2137,4 +2172,130 @@ distributed_worker_run() {
     fi
 
     return "$rc"
+}
+
+# True when a directory exists on the node (local transport: on this host).
+distributed_remote_dir_exists() {
+    local node=$1
+    local dir=$2
+
+    if [ "${DIST_NODE_TRANSPORT[$node]}" == "local" ]; then
+        [ -d "$dir" ]
+    else
+        distributed_ssh "$node" "test -d '$dir'" </dev/null >/dev/null 2>&1
+    fi
+}
+
+# Bring the files of a job that never finished back to the master.
+#
+# The case workspace (time directories, processor folders, logs) is copied to
+#   tags/<tag>/parametricWork/<case>
+# which is where a locally stopped case also leaves its files, so the same
+# inspection and resume workflow applies to local and remote cases.
+distributed_recover_partial() {
+    local node=$1
+    local jobRoot=$2
+    local tag=$3
+    local caseName=$4
+    local tagDir="$CASE_DIR/tags/$tag"
+    local workSrc="$jobRoot/case/parametricWork/$caseName"
+    local dest="$tagDir/parametricWork/$caseName"
+    local recovered=0 size=""
+
+    mkdir -p "$tagDir/parametricWork" "$tagDir/parametricLogs" 2>/dev/null || return 1
+
+    ui_info "Recovering $tag/$caseName from $node (press Ctrl-C again to skip)"
+
+    if distributed_remote_dir_exists "$node" "$workSrc"; then
+        rm -rf "$dest"
+        if [ "${DIST_NODE_TRANSPORT[$node]}" == "local" ]; then
+            cp -a "$workSrc" "$dest" && recovered=1
+        else
+            distributed_copy_remote_dir "$node" "$workSrc" "$dest" && recovered=1
+        fi
+    fi
+
+    # Logs of this job (solver output, worker log) next to the other logs.
+    if [ "${DIST_NODE_TRANSPORT[$node]}" == "local" ]; then
+        [ -d "$jobRoot/case/parametricLogs" ] && \
+            cp -a "$jobRoot/case/parametricLogs/." "$tagDir/parametricLogs/" 2>/dev/null
+        [ -f "$jobRoot/worker.log" ] && \
+            cp -a "$jobRoot/worker.log" "$tagDir/parametricLogs/engine.${caseName}.log" 2>/dev/null
+    else
+        distributed_copy_remote_dir "$node" "$jobRoot/case/parametricLogs" \
+            "$tagDir/parametricLogs" >/dev/null 2>&1
+        distributed_copy_remote_file "$node" "$jobRoot/worker.log" \
+            "$tagDir/parametricLogs/engine.${caseName}.log" >/dev/null 2>&1
+    fi
+
+    if [ "$recovered" -eq 1 ]; then
+        size=$(du -sh "$dest" 2>/dev/null | awk '{print $1}')
+        ui_ok "Recovered $tag/$caseName from $node: tags/$tag/parametricWork/$caseName (${size:-?})"
+        SUITE_RECOVERED+=("$tag/$caseName from $node -> tags/$tag/parametricWork/$caseName (${size:-?})")
+        return 0
+    fi
+
+    ui_warn "Nothing to recover for $tag/$caseName on $node (no workspace yet or node unreachable)"
+    return 1
+}
+
+# After a stop: every job that is still registered either finished in the
+# meantime (pull it normally) or is recovered as a partial case.
+distributed_recover_active_jobs() {
+    local job node tag caseName root status
+
+    for job in "${!DIST_ACTIVE[@]}"; do
+        node=${DIST_JOB_NODE[$job]}
+        tag=${DIST_JOB_TAG[$job]}
+        caseName=${DIST_JOB_CASE[$job]}
+        root=${DIST_JOB_ROOT[$job]}
+        [ -n "$root" ] || continue
+
+        status=$(distributed_job_status "$node" "$root" "$caseName")
+
+        case "$status" in
+            complete)
+                if distributed_pull_success "$node" "$root" "$tag" "$caseName" "$job"; then
+                    suite_report_case_result "$tag" "$caseName"
+                    continue
+                fi
+                ;;
+            failed)
+                distributed_pull_failure "$node" "$root" "$tag" "$caseName" "$job"
+                suite_report_case_result "$tag" "$caseName"
+                continue
+                ;;
+        esac
+
+        distributed_recover_partial "$node" "$root" "$tag" "$caseName" || true
+
+        # The remote work area is about to be deleted; a local job folder is
+        # not covered by the remote cleanup, so remove it here.
+        if [ "${DIST_NODE_TRANSPORT[$node]}" == "local" ]; then
+            rm -rf "$root"
+        fi
+    done
+}
+
+
+# --------------------------------------------------
+# Where is a running case?  (for "allParametric -c <case>")
+#
+# One small file per running case, parametricSuite/running/<tag>.<case>, tells
+# the master's -c command which node and folder to read the live log from.
+# --------------------------------------------------
+distributed_register_job() {
+    local tag=$1 caseName=$2 node=$3 jobRoot=$4
+
+    mkdir -p "$SUITE_ROOT/running" 2>/dev/null || return 0
+    {
+        printf 'LOC_NODE=%q\n' "$node"
+        printf 'LOC_TRANSPORT=%q\n' "${DIST_NODE_TRANSPORT[$node]}"
+        printf 'LOC_RUNTIME=%q\n' "${DIST_RUNTIME:-openfoam}"
+        printf 'LOC_ROOT=%q\n' "$jobRoot"
+    } > "$SUITE_ROOT/running/$tag.$caseName"
+}
+
+distributed_unregister_job() {
+    rm -f "$SUITE_ROOT/running/$1.$2" 2>/dev/null
 }

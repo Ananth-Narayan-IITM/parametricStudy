@@ -80,29 +80,35 @@ parametricStudy/
 ```bash
 cd "$FOAM_SRC/solutionMonitoring/parametricStudy"
 
-# Run with automatic backup of previous results
-./allParametric testCase/openfoam
+# Install once: adds the engine to PATH and enables tab completion
+./allParametric -e                  # writes ~/.bashrc; then: source ~/.bashrc
+source ./allParametric -e           # alternative: updates the current shell directly
 
-# Or run from inside the case directory
-cd testCase/openfoam
-../allParametric --delete
-
-# Or add the engine to PATH automatically
-./allParametric --export
-source ~/.bashrc
+# Run (the case directory is optional when you are inside it)
 cd /path/to/case
-allParametric --delete
+allParametric -d                    # delete old results, then run
+allParametric                       # default: back up old results, then run
+allParametric -a                    # keep old results, add new case numbers
 
-# Explicit modes
-./allParametric testCase/openfoam --backup
-./allParametric testCase/openfoam --delete
-./allParametric testCase/openfoam --append
+# The three commands you will use most
+allParametric -m                    # metadata: settings, tag comments, case groups
+allParametric -r -n                 # what would a resume do?   (-r -y does it)
+allParametric -t coarse -n          # what would deleting a tag remove? (-y does it)
 ```
 
-Destructive commands such as `--delete`, `--delete-cases`, `--merge-tags`, and
-`--clean` ask a simple arithmetic question before removing anything.  An empty
-or wrong answer cancels the operation.  Use `--yes` to skip the question in
-non-interactive scripts.
+Destructive commands (`-d`, `-D`, `-t`, `-N`, `-M`, `-x`) ask you to type what is
+being removed (or answer a small sum) before removing anything.  Enter or a wrong
+answer cancels.
+Use `-y` to skip the question in scripts; without a terminal `-y` is required.
+Use `-n` (dry run) first when you are unsure: it prints exactly what would
+change and touches nothing.
+
+`./allParametric -e` writes a managed block into `~/.bashrc` (PATH and
+completion, safe to repeat) and tells you to run `source ~/.bashrc` for the
+current terminal; every new terminal loads it by itself.  `source
+./allParametric -e` does both at once but only for the **current** terminal.
+Only `-e`, `-h` and `-V` can be sourced; anything else is refused without closing
+your shell.
 
 `testCase/openfoam` includes a tagged example under `testCase/openfoam/tags` (`coarse` and `fine`)
 and has `tag true` in its main `system/paramDict`.  To run it as the
@@ -549,7 +555,7 @@ Failed cases use the same layout with the failure reason:
 4. Inspect progress and the per-tag case list:
 
    ```bash
-   allParametric --suite-status
+   allParametric --status
    ```
 
 5. Collect results in the main folders, if wanted:
@@ -595,106 +601,117 @@ highest existing number across all tags and merged main cases + 1
 ```
 
 Deleting the highest case makes that number available again. Deleting an
-intermediate case leaves the next number unchanged. `--reset-sequence` is the
-explicit form of this default behaviour.
+intermediate case leaves the next number unchanged.  The number is recomputed
+from the results on disk for every command, so nothing has to be "reset";
+`-l` shows the next case.  (`--reset-sequence` is kept only to print that
+notice.)
 
 ### Suite commands
 
 ```bash
-allParametric --append --tag coarse
-allParametric --delete-cases h0R20v4 h0R20v7
-allParametric --delete-cases h0R20v4 h0R20v7 --dry-run
-allParametric --reset-sequence
-allParametric --case coarse/h0R20v4
-allParametric --rerun coarse/h0R20v4
-allParametric --suite-status
-allParametric --merge-tags
+allParametric -a -T coarse                # add a new batch to one tag
+allParametric -D h0R20v4 h0R20v7 -n       # preview deleting two cases
+allParametric -c coarse/h0R20v4           # inspect a case
+allParametric -R coarse/h0R20v4           # rerun a case from the base case
+allParametric -l                          # status table and next case number
+allParametric -m                          # metadata with comments
+allParametric -M                          # merge tag results into the main tree
 ```
 
-`--delete-cases` removes the selected archives, matrix rows and table rows; it
-rebuilds each affected tag’s `paramTable.csv` and updates the suite index and
-summary. Before deleting, it prints the affected case, tag, `runTag`,
-`runComment`, and `authorNote`, then asks a simple arithmetic question.  An
-empty or wrong answer cancels the deletion; `--yes` skips the question.  A suite
-lock prevents concurrent append/delete operations.
+`-D` (`--delete-cases`) removes the selected archives, matrix rows and table
+rows; it rebuilds each affected tag's `paramTable.csv` and updates the suite
+index and summary.  Before deleting it prints the affected case, tag, `runTag`,
+`runComment`, and `authorNote`, then asks the safety question.  **No backup is
+made**; the deleted cases, with their comments, are listed in
+`parametricHistory.txt`.  A suite lock prevents concurrent suite operations.
 
 #### Deleting tags
 
-`--delete-tags` removes one or more tags from the suite and deletes their
+`-t` (`--delete-tags`) removes one or more tags from the suite and deletes their
 results, including their rows and archives in the merged main tree.  The tag
-directories are kept by default so the configuration is not lost; add
-`--remove-tag-dirs` to delete them too.
+directories are kept by default so the configuration is not lost; add `--purge`
+to delete them too.
 
 ```bash
-allParametric --delete-tags coarse fine --dry-run
-allParametric --delete-tags coarse fine --yes
+allParametric -t coarse fine -n          # preview
+allParametric -t coarse fine -y          # delete
+allParametric -t fine --purge -y         # delete and remove tags/fine itself
 ```
 
-The command updates `tagCases`, `caseIndex.csv`, `cases.csv`, `summary.csv`,
-`sequence`, and `deletedCases.csv`, and writes a history entry.  It refuses to
-delete every tag; use `--clean --yes` for that.
+- **No backup is created.**  The data is gone; the history keeps the tag, its
+  case range and its `runTag`/`runComment`/`authorNote`.
+- The **last tag can be deleted too**.  `tagCases` becomes `()`; add tags back
+  (or new tag folders) before the next run.
+- `tagCases` is rewritten in place.  Single-line and multi-line lists work and
+  the comments around the entry are kept.
+- `system/tagNodes.conf` is **positional** (line N belongs to the Nth tag).  The
+  lines of the deleted tags are removed too, so the remaining tags keep their
+  nodes.  The history records this.
+- A tag folder that is no longer in `tagCases` (deleted earlier without
+  `--purge`) can still be removed with `-t <tag> --purge`.
+- Remote copies of the tag base case on the nodes are removed as well.
+- One damaged tag does not block deleting a healthy one.
+
+The command updates `caseIndex.csv`, `cases.csv`, `summary.csv`, `sequence` and
+`deletedCases.csv`, and writes one history entry.
 
 #### Renumbering cases
 
-`--renumber-cases START-END` deletes the selected tags and compacts the
-remaining cases into a new global sequence.  The new sequence starts at 1 by
-default; use `--start N` to choose another start.  If `--start` is omitted in an
-interactive shell, the command asks for it and defaults to 1.
+`-N START-END` (`--renumber`) keeps the cases in the range, deletes the tags that
+hold no kept case (or the ones named with `-t`), and numbers the kept cases
+consecutively from 1 (`-S N` changes the first number).
 
 ```bash
 # Keep cases 81-100, delete tags coarse and fine, renumber 81->1, 82->2, ...
-allParametric --renumber-cases 81-100 --delete-tags coarse fine --dry-run
-allParametric --renumber-cases 81-100 --delete-tags coarse fine --yes
+allParametric -N 81-100 -t coarse fine -n
+allParametric -N 81-100 -t coarse fine -y
 
 # Start the new sequence at 10 instead of 1
-allParametric --renumber-cases 81-100 --delete-tags coarse fine --start 10 --yes
+allParametric -N 81-100 -t coarse fine -S 10 -y
 ```
 
-If `--delete-tags` is omitted, the command infers the tags that contain no
-cases in the keep range.  A tag that contains both kept and deleted cases is
-refused unless `--force` is given.  The command:
+If `-t` is omitted, the tags that contain no case in the keep range are deleted;
+the plan lists them first and the safety question covers them.  A tag that holds
+kept cases is refused unless `-f` (`--force`) is given.  The command:
 
 - refuses to run while a case is `RUNNING` or `QUEUED`;
-- creates a `[backup-renumber-<timestamp>]` metadata backup;
-- removes the selected tags from `tagCases` and deletes their results;
-- renames archives, status files, work directories, and case-specific logs;
-- updates `caseMatrix.csv`, `paramTable.csv`, and `jobId` metadata;
-- rebuilds `caseIndex.csv`, `cases.csv`, `summary.csv`, `sequence`, and tag
+- **creates no backup**; every `old -> new` name, the deleted tags and their
+  comments are written to `parametricHistory.txt`;
+- renames archives, status files, work directories, case-specific logs and
+  `<case>_mesh.txt`;
+- updates `caseMatrix.csv`, `paramTable.csv` and `jobId` metadata;
+- rebuilds `caseIndex.csv`, `cases.csv`, `summary.csv`, `sequence` and the tag
   status files;
-- writes the old-to-new mapping to the history and to the backup.
-
-The keep range must be the tail of the existing sequence (for example 81-100)
-so the new numbers are free after the selected tags are deleted.  The command
-checks for collisions and aborts if a target case already exists.
+- renames in two phases (old -> temporary -> new), so overlapping ranges such as
+  `c1..c8 -> c3..c10` work, and undoes everything already renamed if a step
+  fails;
+- refuses a new name that already exists in **any** tag.
 
 #### Renumbering by tag
 
 `--renumber-tags <tag...>` renumbers the cases of the selected tags without
-deleting any tag.  The new sequence starts at 1 by default; use `--start N` or
-answer the interactive prompt.
+deleting anything.  The first number is 1 by default; `-S N` changes it.
 
 ```bash
-# Renumber tagName1 cases starting at 10
-allParametric --renumber-tags tagName1 --start 10 --dry-run
-allParametric --renumber-tags tagName1 --start 10 --yes
+allParametric --renumber-tags tagName1 -S 10 -n
+allParametric --renumber-tags tagName1 -S 10 -y
 
-# Renumber several tags in one command; the sequence continues across tags
-allParametric --renumber-tags tagName1 tagName2 --start 10 --yes
+# several tags in one command: the numbering continues from tag to tag
+allParametric --renumber-tags tagName1 tagName2 -S 10 -y
 ```
 
-Case names are global across the suite, so when several tags are given in one
-command the numbering continues from one tag to the next.  To give each tag its
-own start number, run the command once per tag with a different `--start` value:
+Case names are global across the suite, so a tag cannot be numbered into the
+range of another tag; the command stops and asks for a different `-S`.  To give
+each tag its own start, run it once per tag:
 
 ```bash
-allParametric --renumber-tags tagName1 --start 10 --yes
-allParametric --renumber-tags tagName2 --start 100 --yes
+allParametric --renumber-tags tagName1 -S 10 -y
+allParametric --renumber-tags tagName2 -S 100 -y
 ```
 
-The command updates the same files as `--renumber-cases`: archives, status
-files, work directories, case-specific logs, `caseMatrix.csv`, `paramTable.csv`,
-`jobId`, `caseIndex.csv`, `cases.csv`, `summary.csv`, `sequence`, and tag status
-files.  It creates a metadata backup and writes the mapping to history.
+The files updated are the same as for `-N`.  Cases that already have the target
+number are reported as `(unchanged)`; if nothing changes the command says so and
+writes no history entry.
 
 `parametricSuite` is coordination/reporting only:
 
@@ -736,7 +753,7 @@ removed.
 
 Appending also updates `parametricSuite/caseIndex.csv`, `cases.csv`, and
 `summary.csv` with both the already-merged cases and the new cases.  The
-`parametricSuite/` folder is kept after a merge so `--suite-status` can report
+`parametricSuite/` folder is kept after a merge so `--status` can report
 the complete suite; whole-suite cleanup removes it once there are no cases left.
 Empty generated folders such as an empty `parametricLogs/` are removed after a
 merge.
@@ -1184,11 +1201,21 @@ top.  The file is created on the first change and is not removed by `--delete`,
 Each entry records:
 
 - the date and time in the configured `logTimeZone`;
+- who ran it (`By: user@host`) and the **command line as typed**;
 - the action (run, append, delete, clean, merge, rerun, renumber, or case
   deletion);
 - the tag names and case names involved;
 - the main `runTag`, `runComment`, and `authorNote`;
-- what was removed, backed up, finalized, or merged.
+- what was removed, backed up, finalized, or merged;
+- for a renumbering, every `old -> new` case name, and for a deletion the cases
+  or tags with their `runTag`, `runComment` and `authorNote`;
+- for a run or resume, the cases per tag, the per-tag results, the failed cases
+  with their reason, and the elapsed time;
+- for a stop, which cases finished, were stopped or never started, and where the
+  partial files were recovered to.
+
+`allParametric -H [N]` prints the newest N entries.  Read-only commands, dry
+runs and refused or cancelled deletions are not recorded.
 
 Example:
 
@@ -1387,43 +1414,41 @@ allParametric --append
 
 ### Command-line options
 
-```bash
-allParametric --help
-allParametric --delete       # or -d; asks before deleting previous results
-allParametric --append       # or -a
-allParametric --backup       # or -b
-allParametric --rerun <case...>   # or -r
-allParametric --case <caseName>    # or -c
-allParametric --metadata        # main details and All tags table
-allParametric --run-info        # alias for --metadata
-allParametric --append --tag <tag...>   # limit a tagged run to one or more tags
-allParametric --append --tags <tag...>  # same as --tag
-allParametric --delete-cases <case...>  # or -D; asks before removing cases
-allParametric --delete-cases <case...> --dry-run
-allParametric --delete-tags <tag...>    # remove tags and their results
-allParametric --delete-tags <tag...> --dry-run
-allParametric --renumber-cases <start>-<end> [--delete-tags <tag...>]
-allParametric --renumber-cases <start>-<end> --delete-tags <tag...> --dry-run
-allParametric --renumber-tags <tag...> [--start <n>]
-allParametric --renumber-tags <tag...> --start <n> --dry-run
-allParametric --start <n>               # start numbering (default 1)
-allParametric --force                   # allow deleting a tag with kept cases
-allParametric --remove-tag-dirs         # also remove tag directories
-allParametric --reset-sequence  # or -R; default highest+1 behaviour
-allParametric --suite-status    # tag status, suite summary, and cases
-allParametric --merge-tags      # collect tag results; asks before cleanup
-allParametric --clean           # or -x; asks before deleting generated results
-allParametric --clean --yes     # non-interactive whole-suite cleanup
-allParametric --yes             # skip deletion safety questions
-allParametric --tag <tag...> --clean --yes  # clean selected tags
-allParametric --save-on-failure  # or -s; write partial results automatically
-allParametric --export       # add this directory to PATH
+```text
+allParametric [caseDir] [options]       -h lists everything; short forms in brackets
 
-./copyToNodes [caseDir]      # sync engine/templates to nodes.conf or legacy list
-./testMultiNode --nodes-file <file>  # verify multi-node execution
+Run modes        -b --backup (default)   -d --delete   -a --append
+                 -T --tag T...  -s --save-on-failure
+Look             -m --metadata   -l --status   -c --case NAME   -H --history [N]
+Finish           -r --resume     -R --rerun C...
+Edit cases       -D --delete-cases C...
+Edit tags        -t --delete-tags T...   -N --renumber A-B   --renumber-tags T...
+                 -S --start N   -f --force   --purge   -M --merge-tags
+Clean            -x --clean
+Safety           -n --dry-run   -y --yes
+Setup            -e --export   --completion   -V --version   -h --help
 ```
 
+Memory aid: lower-case letters are the everyday commands (`m`etadata, `l`ist
+status, `r`esume, `t`ags, `x` clean); capital letters act on named things
+(`R`erun, `D`elete cases, `N`umber, `T`ag filter, `S`tart, `M`erge).  Short
+flags can be bundled (`-yn`) and `--name=value` works.  A flag in the middle of
+a list does not end it (`-t a -n b` deletes `a` and `b`).
+
+Old names still work: `--rerun-unfinished`, `--suite-status`, `--run-info`,
+`--tags`, `--renumber-cases`, `--remove-tag-dirs`.
+
+Combinations are checked before anything runs: two commands together
+(`-x -m`), a run mode with a command (`-a -x`), `-d` with `-a`, or a modifier the
+command does not use (`-S` with `-x`, `-n` with `-m`) are rejected with a message.
+`-N` with `-t` is the one allowed pair.  Section 13 has the full table.
+
 ### Inspect a case
+
+For a case that is **running on another node** (distributed run), `-c` from the
+main directory shows the details (node, started, elapsed, comment, parameters)
+and the node's live log over ssh (last 20 lines, followed; Ctrl-C stops).  Without
+a terminal it prints the last 20 lines.
 
 ```bash
 allParametric --case h0R20v8
@@ -1436,9 +1461,9 @@ they are available.  To print the metadata for the whole study without opening
 a case, use:
 
 ```bash
-allParametric --metadata
+allParametric -m
 # or
-allParametric --run-info
+allParametric --metadata
 ```
 
 In a tagged suite this prints:
@@ -1451,8 +1476,23 @@ In a tagged suite this prints:
   counts, status, and the tag's `runTag`, `runComment`, and `authorNote`, with
   long details wrapped inside the table.
 
-The report stops after the **All tags** table; individual per-tag detail
-sections are not printed.  The same metadata block is printed at the end of
+`-m` prints compact tables: a two-column settings block, one row per tag (cases,
+done, fail, status, run tag, comment, note) and one row per **case group**.  Long
+comments wrap inside their column instead of being cut.  Cases in a group share
+the same tag, run tag, comment and note:
+
+```text
+  Cases   Tag    State    Run tag       Comment        Note
+  ------- ------ -------- ------------- -------------- ----------
+  c1-4    alpha  DONE 4   runtag-alpha  comment-alpha  note-alpha
+  c5-6 *  beta   DONE 2   runtag-beta   first batch    note-beta
+  * the case ran with metadata that differs from the tag's current paramDict
+```
+
+The comment of a case is the one it ran with (read from the archived case), so
+a change of `runComment` in a tag's `paramDict` between batches is visible and
+flagged.  The command is read-only: it takes no lock, touches no file and writes
+no history entry.  The report stops after the **Case groups** section.  The same metadata block is printed at the end of
 every suite run.  Missing tag directories or `system/paramDict` files are shown
 in the table instead of aborting the report, so you can still inspect every tag
 under `tags/`.  Use this view to decide which tags or cases to delete, clean,
@@ -1529,8 +1569,9 @@ Both cleanup scopes print the main and per-tag `runTag`, `runComment`, and
 `authorNote` before asking the safety question, so a destructive command shows
 which study it is about to remove.  `--yes` skips the question.
 
-`--suite-status` needs `parametricSuite/` while results exist. It is recreated
-automatically by the next suite run after cleanup.
+`-l` (`--status`) reads the results on disk and works at any time; the
+`parametricSuite/` index files it also uses are recreated by the next suite
+run after a cleanup.  `-x -n` prints what a cleanup would remove.
 
 This works for running and finished cases and shows:
 
@@ -1576,64 +1617,67 @@ For existing studies without `caseMatrix.csv`, the engine tries to create it fro
 `paramTable.csv`. This works when every parameter name appears as a column in the
 old table.
 
-### Rerun only unfinished cases
+### Resume: finish only what is unfinished
 
-After an interruption, a master crash, or a node loss, use:
+After an interruption (Ctrl-C), a master crash, a node loss or failed cases:
 
 ```bash
 cd /path/to/case
 
-allParametric --rerun-unfinished --dry-run   # show the plan only
-allParametric --rerun-unfinished --yes       # rerun the listed cases
-# alias
-allParametric --resume --yes
+allParametric -r -n          # show the plan only (--resume --dry-run)
+allParametric -r -y          # do it
+allParametric -r -T coarse   # only one tag
 ```
 
-A case is considered **complete** only when all three are true:
+A case is **complete** when its status is `DONE`, its archive exists (in the tag
+or in the merged main tree) and its row exists in the tag or merged
+`paramTable.csv`.  The plan table gives every other case one of three actions:
 
-1. its status is `DONE`;
-2. its archive exists (`tags/<tag>/parametricStudy/<case>` or the merged
-   `parametricStudy/<case>`);
-3. its row exists in the tag or merged `paramTable.csv`.
+| Action | When | What happens |
+|---|---|---|
+| `rerun` | `FAILED`, stale `RUNNING`, `QUEUED`, no archive | restarted from the base case through the normal scheduler |
+| `finalize` | `DONE` with an archive, only the tag database is missing | **not rerun**; the tag database is written |
+| `blocked` | the case matrix is missing | skipped and reported; restore the matrix from a backup |
 
-Everything else is rerun: `FAILED`, `RUNNING` (stale after a master crash),
-`QUEUED`, and `DONE` cases whose archive or table row is missing.
+`finalize` is the common result when one case of a tag failed: the other cases of
+the tag finished but the tag was never written.  Older versions reran them.
 
-The plan prints one row per unfinished case with `State`, `Archive`, `Row`, and
-`Matrix`.  `Matrix` shows where the parameter values come from:
-
-- `yes` — the tag `caseMatrix.csv` exists;
-- `seed` — it can be rebuilt from the merged matrix and archive;
-- `no` — the matrix is missing.  Those cases are skipped and reported, because
-  rerunning them could assign the wrong parameters.  Restore the matrix from a
-  backup.
-
-Notes:
-
-- Reruns reuse the **same case names and numbers**; nothing is renumbered.
-- `--tag <name>` limits the scan to one tag; `--dry-run` and `--yes` work as
-  usual.
-- The unfinished cases are placed in a **resume queue** and run through the
-  normal scheduler: local parallel execution, or distributed execution with the
-  configured nodes, per-tag `processors`, tag affinity, load guard, and
-  `maxConcurrentCases`.  Only the unfinished cases are queued; completed cases
-  keep their archives, tables, and statuses.
-- The resume run gets a new `suiteId` in the metadata; case names and numbers
-  are unchanged.
-- After the queue, the affected tags are finalized, the summary and `cases.csv`
-  are rebuilt, and `tagMerge` runs if enabled.
-- `--rerun-unfinished` requires `tag=true`; use `--rerun <case...>` for a
-  non-tagged study.  The explicit `--rerun` command still runs cases through the
-  tag engine; `--rerun-unfinished` uses the normal suite scheduler.
-- Do **not** use `-d`, `--append`, or `-x` before recovery.  `-d` deletes results
-  and status, `--append` creates new case numbers, and `-x` removes the state.
-- If the master was killed, stop any orphaned worker processes/containers before
-  rerunning, otherwise the old and new workers may both write the same case.
-- A `DONE` case with an archive but no table row was completed after a master
-  crash but never recorded; it is rerun for consistency.  For very long cases,
-  recover the archive/row manually if you want to avoid the duplicate work.
-- Reruns always start from time `0`.  OpenFOAM's `latestTime` resume remains a
+- The same case names and numbers are used; the parameter values come from the
+  tag's `caseMatrix.csv` (so edit the matrix, not the `paramDict`, to change the
+  values of a failed case).
+- Old files of a case that is rerun (archive, workspace, status, logs) are
+  removed first, so old and new results cannot mix.
+- Every finished case is reported (`Completed tag/case ... on node`); the
+  summary and `cases.csv` are rebuilt, and `tagMerge` runs if enabled.
+- `-s` writes the partial database of a tag that still has failing cases.
+- For a plain (untagged) study `-r` works too: it reruns the cases that lack a
+  `DONE` row and finalizes the finished ones.
+- Do **not** use `-d`, `-a` or `-x` to recover: `-d` deletes the results, `-a`
+  creates new numbers, `-x` removes the state.
+- If the master was killed (not stopped with Ctrl-C), stop orphaned worker
+  processes/containers before resuming.
+- Reruns always start from time `0`.  OpenFOAM's `latestTime` restart remains a
   manual procedure.
+
+### Stopping a run and recovering files from the nodes
+
+`Ctrl-C` (or `SIGTERM`) ends the run with exit status `130` and:
+
+1. stops the local workers and, on every node, the jobs (containers for
+   `workerRuntime container`);
+2. **copies the partial files of every running case back to the master**, into
+   `tags/<tag>/parametricWork/<case>/` (time directories, `processor*`, logs) and
+   the logs into `tags/<tag>/parametricLogs/`, the same place a locally stopped
+   case leaves its files; a case that finished a moment earlier is pulled
+   normally;
+3. only then removes the work areas on the nodes;
+4. marks the stopped cases `FAILED` with the reason
+   `interrupted by user; partial files in tags/<tag>/parametricWork/<case>`;
+5. writes a history entry (finished, stopped, never started, recovered paths).
+
+Press Ctrl-C again to skip a slow recovery.  Failed (not stopped) remote cases
+are archived on the master too, so their output can be inspected exactly as for a
+local failure.  Continue with `allParametric -r`.
 
 ---
 
@@ -1817,7 +1861,7 @@ Test the merge, status, and cleanup paths:
 ```bash
 ./allParametric /tmp/opencode/testCase-run --merge-tags
 cat /tmp/opencode/testCase-run/paramDatabase/paramTable.csv
-./allParametric /tmp/opencode/testCase-run --suite-status
+./allParametric /tmp/opencode/testCase-run --status
 ./allParametric /tmp/opencode/testCase-run --clean --yes
 ```
 
@@ -1960,7 +2004,7 @@ and uncomment the `taylor ...` line.  The remote host must have Docker, the
   tree after a merge, so the tag result folders do not need to be kept.
 - `--clean --yes` removes merged main results and all tag results.  Add
   `--tag <name>` to clean only one tag and its main rows.
-- `--suite-status` reads `parametricSuite/`; that folder is removed by cleanup
+- `--status` reads the results on disk; `parametricSuite/` is removed by cleanup
   only when no cases remain and is recreated by the next suite run.
 
 ---
@@ -3184,21 +3228,21 @@ Suite and configuration:
 `Ctrl-C` (or `SIGTERM`) now:
 
 - stops local worker process trees, including Python and MPI children
-- stops remote worker containers
-- removes the remote `.parametricWork` tree on each slave
-- kills remote host worker processes for `workerRuntime openfoam`
+- stops the jobs on every node and remote worker containers
+- **recovers the partial case files from every node into
+  `tags/<tag>/parametricWork/<case>/` before anything is deleted**
+- then removes the remote `.parametricWork` tree on each slave
 - does not finalize or merge partial results
-- keeps the local `parametricSuite/jobs` directories for inspection
+- marks the stopped cases `FAILED (interrupted by user)`
 
-After an interrupted run, remove local remnants with the normal cleanup:
+Continue with `allParametric -r` (preview with `-r -n`).  To remove everything
+instead, use the normal cleanup:
 
 ```bash
-allParametric -x --yes
+allParametric -x -y
 ```
 
-`-x` also deletes results, so run it only when you do not need the output.  To
-clear only remote temp, start any `-d` run (it removes stale remote temp before
-syncing), or use section 12.8.
+`-x` also deletes results, so run it only when you do not need the output.
 
 ### 12.11 Copy-paste diagnostics
 
@@ -3296,178 +3340,178 @@ directory is used.
 allParametric [caseDir] [command or option ...]
 ```
 
-Options are order-independent.  `--rerun` collects case names until the next
-option, so put the case list last or quote it.
+Options may be given in any order.  Single-letter flags can be bundled
+(`-yn`), `--name=value` works, and a list option (`-t`, `-R`, `-D`, `-T`,
+`--renumber-tags`) takes words until the next option.  A flag inside a list does
+not end it; a value option (`-S 3`, `-c NAME`, `-N A-B`) does.  A word that is a
+directory containing `system/paramDict` is taken as the case directory even
+after a list.
 
-### 13.1 Run modes
+### 13.1 Option table
 
-| Option | Meaning | Effect on existing results |
+| Short | Long | Meaning |
 |---|---|---|
-| `-b`, `--backup` | Default. Back up previous results, then run | moves `parametricStudy`, `paramDatabase`, `coreScalingLogs` to `[backupN]…` |
-| `-d`, `--delete` | Delete previous results, then run; asks for confirmation | removes main and tag results, databases, status, and renumbers from 1 |
-| `-a`, `--append` | Continue numbering after the highest existing case | keeps old results; creates new case numbers for the current parameter lists |
+| `-m` | `--metadata` | Settings, tag comments, case groups, status (read-only) |
+| `-l` | `--status` | Tag status table and next case number (read-only) |
+| `-r` | `--resume` | Rerun or finalize every unfinished case |
+| `-R C...` | `--rerun` | Rerun named cases from the base case (`case` or `tag/case`) |
+| `-c NAME` | `--case` | Show one case; follows the live log while running |
+| `-D C...` | `--delete-cases` | Delete cases, logs and database rows |
+| `-t T...` | `--delete-tags` | Delete tags and all of their results |
+| `-N A-B` | `--renumber` | Keep cases A..B, drop other tags, renumber from 1 |
+|  | `--renumber-tags T...` | Renumber the cases of tags, in the order given |
+| `-S N` | `--start` | First number for renumbering (default 1) |
+| `-f` | `--force` | With `-N`: delete a tag even if it holds kept cases |
+|  | `--purge` | With `-t`: also remove the tag directory |
+| `-M` | `--merge-tags` | Copy tag results into the main result tree |
+| `-x` | `--clean` | Remove generated results |
+| `-b` | `--backup` | Run mode (default): back up previous results |
+| `-d` | `--delete` | Run mode: delete previous results first |
+| `-a` | `--append` | Run mode: keep results, add new case numbers |
+| `-T T...` | `--tag` | Limit a run, `-x`, `-r` or `-M` to these tags |
+| `-s` | `--save-on-failure` | Write partial results after a failure without asking |
+| `-n` | `--dry-run` | Show the plan; change nothing |
+| `-y` | `--yes` | Skip safety questions (required without a terminal) |
+| `-e` | `--export` | Add the engine to PATH and enable tab completion |
+| `-H [N]` | `--history` | Show the newest N history entries (default 10) |
+| `-V` | `--version` | Version |
+| `-h` | `--help` | Help |
+|  | `--completion` | Print the bash completion script |
 
-`--append` is for adding a **new batch** of parameter combinations.  It is not a
-resume mechanism: it creates new case numbers instead of rerunning unfinished
-ones.
+Removed or renamed (old spellings keep working unless noted):
 
-### 13.2 Case commands
-
-| Option | Meaning | Tagged suite |
+| Old | Now | Why |
 |---|---|---|
-| `-r`, `--rerun <case...>` | Rerun named cases from the base case | yes; resolves `tag/case` or a unique case name |
-| `--rerun-unfinished`, `--resume` | Rerun every case that is not `DONE` + archived + tabled | yes; requires `tag=true` |
-| `-c`, `--case <caseName>` | Show archived/run details; follows the live log while running | yes |
-| `-D`, `--delete-cases <case...>` | Delete selected cases and rebuild the databases; asks for confirmation | yes |
-| `-R`, `--reset-sequence` | Recompute the next case number from existing results | yes |
-| `--dry-run` | Show the plan for `--delete-cases` or `--rerun-unfinished` | yes |
+| `-r <cases>` (rerun) | `-R <cases>`; `-r` is `--resume` | resume is used far more often than rerun |
+| `-R` (reset-sequence) | removed | the next number is recomputed from disk on every command; `--reset-sequence` prints a notice and `-l` shows the next case |
+| `--suite-status` | `--status`, `-l` | shorter |
+| `--rerun-unfinished` | `--resume`, `-r` | shorter |
+| `--run-info` | `--metadata`, `-m` | duplicate of `--metadata` |
+| `--tags` | `--tag`, `-T` | duplicate |
+| `--renumber-cases` | `--renumber`, `-N` | shorter |
+| `--remove-tag-dirs` | `--purge` | shorter |
+| bare word `rerun` | removed | collided with a case directory named `rerun`; use `-R` |
 
-#### `--rerun-unfinished` / `--resume`
+### 13.2 Which options combine
 
-This is the recovery command after a cancellation, a master crash, or a node
-loss:
+| Command | Needs | Valid modifiers |
+|---|---|---|
+| run (no command) | | `-a -b -d` (one), `-T`, `-s`, `-y` |
+| `-m` `-l` `-c` `-H` `-V` `-h` | | `-y` only (read-only) |
+| `-r` | | `-T`, `-n`, `-s`, `-y` |
+| `-R C...` | at least one case | `-n`, `-s`, `-y` |
+| `-D C...` | at least one case | `-n`, `-y` |
+| `-t T...` | at least one tag | `--purge`, `-n`, `-y` |
+| `-N A-B` | range, start <= end | `-t T...`, `-S`, `-f`, `--purge`, `-n`, `-y` |
+| `--renumber-tags T...` | at least one tag | `-S`, `-n`, `-y` |
+| `-M` | | `-T`, `-y` |
+| `-x` | | `-T`, `-n`, `-y` |
+| `-e` `--completion` | | none |
 
-```bash
-allParametric --rerun-unfinished --dry-run
-allParametric --rerun-unfinished --yes
-allParametric --resume --yes
-allParametric --rerun-unfinished --tag coarse --yes
-```
+Anything else is rejected before any file is read: two commands (`-x -m`), a run
+mode next to a command (`-a -x`), two run modes (`-a -d`), a modifier the command
+does not use (`-S` with `-x`, `-n` with `-m`, `-T` with `-t`), a missing value
+(`-S`, `-c`, `-N`), a bad range or start number, an unknown option.  The case
+directory must exist, contain `system/paramDict` and contain no space (OpenFOAM
+tools cannot read such paths).
 
-A case is considered complete only when:
+### 13.3 Safety
 
-1. status is `DONE`;
-2. its archive exists in the tag or merged result tree;
-3. its row exists in the tag or merged `paramTable.csv`.
-
-Everything else is queued again: `FAILED`, stale `RUNNING`, `QUEUED`, and
-`DONE` cases with a missing archive or table row.
-
-The command:
-
-- reads the parameter values from each tag's `caseMatrix.csv`;
-- preserves case names and numbers (only `suiteId` metadata changes);
-- runs the queue through the **normal scheduler** (local parallel or
-  distributed, with per-tag `processors`, tag affinity, load guard, and
-  `maxConcurrentCases`);
-- resets only the selected cases to `QUEUED`;
-- finalizes affected tags, rebuilds `summary.csv`/`cases.csv`, and merges tags
-  when `tagMerge` is enabled;
-- reports `Matrix no` and skips cases when the matrix is missing, rather than
-  rerunning them with wrong parameters.
-
-`--dry-run` exits before changing any status.  `--tag`/`--tags` limit the scan.
-
-Do not use `-d`, `--append`, or `-x` to recover: `-d` deletes results and
-status, `--append` creates new numbers, and `-x` removes the state.
-
-### 13.3 Tagged suite options
-
-These require `tag true;` in the main `system/paramDict`.
-
-| Option | Meaning |
-|---|---|
-| `--tag <tag...>` | Limit run/append/merge/clean/rerun-unfinished to one or more tags |
-| `--tags <tag...>` | Same as `--tag` |
-| `--delete-tags <tag...>` | Remove tags from `tagCases` and delete their results |
-| `--renumber-cases <start>-<end>` | Delete selected tags and compact the remaining cases |
-| `--renumber-tags <tag...>` | Renumber the cases of the selected tags |
-| `--start <n>` | Start numbering at n (default 1) |
-| `--force` | Allow deleting a tag that contains kept cases |
-| `--remove-tag-dirs` | Also remove the tag directories |
-| `--suite-status` | Print tag status, suite summary, and the case index |
-| `--merge-tags` | Copy tag results into the main result tree and databases; asks before removing tag result folders |
-
-### 13.4 Cleanup and safety
-
-| Option | Meaning |
-|---|---|
-| `-x`, `--clean` | Remove generated results.  In a suite it asks for whole-suite or per-tag scope; `--yes` chooses whole-suite |
-| `-y`, `--yes` | Skip deletion safety questions and the `--rerun-unfinished` prompt; with `--clean` choose whole-suite cleanup |
-| `-s`, `--save-on-failure` | Write partial databases and remove work directories after failures |
-| `-e`, `--export` | Add this `parametricStudy` directory to `PATH` in `~/.bashrc` |
-| `-h`, `--help` | Show the help text |
-
-#### Deletion safety
-
-Every command that removes data asks a simple arithmetic question.  The
-operation is chosen at random from addition, subtraction, multiplication, and
-division, for example:
+Every command that removes data asks for a confirmation that makes you look at
+what is lost:
 
 ```text
-  Delete previous results (parametricStudy, paramDatabase, coreScalingLogs, and backups)?
-  Safety check: what is 7 + 4?
-
-  Delete these cases, their logs, and update their databases?
-  Safety check: what is 36 / 6?
-
-  Clean these tags, their merged main cases, and generated work/log/status folders?
-  Safety check: what is 9 * 4?
+   CONFIRM  Delete these tags and all of their results (no backup is made)?
+  This cannot be undone.  Press Enter alone to cancel.
+  To confirm, type  "beta gamma"  :
 ```
 
-Type the result to continue.  An empty answer, a wrong answer, or a
-non-interactive shell without `--yes` cancels the deletion.  This applies to
-`-d`, `--delete-cases`, `--merge-tags`, and `--clean`.  `--yes` skips the
-question for automation and is required when stdin is not a terminal.
+| Command | You type |
+|---|---|
+| `-t` | the tag names, as shown (case does not matter) |
+| `-D` | `delete N` (N = number of cases) |
+| `-x`, `-d` | the case folder name |
+| `-N`, `--renumber-tags`, `-M` | an arithmetic answer (`what is 7 + 4?`) |
 
-`--clean` removes results; it does not resume anything.  `-x --yes` is the
-whole-suite cleanup and also removes `parametricSuite/`.
+Enter alone, a wrong answer, or no terminal without `-y` cancels with exit
+status 1 and changes nothing.  `PARAMETRIC_CONFIRM=math` asks the arithmetic
+question for everything.  `-r` asks `[y/N]`.
 
-### 13.5 Which options apply where
+### 13.3a Colours
 
-| Option | Plain study | Tagged suite |
-|---|---|---|
-| `--backup`, `--delete`, `--append` | yes | yes |
-| `--rerun` | yes | yes |
-| `--rerun-unfinished` / `--resume` | no | yes |
-| `--case` | yes | yes |
-| `--delete-cases`, `--reset-sequence` | no | yes |
-| `--suite-status`, `--merge-tags` | no | yes |
-| `--tag`, `--tags` | no effect | yes |
-| `--clean`, `--yes`, `--save-on-failure` | yes | yes |
-| `--export`, `--help` | yes | yes |
+`[INFO]` cyan, `[ OK ]` green, `[WARN]` yellow, `[FAIL]` red; states (`DONE`
+`FAILED` `RUNNING` `QUEUED`) are coloured in every table.  Shades are chosen for
+the terminal background: `COLORFGBG` is read, `PARAMETRIC_THEME=light|dark`
+overrides it.  `NO_COLOR=1` or a pipe turns colours off; `PARAMETRIC_COLOR=always`
+forces them (for `less -R`).
+
+Deleting and renumbering create **no backups**.  `-b` is the only command that
+keeps old results (it moves them to `[backupN]` folders).  What happened is
+recorded in `parametricHistory.txt`.
+
+### 13.4 Setup
+
+| Command | Effect |
+|---|---|
+| `-e` | Writes a managed block (`# >>> allParametric >>>` ... `<<<`) into `~/.bashrc` (`~/.zshrc` for zsh: PATH only), replacing an older block or entry; prints the `source` line to run |
+| `source ./allParametric -e` | Same, and updates the current shell and loads completion at once |
+| `--completion` | Prints the completion script (`eval "$(allParametric --completion)"`) |
+
+Tab completion offers options, tag names (after `-t`, `-T`, `--renumber-tags`),
+case names (after `-R`, `-D`, `-c`) and case directories.
 
 ### 13.6 Common workflows
 
 First run:
 
 ```bash
-allParametric /path/to/case --delete
+allParametric /path/to/case -d
 ```
 
 Append a new parameter batch:
 
 ```bash
-allParametric /path/to/case --append
+allParametric /path/to/case -a
 ```
 
 Rerun one case after changing a script:
 
 ```bash
-allParametric /path/to/case --rerun h0R20v8
+allParametric /path/to/case -R h0R20v8
 ```
 
-Recover after a crash or a node loss:
+Recover after a stop, a crash or a node loss:
 
 ```bash
 cd /path/to/case
-allParametric --rerun-unfinished --dry-run
-allParametric --rerun-unfinished --yes
+allParametric -l              # how far did it get?
+allParametric -r -n           # what would be rerun / finalized?
+allParametric -r -y
+```
+
+Decide what to delete, then delete and renumber:
+
+```bash
+allParametric -m                           # comments of every tag and case group
+allParametric -t coarse -n                 # preview
+allParametric -t coarse -y                 # delete (no backup)
+allParametric --renumber-tags fine -S 1 -y # close the gap
+allParametric -H 3                         # what the history recorded
 ```
 
 Tagged suite:
 
 ```bash
-allParametric --tag coarse --delete
-allParametric --suite-status
-allParametric --merge-tags
+allParametric -T coarse -d
+allParametric -l
+allParametric -M
 ```
 
 Distributed:
 
 ```bash
 # system/paramDict: distributed true; nodesFile system/nodes.conf;
-allParametric /path/to/case --delete
+allParametric /path/to/case -d
 ```
 
 Container workers:
@@ -3475,13 +3519,13 @@ Container workers:
 ```bash
 # system/paramDict: workerRuntime container; containerAllmake true; ...
 # run from inside daFoamContainer
-allParametric /path/to/case --delete
+allParametric /path/to/case -d
 ```
 
 Clean:
 
 ```bash
-allParametric /path/to/case --clean --yes
+allParametric /path/to/case -x -y
 ```
 
 ### 13.7 ParamDict keys that change CLI behaviour
@@ -3513,9 +3557,9 @@ Detailed descriptions are in
 ### 13.9 Exit status
 
 - `0`: the requested operation completed; for a suite, every tag is `DONE`.
-- `1`: an error, a failed case, or a failed tag finalization.
-- An interrupted queue exits non-zero; the CLI wrapper reports `1` even though
-  the internal suite return is `130`.
+- `1`: an error, a refused or cancelled command, a failed case, or a failed tag
+  finalization.
+- `130`: the run or resume was stopped with Ctrl-C / SIGTERM.
 
-Use `--suite-status` to inspect the recorded state and `--case <name>` to inspect
-one case without rerunning anything.
+Use `-l` to inspect the recorded state and `-c <name>` to inspect one case
+without rerunning anything.

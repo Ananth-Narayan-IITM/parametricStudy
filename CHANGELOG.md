@@ -1,5 +1,100 @@
 # Changelog
 
+## 2026-12-13 — UX: colours, compact metadata, remote -c, type-to-confirm
+
+- Colours adapt to light/dark terminals (`COLORFGBG`, `PARAMETRIC_THEME`);
+  `[INFO] [ OK ] [WARN] [FAIL]` and every state word are coloured in all tables.
+- `--metadata` is compact: two-column settings, one row per tag and per case
+  group, wrapped cells, `*` marks cases whose comment differs from the tag's.
+- `-c <case>` for a case running on another node shows its details and the
+  node's live log (ssh or local worker).  `parametricSuite/running/` records
+  where each running case lives.
+- Deletions ask you to type what is lost (tag names, `delete N`, folder name);
+  `PARAMETRIC_CONFIRM=math` restores arithmetic questions everywhere.  Prompts
+  are redesigned.
+
+## 2026-12-13 — CLI redesign, resume and recovery fixes, test suite
+
+### Options (see README section 13)
+
+- New short forms for the common commands: `-m` metadata, `-l` status, `-r`
+  resume, `-t` delete tags, `-N` renumber, `-S` start, `-f` force, `-M` merge,
+  `-T` tag filter, `-n` dry run, `-H` history, `-V` version.  Short flags can be
+  bundled (`-yn`), `--name=value` works, and a flag inside a list option no
+  longer ends the list.
+- `-r` now means `--resume` (was `--rerun`); rerunning named cases is `-R`.
+  Renamed: `--suite-status` -> `--status`, `--rerun-unfinished` -> `--resume`,
+  `--renumber-cases` -> `--renumber`, `--remove-tag-dirs` -> `--purge`.  The old
+  long names still work.
+- Removed: `-R` as reset-sequence and `--reset-sequence` (the next number was
+  always recomputed from disk; the command only wrote an unused file; it now
+  prints a notice), `--run-info` and `--tags` as documented options (aliases are
+  still accepted), and the bare word `rerun`.
+- Invalid combinations are rejected before anything runs: two commands, a run
+  mode with a command, `-a` with `-d`, and modifiers a command does not use.
+  Missing values, bad ranges and start numbers, and case directories that
+  contain a space (foamDictionary cannot read them) get clear messages.
+- Case directory may follow a list option; `-r` with case names points to `-R`.
+- The banner shows the command instead of `Mode --backup` for non-run commands.
+- `-e` writes a managed block (PATH + tab completion) to `~/.bashrc`, is
+  idempotent, migrates the old entry, and tells you to `source ~/.bashrc`.  `source allParametric -e` applies it to the current shell.  Sourcing
+  anything else is refused without closing the shell.
+- New `core/completion.bash`: completes options, tag names, case names and case
+  directories.  `--completion` prints it.
+- New `-H [N]` shows the newest history entries; `--version`.
+- New `--dry-run` for `-x`, `-R`, `-r`.
+
+### Bug fixes
+
+- `--delete-tags` on the last remaining tag failed with "Cannot delete every
+  tag".  Any tag, including the last one, can now be deleted.  No backup is made
+  by `--delete-tags` or by renumbering any more.  `tagCases` is edited in place
+  (multi-line lists, comments kept).  The positional `tagNodes.conf` lines of
+  deleted tags are removed so the remaining tags keep their nodes.  Tag folders
+  that are no longer listed can be removed with `--purge`.  A damaged tag no
+  longer blocks deleting a healthy one.
+- `--rerun-unfinished` only reported the first finished case and showed the wrong
+  node: `SUITE_REPORTED` / `SUITE_CASE_NODE` were not associative arrays in that
+  command.  Fixed.
+- `--rerun-unfinished` reran cases that were already DONE and archived when the
+  tag database had not been written.  They are now only finalized.  Stale
+  archives/workspaces of rerun cases are removed first.  Works for plain
+  (untagged) studies too.  Needs `-y` without a terminal (was silently
+  cancelled).
+- Stopping a distributed run deleted the partial files on the worker nodes
+  before they could be copied.  Ctrl-C now stops the jobs, copies the workspace
+  of every running case to `tags/<tag>/parametricWork/<case>`, and only then
+  removes the node work areas.  Failed remote cases are archived on the master
+  like local failures.  rsync recovery uses `BatchMode` and `ConnectTimeout`.
+  Stopped cases are marked `FAILED (interrupted by user)`; exit status `130`.
+- Renumbering: a new name that exists in **another tag** was not detected; the
+  rename is now two-phase (so overlapping ranges work), undone on failure, and
+  also renames `<case>_mesh.txt`.
+- `--delete-cases` with the same case twice, and `--status` for plain studies.
+
+### History and metadata
+
+- Every history entry records `By: user@host` and the command line as typed.
+  Deleted cases and tags are recorded with their run tag, comment and note;
+  renumbering lists every `old -> new` name; runs and resumes list cases per tag,
+  per-tag results, failed cases with reasons and the elapsed time; stops list
+  finished / stopped / never-started cases and recovered paths.  One entry per
+  command instead of one per case.
+- `--metadata` adds **Case groups**: cases in ranges that share tag, run tag,
+  comment and note, with states, flagged when a case ran with a comment that
+  differs from the tag's current `paramDict`.  It is read-only.
+- `--status` is a live table (done / failed / running / queued, range, next
+  case).
+
+### Tests and examples
+
+- `tests/run_tests.sh`: ~900 assertions (CLI parsing, every command x every
+  modifier, every command pair, delete tags, renumbering, resume, interrupt and
+  recovery over an SSH test double, prompts on a pseudo terminal, history,
+  metadata, export and completion).  `-q` skips the slow runs.
+- `testCase/openfoam/system/paramDict` lists every key with defaults, allowed
+  values and where it applies.
+
 ## 2026-12-12 — Per-tag renumbering and custom start number
 
 - Added `--renumber-tags <tag...>` to renumber the cases of selected tags

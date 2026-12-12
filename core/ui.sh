@@ -14,15 +14,56 @@ if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
         UI_ANSI=1
     fi
 fi
+# PARAMETRIC_COLOR=always forces colour (for example when piping to less -R).
+[ "${PARAMETRIC_COLOR:-}" == "always" ] && [ -z "${NO_COLOR:-}" ] && UI_ANSI=1
+
+# Terminal background: light or dark.  PARAMETRIC_THEME=light|dark overrides;
+# otherwise COLORFGBG ("fg;bg", set by many terminals) decides; dark is assumed.
+ui_detect_theme() {
+    local bg
+
+    case "${PARAMETRIC_THEME:-}" in
+        light|dark) printf '%s' "$PARAMETRIC_THEME"; return 0 ;;
+    esac
+    if [ -n "${COLORFGBG:-}" ]; then
+        bg=${COLORFGBG##*;}
+        case "$bg" in
+            7|15) printf 'light'; return 0 ;;
+            [0-6]|8|default) printf 'dark'; return 0 ;;
+        esac
+    fi
+    printf 'dark'
+}
+
+UI_THEME=$(ui_detect_theme)
 
 if [ "$UI_ANSI" -eq 1 ]; then
     UI_RESET=$'\033[0m'
     UI_BOLD=$'\033[1m'
     UI_DIM=$'\033[2m'
-    UI_RED=$'\033[31m'
-    UI_GREEN=$'\033[32m'
-    UI_YELLOW=$'\033[33m'
-    UI_CYAN=$'\033[36m'
+    if [ "$(tput colors 2>/dev/null || echo 8)" -ge 256 ]; then
+        if [ "$UI_THEME" == "light" ]; then
+            # darker shades stay readable on a white background
+            UI_RED=$'\033[38;5;160m'
+            UI_GREEN=$'\033[38;5;28m'
+            UI_YELLOW=$'\033[38;5;130m'
+            UI_CYAN=$'\033[38;5;25m'
+            UI_ACCENT=$'\033[1;38;5;54m'
+        else
+            # lighter shades stay readable on a black background
+            UI_RED=$'\033[38;5;203m'
+            UI_GREEN=$'\033[38;5;78m'
+            UI_YELLOW=$'\033[38;5;221m'
+            UI_CYAN=$'\033[38;5;80m'
+            UI_ACCENT=$'\033[1;38;5;147m'
+        fi
+    else
+        UI_RED=$'\033[31m'
+        UI_GREEN=$'\033[32m'
+        UI_YELLOW=$'\033[33m'
+        UI_CYAN=$'\033[36m'
+        UI_ACCENT=$'\033[1m'
+    fi
 else
     UI_RESET=""
     UI_BOLD=""
@@ -31,7 +72,26 @@ else
     UI_GREEN=""
     UI_YELLOW=""
     UI_CYAN=""
+    UI_ACCENT=""
 fi
+
+# Colour the state words (DONE FAILED RUNNING QUEUED SKIPPED PARTIAL ...) in
+# already aligned table text.  Pass-through when colour is off.
+ui_paint() {
+    if [ "$UI_ANSI" -ne 1 ]; then
+        cat
+        return
+    fi
+    sed -E \
+        -e "s/(^|[ (])(DONE)([ ,)]|$)/\1${UI_GREEN}\2${UI_RESET}\3/g" \
+        -e "s/(^|[ (])(FAILED)([ ,)]|$)/\1${UI_RED}${UI_BOLD}\2${UI_RESET}\3/g" \
+        -e "s/(^|[ (])(RUNNING)([ ,)]|$)/\1${UI_CYAN}${UI_BOLD}\2${UI_RESET}\3/g" \
+        -e "s/(^|[ (])(QUEUED|PARTIAL|INCOMPLETE)([ ,)]|$)/\1${UI_YELLOW}\2${UI_RESET}\3/g" \
+        -e "s/(^|[ (])(SKIPPED|EMPTY)([ ,)]|$)/\1${UI_DIM}\2${UI_RESET}\3/g" \
+        -e "s/(^|[ (])(rerun)([ ,)]|$)/\1${UI_YELLOW}\2${UI_RESET}\3/g" \
+        -e "s/(^|[ (])(finalize)([ ,)]|$)/\1${UI_CYAN}\2${UI_RESET}\3/g" \
+        -e "s/(^|[ (])(blocked)([ ,)]|$)/\1${UI_RED}\2${UI_RESET}\3/g"
+}
 
 if [ -z "${UI_WIDTH:-}" ]; then
     if [ -t 1 ]; then
@@ -73,7 +133,7 @@ ui_banner() {
 
     echo
     ui_rule
-    printf '%s%s%s\n' "$UI_BOLD" "$title" "$UI_RESET"
+    printf '%s%s%s\n' "$UI_ACCENT" "$title" "$UI_RESET"
 
     if [ -n "$subtitle" ]; then
         printf '%s%s%s\n' "$UI_DIM" "$subtitle" "$UI_RESET"
@@ -86,24 +146,24 @@ ui_section() {
     local title=$1
 
     echo
-    printf '%s%s%s\n' "$UI_BOLD" "$title" "$UI_RESET"
+    printf '%s%s%s\n' "$UI_ACCENT" "$title" "$UI_RESET"
     ui_rule
 }
 
 ui_info() {
-    printf '%s[INFO]%s %s\n' "$UI_CYAN" "$UI_RESET" "$*"
+    printf '%s[INFO]%s %s\n' "$UI_CYAN$UI_BOLD" "$UI_RESET" "$*"
 }
 
 ui_ok() {
-    printf '%s[ OK ]%s %s\n' "$UI_GREEN" "$UI_RESET" "$*"
+    printf '%s[ OK ]%s %s\n' "$UI_GREEN$UI_BOLD" "$UI_RESET" "$*"
 }
 
 ui_warn() {
-    printf '%s[WARN]%s %s\n' "$UI_YELLOW" "$UI_RESET" "$*" >&2
+    printf '%s[WARN]%s %s%s%s\n' "$UI_YELLOW$UI_BOLD" "$UI_RESET" "$UI_YELLOW" "$*" "$UI_RESET" >&2
 }
 
 ui_error() {
-    printf '%s[FAIL]%s %s\n' "$UI_RED" "$UI_RESET" "$*" >&2
+    printf '%s[FAIL]%s %s%s%s\n' "$UI_RED$UI_BOLD" "$UI_RESET" "$UI_RED" "$*" "$UI_RESET" >&2
 }
 
 ui_kv() {
@@ -120,8 +180,115 @@ ui_debug() {
     fi
 }
 
+# --------------------------------------------------
+# Compact tables
+# --------------------------------------------------
+
+# ui_table "w1,w2,...,0"   (TSV on stdin, first line = header)
+# Fixed widths per column; 0 for the last column means "the rest of the line".
+# Cells wrap onto extra lines instead of being cut, empty cells show "-".
+ui_table() {
+    local widths=$1
+
+    awk -F'\t' -v W="$widths" -v TOTAL="${UI_WIDTH:-80}" \
+        -v HS="$UI_DIM" -v HE="$UI_RESET" '
+        function wrap(txt, width, col,    words, nw, k, line, c, wd) {
+            c = 0
+            if (txt == "") txt = "-"
+            nw = split(txt, words, " ")
+            line = ""
+            for (k = 1; k <= nw; k++) {
+                wd = words[k]
+                while (length(wd) > width) {
+                    if (line != "") { cell[col, ++c] = line; line = "" }
+                    cell[col, ++c] = substr(wd, 1, width)
+                    wd = substr(wd, width + 1)
+                }
+                if (line == "") line = wd
+                else if (length(line) + 1 + length(wd) <= width) line = line " " wd
+                else { cell[col, ++c] = line; line = wd }
+            }
+            if (line != "" || c == 0) cell[col, ++c] = line
+            return c
+        }
+        BEGIN {
+            n = split(W, w, ",")
+            used = 0
+            for (i = 1; i < n; i++) used += w[i] + 1
+            if (w[n] + 0 == 0) { w[n] = TOTAL - used - 2; if (w[n] < 10) w[n] = 10 }
+        }
+        {
+            maxl = 1
+            for (i = 1; i <= n; i++) {
+                cnt[i] = wrap($i, w[i], i)
+                if (cnt[i] > maxl) maxl = cnt[i]
+            }
+            for (l = 1; l <= maxl; l++) {
+                line = "  "
+                for (i = 1; i <= n; i++) {
+                    t = (l <= cnt[i]) ? cell[i, l] : ""
+                    if (i < n) line = line sprintf("%-*s ", w[i], t)
+                    else line = line t
+                }
+                sub(/ +$/, "", line)
+                if (NR == 1) printf "%s%s%s\n", HS, line, HE
+                else print line
+            }
+            if (NR == 1) {
+                rule = "  "
+                for (i = 1; i <= n; i++) {
+                    for (k = 0; k < w[i]; k++) rule = rule "-"
+                    if (i < n) rule = rule " "
+                }
+                printf "%s%s%s\n", HS, rule, HE
+            }
+        }'
+}
+
+# ui_columns2   ("label<TAB>value" lines on stdin)
+# Two columns on a wide terminal, one on a narrow one.  Values are cut with ~.
+ui_columns2() {
+    awk -F'\t' -v TOTAL="${UI_WIDTH:-80}" -v LS="$UI_DIM" -v LE="$UI_RESET" '
+        { lab[NR] = $1; val[NR] = $2 }
+        END {
+            cols = (TOTAL >= 100) ? 2 : 1
+            half = (cols == 2) ? int((NR + 1) / 2) : NR
+            cw = int((TOTAL - 4) / cols)
+            vw = cw - 19
+            for (r = 1; r <= half; r++) {
+                line = ""
+                for (c = 0; c < cols; c++) {
+                    i = r + c * half
+                    if (i > NR) break
+                    v = val[i]
+                    if (length(v) > vw) v = substr(v, 1, vw - 1) "~"
+                    cell = sprintf("%s%-17s%s %s", LS, lab[i], LE, v)
+                    if (c == 0 && cols == 2) {
+                        pad = vw - length(v)
+                        if (pad < 0) pad = 0
+                        cell = cell sprintf("%*s", pad + 2, "")
+                    }
+                    line = line cell
+                }
+                print "  " line
+            }
+        }'
+}
+
+# --------------------------------------------------
+# Confirmation before anything is deleted
+#
+#   confirm_delete "What will happen" [expected-text]
+#
+# With an expected text the user must TYPE it (a tag name, the case folder,
+# a count): this forces a look at what is about to be lost, where an arithmetic
+# answer is easily typed on reflex.  Without it, or with
+# PARAMETRIC_CONFIRM=math, a small arithmetic question is asked.
+# Enter alone, a wrong answer, or no terminal (without --yes) cancels.
+# --------------------------------------------------
 confirm_delete() {
     local prompt=$1
+    local token=${2:-}
     local a b q expected answer op question
 
     if [ "${CLEAN_YES:-0}" -eq 1 ]; then
@@ -130,6 +297,27 @@ confirm_delete() {
 
     if [ ! -t 0 ]; then
         ui_error "Deletion needs confirmation; run interactively or use --yes"
+        return 1
+    fi
+
+    printf '\n'
+    printf '  %s CONFIRM %s %s\n' "${UI_RED}${UI_BOLD}" "$UI_RESET" "$prompt"
+
+    if [ -n "$token" ] && [ "${PARAMETRIC_CONFIRM:-type}" != "math" ]; then
+        printf '  %sThis cannot be undone.  Press Enter alone to cancel.%s\n' "$UI_DIM" "$UI_RESET"
+        printf '  To confirm, type  %s"%s"%s  : ' "$UI_BOLD" "$token" "$UI_RESET"
+        read -r answer
+        answer=${answer#"${answer%%[![:space:]]*}"}
+        answer=${answer%"${answer##*[![:space:]]}"}
+
+        if [ -z "$answer" ]; then
+            ui_info "Cancelled; nothing was changed"
+            return 1
+        fi
+        if [ "${answer,,}" == "${token,,}" ]; then
+            return 0
+        fi
+        ui_error "That is not \"$token\"; cancelled, nothing was changed"
         return 1
     fi
 
@@ -162,9 +350,8 @@ confirm_delete() {
             ;;
     esac
 
-    printf '\n'
-    printf '  %s\n' "$prompt"
-    printf '  Safety check: what is %s? ' "$question"
+    printf '  %sThis cannot be undone.  Press Enter alone to cancel.%s\n' "$UI_DIM" "$UI_RESET"
+    printf '  Safety check: what is %s%s%s? ' "$UI_BOLD" "$question" "$UI_RESET"
     read -r answer
 
     if [ -z "$answer" ]; then
