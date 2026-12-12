@@ -39,5 +39,10 @@ replace_param() {
         return 1
     fi
 
+    if [ -z "$defLine" ]; then
+        ui_error "Parameter '$paramName' is not defined in $SCRIPT_FILE"
+        return 1
+    fi
+
     sed -i "s|^[[:space:]]*$paramName[[:space:]].*|$paramName $paramValue;|" "$SCRIPT_FILE"
 }

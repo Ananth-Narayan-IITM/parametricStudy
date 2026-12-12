@@ -50,7 +50,7 @@ _allParametric() {
         -N --renumber --renumber-tags -S --start -f --force --purge
         -M --merge-tags -T --tag
         -n --dry-run -y --yes -s --save-on-failure
-        -e --export -H --history -V --version -h --help --completion"
+        -k --check -e --export -H --history -V --version -h --help --completion"
 
     COMPREPLY=()
     cur=${COMP_WORDS[COMP_CWORD]}

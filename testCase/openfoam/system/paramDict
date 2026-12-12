@@ -28,13 +28,14 @@ FoamFile
 //
 // Keys a TAG paramDict may set (everything else is read from the main file):
 //   solver studyType prefix processors parameters meshParameters sets
-//   meshFile meshOut runComment runTag authorNote storeAllTime logTimeZone
+//   meshFile meshOut geoParameters runComment runTag authorNote storeAllTime logTimeZone
 //   <one entry per parameter listed in "parameters">
 //
 // Command line quick reference (allParametric -h for everything):
 //   -m  metadata        -r  resume unfinished   -t  delete tags
 //   -l  status          -R  rerun cases         -D  delete cases
 //   -N  renumber        -x  clean               -n  dry run   -y  yes
+//   -k  check everything (parameters, nodes, disk) before a long run
 //
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
@@ -117,6 +118,11 @@ capacityWaitReport  true;       // true : warn when NOTHING of this suite runs a
 // ==========================================================================
 meshFile    "Mesh/c0R6.geo";    // gmsh geometry copied into every archived case
 meshOut     "Mesh/c0R6_OF.msh"; // mesh written by gmsh (regenerated for every case)
+// geoParameters (Nx Ny);       // parameters (see section 10) that are VARIABLES OF THE .geo FILE
+//                              // (lines such as  Nx = 100;  or  Ny=200; // cells ).  They are changed
+//                              // with sed in the case's copy of meshFile; every other parameter is
+//                              // changed in calculationScript.  A parameter that is in neither place
+//                              // stops the run with an error and the line to add.
 // meshParameters (Nx Ny);      // gridIndependence only: names edited in meshFile
 // Nx (50 100 150);             // one value list per mesh parameter
 // Ny (20 40 60);

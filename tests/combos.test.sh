@@ -7,7 +7,7 @@
 # after the command line is parsed and validated, so hundreds of combinations
 # run in a few seconds without touching any study.
 
-COMMANDS=("" "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "-N 5-12" "--renumber-tags beta" "-M" "-x" "-H")
+COMMANDS=("" "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "-N 5-12" "--renumber-tags beta" "-M" "-x" "-H" "-k")
 MODIFIERS=("-a" "-b" "-d" "-n" "-y" "-s" "-f" "--purge" "-T alpha" "-S 3")
 
 cmd_kind() {
@@ -25,6 +25,7 @@ cmd_kind() {
         "-M")                     echo merge ;;
         "-x")                     echo clean ;;
         "-H")                     echo history ;;
+        "-k")                     echo check ;;
     esac
 }
 
@@ -38,7 +39,7 @@ expected_valid() {
         -s)        case "$kind" in run|rerun|resume) return 0 ;; *) return 1 ;; esac ;;
         -f)        [ "$kind" == renumber ] ;;
         --purge)   case "$kind" in deltags|renumber) return 0 ;; *) return 1 ;; esac ;;
-        "-T alpha") case "$kind" in run|clean|resume|merge) return 0 ;; *) return 1 ;; esac ;;
+        "-T alpha") case "$kind" in run|clean|resume|merge|check) return 0 ;; *) return 1 ;; esac ;;
         "-S 3")    case "$kind" in renumber|rentags) return 0 ;; *) return 1 ;; esac ;;
     esac
 }
@@ -70,8 +71,8 @@ test_every_command_with_every_modifier() {
 test_every_pair_of_commands() {
     new_suite ok
     local a b ka kb bad=0 n=0 skip
-    for a in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "-N 5-12" "--renumber-tags beta" "-M" "-x" "-H"; do
-        for b in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "-N 5-12" "--renumber-tags beta" "-M" "-x" "-H"; do
+    for a in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "-N 5-12" "--renumber-tags beta" "-M" "-x" "-H" "-k"; do
+        for b in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "-N 5-12" "--renumber-tags beta" "-M" "-x" "-H" "-k"; do
             ka=$(cmd_kind "$a"); kb=$(cmd_kind "$b")
             # shellcheck disable=SC2086
             parse_only $a $b

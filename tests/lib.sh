@@ -334,10 +334,11 @@ new_suite() {
         ok)     g=$(golden_ok) ;;
         failed) g=$(golden_failed) ;;
         single) g=$(golden_single) ;;
-        empty)  W="$T_ROOT/suite"; make_suite "$W" alpha beta gamma; return 0 ;;
+        empty)  W="$T_ROOT/suite"; rm -rf "$W"; make_suite "$W" alpha beta gamma; return 0 ;;
         *) echo "unknown fixture $kind" >&2; return 1 ;;
     esac
     W="$T_ROOT/suite"
+    rm -rf "$W"
     cp -a "$g" "$W"
     return 0
 }

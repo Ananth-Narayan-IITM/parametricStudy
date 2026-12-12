@@ -1,0 +1,93 @@
+Parametric Study History
+Case directory: /usr/lib/openfoam/openfoam2406/src/solutionMonitoring/parametricStudy/testCase/openfoam
+======================================================================
+
+2026-12-13 01:40:20 IST
+Cleanup completed
+  By: poisson@poisson
+  Command: allParametric -x
+  Scope: individual
+  Tags: coarse fine
+  Removed: tag and merged results, work/log/status folders
+----------------------------------------------------------------------
+
+2026-12-13 01:40:19 IST
+Cleanup completed
+  By: poisson@poisson
+  Command: allParametric -x
+  Directory: /usr/lib/openfoam/openfoam2406/src/solutionMonitoring/parametricStudy/testCase/openfoam/tags/fine
+  Removed: paramDatabase parametricWork parametricLogs parametricStatus temporary files
+  Run tag: new revision
+  Comment: Check
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 01:40:19 IST
+Cleanup completed
+  By: poisson@poisson
+  Command: allParametric -x
+  Directory: /usr/lib/openfoam/openfoam2406/src/solutionMonitoring/parametricStudy/testCase/openfoam/tags/coarse
+  Removed: paramDatabase parametricWork parametricLogs parametricStatus temporary files
+  Run tag: new revision
+  Comment: Check
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 01:39:28 IST
+Suite run interrupted
+  By: poisson@poisson
+  Command: allParametric
+  Tags: coarse fine
+  Finished before the stop: none
+  Stopped while running: coarse/c0R6v1 @ local coarse/c0R6v2 @ local
+  Never started: fine/c0R6v3 fine/c0R6v4
+  Recovered from nodes: coarse/c0R6v1 from local -> tags/coarse/parametricWork/c0R6v1 (22M) coarse/c0R6v2 from local -> tags/coarse/parametricWork/c0R6v2 (22M)
+  Resume with: allParametric -r
+----------------------------------------------------------------------
+
+2026-12-13 01:39:18 IST
+Suite execution
+  By: poisson@poisson
+  Command: allParametric
+  Tags: coarse fine
+  Cases: 4
+  Execution: distributed (nodes file: /usr/lib/openfoam/openfoam2406/src/solutionMonitoring/parametricStudy/testCase/openfoam/system/nodes.conf)
+  Cases per tag:
+    coarse: 2 case(s) c0R6v1-2
+    fine: 2 case(s) c0R6v3-4
+  Suite ID: 20261213T013917-3394608-6161
+----------------------------------------------------------------------
+
+2026-12-13 01:39:17 IST
+Tag results backed up
+  By: poisson@poisson
+  Command: allParametric
+  Tag: fine
+  Run tag: tag-fine
+  Comment: Check-fine
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 01:39:17 IST
+Tag results backed up
+  By: poisson@poisson
+  Command: allParametric
+  Tag: coarse
+  Run tag: tag-coarse
+  Comment: Check-coarse
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 01:39:17 IST
+Suite run started
+  By: poisson@poisson
+  Command: allParametric
+  Mode: --backup
+  Tags: coarse fine
+  Tag details:
+    coarse: 4 rank(s) per case, prefix c0R6v; Run tag: tag-coarse; Comment: Check-coarse; Note: Sweeping data
+    fine: 8 rank(s) per case, prefix c0R6v; Run tag: tag-fine; Comment: Check-fine; Note: Sweeping data
+  Run tag: new revision
+  Comment: Check
+  Note: Sweeping data
+----------------------------------------------------------------------

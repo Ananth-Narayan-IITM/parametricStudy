@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-13 — geoParameters, --check and guards
+
+- `geoParameters (Nx Ny);` declares parameters that are variables of the `.geo`
+  file; they are changed with `sed` in the case's copy of `meshFile` (indentation
+  and trailing comments kept).  Works in `parametricStudy`; `gridIndependence`
+  keeps using `meshParameters`.
+- A run, rerun or resume now stops before starting when a parameter cannot be
+  changed (not in `calculationScript`, not in the `.geo`, `#calc`, no value list,
+  bad `sets` rows) and prints the line to add.  `replace_param` no longer
+  succeeds silently when nothing matched.
+- `-k` / `--check`: full pre-run report (keys, tags, parameters, case counts,
+  positional `tagNodes.conf`, disk, cores, every node over ssh).
+- Unknown paramDict keys are warned about with a suggestion.
+- `-a` warns about new cases that repeat existing values; `-r` warns when the
+  stored matrix values are no longer in the paramDict lists.
+
 ## 2026-12-13 — Power-cut safety
 
 - A renumbering is journalled; if the machine dies half way, the next command

@@ -94,6 +94,7 @@ Safety
   -y, --yes               Skip safety questions (required without a terminal)
 
 Setup and help
+  -k, --check             Check configuration, parameters, nodes, disk; change nothing
   -e, --export            Add the engine to PATH and enable tab completion
   -H, --history [N]       Show the newest N history entries (default 10)
   -V, --version           Show the version
@@ -108,6 +109,7 @@ Combinations that make sense
   (-a -x), -d with -a, or a modifier that the command does not use (-S -x).
 
 Examples
+  allParametric -k                                check everything before a long run
   allParametric /path/case -d                     fresh run, delete old results
   allParametric -a                                add a new batch of cases
   allParametric -m                                see tags, comments, case groups
@@ -340,6 +342,10 @@ parse_args() {
                     i=$((i + 1))
                 fi
                 ;;
+            --check|-k)
+                set_command check "$arg" || return 1
+                curList=""
+                ;;
             --export|-e)
                 set_command export "$arg" || return 1
                 curList=""
@@ -527,7 +533,7 @@ validate_args() {
 
     if has_opt tag; then
         case "$cmd" in
-            run|clean|rerun-unfinished|merge-tags) ;;
+            run|clean|rerun-unfinished|merge-tags|check) ;;
             delete-tags|renumber-cases|renumber-tags)
                 die "--tag does not apply to $shown; name the tags directly (e.g. -t coarse fine)"
                 return 1
@@ -767,6 +773,7 @@ source "$PARAMETRIC_CORE_DIR/runDetails.sh"
 source "$PARAMETRIC_CORE_DIR/parallel.sh"
 source "$PARAMETRIC_CORE_DIR/coreScreening.sh"
 source "$PARAMETRIC_CORE_DIR/suite.sh"
+source "$PARAMETRIC_CORE_DIR/check.sh"
 source "$PARAMETRIC_CORE_DIR/distributed.sh"
 
 handle_failed_run() {
@@ -857,6 +864,11 @@ fi
 if [ "$COMMAND" == "worker" ]; then
     distributed_worker_run || exit $?
     exit 0
+fi
+
+if [ "$COMMAND" == "check" ]; then
+    run_check
+    exit $?
 fi
 
 if [ "$COMMAND" == "history" ]; then
@@ -967,6 +979,13 @@ if [ "$COMMAND" == "run" ]; then
         "Prefix: ${prefix:-}" \
         "Parameters: ${paramNames[*]:-}" \
         "${histMeta[@]}"
+fi
+
+if [ "$COMMAND" == "run" ] || [ "$COMMAND" == "rerun" ]; then
+    param_check_dir "$CASE_DIR" "study" || {
+        ui_error "Parameter problem(s) above; nothing was started.  Run  allParametric -k  for the full report."
+        exit 1
+    }
 fi
 
 validate_core_budget || exit 1

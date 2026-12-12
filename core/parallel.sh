@@ -443,7 +443,11 @@ run_case() {
         if [ "$studyType" == "parametricStudy" ]; then
 
             for ((i=0;i<${#paramNames[@]};i++)); do
-                replace_param "${paramNames[$i]}" "${valArray[$i]}" || exit 1
+                if is_geo_param "${paramNames[$i]}"; then
+                    update_gmsh_parameter "${paramNames[$i]}" "${valArray[$i]}" || exit 1
+                else
+                    replace_param "${paramNames[$i]}" "${valArray[$i]}" || exit 1
+                fi
             done
 
         elif [ "$studyType" == "gridIndependence" ]; then

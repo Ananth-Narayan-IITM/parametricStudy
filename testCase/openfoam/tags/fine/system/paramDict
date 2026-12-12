@@ -14,7 +14,7 @@ FoamFile
 }
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 // TAG paramDict.  Read from this file: solver studyType prefix processors
-// parameters meshParameters sets meshFile meshOut runComment runTag authorNote
+// parameters meshParameters sets meshFile meshOut geoParameters runComment runTag authorNote
 // storeAllTime logTimeZone and one value list per parameter.  Everything else
 // (tag list, nodes, scheduling, containers) comes from the main
 // system/paramDict; see its header for the full key reference.

@@ -105,6 +105,7 @@ suite_print_dict_details() {
         [processors]="Processors"
         [parameters]="Parameters"
         [meshParameters]="Mesh params"
+        [geoParameters]="Geo params"
         [runTag]="Run tag"
         [runComment]="Comment"
         [authorNote]="Note"
@@ -150,7 +151,7 @@ suite_print_dict_details() {
         [node]="Node"
     )
     local -a order=(
-        solver studyType prefix processors parameters meshParameters
+        solver studyType prefix processors parameters geoParameters meshParameters
         runTag runComment authorNote
         tag tagCases tagMerge
         distributed nodesFile tagNodesFile tagAffinityFallback
@@ -2075,6 +2076,12 @@ suite_run() {
         return 1
     fi
 
+    check_warn_unknown_keys
+    if ! param_check_suite; then
+        suite_unlock
+        return 1
+    fi
+
     SUITE_START_EPOCH=$(date +%s)
     mapfile -t histMeta < <(history_metadata_bullets)
     history_log "Suite run started" \
@@ -2146,6 +2153,7 @@ suite_run() {
     done
 
     suite_build_queue
+    [ "$MODE" == "--append" ] && suite_warn_repeats
 
     history_log "Suite execution" \
         "Tags: ${SUITE_TAGS[*]}" \
@@ -3908,6 +3916,13 @@ suite_rerun_unfinished() {
         return 1
     fi
 
+    check_warn_unknown_keys
+    if ! param_check_suite; then
+        suite_unlock
+        trap - EXIT INT TERM
+        return 1
+    fi
+
     mkdir -p "$SUITE_ROOT/logs" "$SUITE_ROOT/tags"
     suite_adopt_orphans
     suite_rebuild_case_index
@@ -4032,6 +4047,7 @@ suite_rerun_unfinished() {
     ui_kv "To rerun" "$runnable"
     ui_kv "Finalize only" "$finalizeOnly (finished, only the tag database is missing)"
     [ "$blocked" -gt 0 ] && ui_warn "$blocked case(s) cannot be rerun: missing case matrix (restore it from a backup)"
+    suite_resume_dict_warnings
 
     if [ "${DRY_RUN:-0}" -eq 1 ]; then
         ui_info "Dry run; no cases were rerun"
@@ -5480,4 +5496,108 @@ suite_kill_orphan() {
                 </dev/null >/dev/null 2>&1
         fi
     fi
+}
+
+# -a: warn when a new case repeats parameter values that already exist.
+suite_warn_repeats() {
+    local i tag matrix line c vals mtag
+    local -A existing=() isNew=()
+    local -a repeats=() f=()
+
+    for ((i=0;i<${#SUITE_Q_CASE[@]};i++)); do
+        isNew["${SUITE_Q_TAG[$i]}|${SUITE_Q_CASE[$i]}"]=1
+    done
+
+    for tag in "${SUITE_TAGS[@]}"; do
+        for matrix in "$CASE_DIR/tags/$tag/paramDatabase/caseMatrix.csv" "$CASE_DIR/paramDatabase/caseMatrix.csv"; do
+            [ -f "$matrix" ] || continue
+            local withTag=0
+            IFS=, read -r -a f < "$matrix"
+            [ "${f[1]:-}" == "tag" ] && withTag=1
+            while IFS= read -r line; do
+                IFS=, read -r -a f <<< "$line"
+                c=${f[0]}
+                if [ "$withTag" -eq 1 ]; then
+                    mtag=${f[1]}
+                    [ "$mtag" == "$tag" ] || continue
+                    vals="${f[*]:2}"
+                else
+                    vals="${f[*]:1}"
+                fi
+                [ -n "${isNew[$tag|$c]:-}" ] && continue
+                existing["$tag|$vals"]=$c
+            done < <(tail -n +2 "$matrix")
+        done
+    done
+
+    for ((i=0;i<${#SUITE_Q_CASE[@]};i++)); do
+        tag=${SUITE_Q_TAG[$i]}
+        vals=${SUITE_Q_VALUES[$i]}
+        [ -n "${existing[$tag|$vals]:-}" ] && \
+            repeats+=("${SUITE_Q_CASE[$i]} repeats ${existing[$tag|$vals]} ($(suite_case_parameters "$tag" "$vals"))")
+    done
+
+    [ ${#repeats[@]} -eq 0 ] && return 0
+
+    ui_warn "${#repeats[@]} new case(s) repeat parameter values that already exist in the same tag:"
+    for ((i=0;i<${#repeats[@]} && i<8;i++)); do
+        printf '         %s\n' "${repeats[$i]}" >&2
+    done
+    [ ${#repeats[@]} -gt 8 ] && printf '         ... and %d more\n' $((${#repeats[@]} - 8)) >&2
+    ui_warn "Was -a meant to add NEW values?  Edit the value lists in the tag paramDict first, or stop now (Ctrl-C) and delete the new cases with -D."
+}
+
+# -r: the values come from the case matrix.  Say so when they no longer match
+# what the tag's paramDict lists, so an edit of the paramDict is not expected to
+# change a resumed case.
+suite_resume_dict_warnings() {
+    local i tag dict j name v list ok
+    local -a names=() vals=() notes=()
+    local -A setRows=() hasSets=()
+
+    for ((i=0;i<${#SUITE_Q_CASE[@]};i++)); do
+        tag=${SUITE_Q_TAG[$i]}
+        dict="$CASE_DIR/tags/$tag/system/paramDict"
+        read -r -a names <<< "${SUITE_PARAM_LIST[$tag]:-}"
+        read -r -a vals <<< "${SUITE_Q_VALUES[$i]}"
+
+        if [ -z "${hasSets[$tag]:-}" ]; then
+            if foamDictionary "$dict" -entry sets >/dev/null 2>&1; then
+                hasSets[$tag]=1
+                setRows[$tag]=$(foamDictionary "$dict" -entry sets -value | grep -oE '\([^)]*\)' | tr -d '()' | \
+                    awk '{ s = ""; for (k = 1; k <= NF; k++) s = s (k > 1 ? " " : "") ($k + 0 == $k ? $k + 0 : $k); print s }')
+            else
+                hasSets[$tag]=0
+            fi
+        fi
+
+        ok=1
+        if [ "${hasSets[$tag]}" == "1" ]; then
+            local norm
+            norm=$(printf '%s\n' "${vals[*]}" | awk '{ s = ""; for (k = 1; k <= NF; k++) s = s (k > 1 ? " " : "") ($k + 0 == $k ? $k + 0 : $k); print s }')
+            printf '%s\n' "${setRows[$tag]}" | grep -qxF -- "$norm" || ok=0
+        else
+            for ((j=0;j<${#names[@]};j++)); do
+                name=${names[$j]}
+                v=${vals[$j]:-}
+                list=$(foamDictionary "$dict" -entry "$name" -value 2>/dev/null | tr -d '();')
+                [ -n "$list" ] || continue
+                local hit=0 item
+                for item in $list; do
+                    awk -v a="$v" -v b="$item" 'BEGIN { exit !(a == b) }' && { hit=1; break; }
+                done
+                [ "$hit" -eq 1 ] || ok=0
+            done
+        fi
+
+        [ "$ok" -eq 0 ] && notes+=("$tag/${SUITE_Q_CASE[$i]}: $(suite_case_parameters "$tag" "${SUITE_Q_VALUES[$i]}")")
+    done
+
+    [ ${#notes[@]} -eq 0 ] && return 0
+
+    ui_warn "${#notes[@]} case(s) will run with values that system/paramDict does not list (resume uses the stored case matrix):"
+    for ((i=0;i<${#notes[@]} && i<8;i++)); do
+        printf '         %s\n' "${notes[$i]}" >&2
+    done
+    ui_warn "Editing the paramDict does not change a resumed case.  To change its values edit tags/<tag>/paramDatabase/caseMatrix.csv, or delete the case (-D) and add the new values with -a."
 }

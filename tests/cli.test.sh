@@ -42,12 +42,12 @@ test_help_covers_every_option() {
     for opt in --append --backup --delete --metadata --status --resume --clean \
                --delete-tags --delete-cases --rerun --case --renumber \
                --renumber-tags --start --force --purge --merge-tags --tag \
-               --dry-run --yes --save-on-failure --export --history --version \
+               --dry-run --yes --save-on-failure --check --export --history --version \
                --help --completion; do
         assert_contains "$help" -- "$opt" "help mentions $opt"
     done
     for opt in "-a," "-b," "-d," "-m," "-l," "-r," "-x," "-t," "-D," "-R," "-c," "-N," "-S," \
-               "-f," "-M," "-T," "-n," "-y," "-s," "-e," "-H," "-V," "-h,"; do
+               "-f," "-M," "-T," "-n," "-y," "-s," "-k," "-e," "-H," "-V," "-h,"; do
         assert_contains "$help" "$opt" "help lists short $opt"
     done
 }

@@ -250,6 +250,52 @@ sets
 );
 ```
 
+### Parameters: calculationScript or .geo variables
+
+Every name in `parameters` is changed in one of two places:
+
+| Where the value lives | How it is declared | What the engine does |
+|---|---|---|
+| `calculationScript` (`M 10;`) | nothing (default) | replaces the line `M <value>;` |
+| the gmsh `.geo` file (`Nx = 100;`) | `geoParameters (Nx Ny);` | `sed` replaces the value in the case's copy of `meshFile`; indentation and a trailing `// comment` are kept |
+
+```foam
+parameters     (M Nx Ny);
+geoParameters  (Nx Ny);          // Nx and Ny are variables of meshFile
+meshFile       "Mesh/c0R6.geo";
+M  (10 20);
+Nx (50 100);
+Ny (100 200);
+```
+
+The base `.geo` is never modified; the changed copy is archived with each case.
+`geoParameters` entries must also be in `parameters`.  If a parameter is found in
+neither place the run stops before anything starts, for example:
+
+```text
+[FAIL] tag alpha: parameter 'Nx' is not defined in calculationScript
+       -> 'Nx' is a variable of Mesh/c0R6.geo: tell the engine with  geoParameters (Nx);  in system/paramDict
+```
+
+The same check also catches a `#calc` parameter (cannot be replaced), a missing
+value list, and `sets` rows with the wrong number of values.
+
+### 7.0 Checking before a run (`-k`)
+
+`allParametric -k` (`--check`) prints one report and changes nothing; exit status
+1 means a run would fail.  It checks: unknown keys in every paramDict (typos such
+as `distibuted`, with a suggestion), tags, `Allrun`, prefix, processors, that every
+parameter can be changed, the number of cases, the positional `tagNodes.conf`
+against `tagCases`, disk space, cores, pending interrupted work, and for every
+node: ssh, `foamDictionary` in a non-interactive shell, `rsync`/`setsid`, temp
+root, free disk (container runtime: docker and the image).  `-T tag` limits it.
+Runs, reruns and resumes repeat the parameter check and the unknown-key warning
+automatically.
+
+Two more guards: `-a` warns when new cases repeat parameter values that already
+exist in the same tag, and `-r` warns when a case to rerun holds values that the
+tag's `paramDict` no longer lists (resume uses the stored `caseMatrix.csv`).
+
 ### Scheduling rules
 
 - `maxConcurrentCases auto` lets the scheduler fill the capacity:
@@ -3377,6 +3423,7 @@ after a list.
 | `-V` | `--version` | Version |
 | `-h` | `--help` | Help |
 |  | `--completion` | Print the bash completion script |
+| `-k` | `--check` | Report problems before a run (parameters, keys, nodes, disk); changes nothing |
 
 Removed or renamed (old spellings keep working unless noted):
 
@@ -3406,6 +3453,7 @@ Removed or renamed (old spellings keep working unless noted):
 | `--renumber-tags T...` | at least one tag | `-S`, `-n`, `-y` |
 | `-M` | | `-T`, `-y` |
 | `-x` | | `-T`, `-n`, `-y` |
+| `-k` | | `-T`, `-y` |
 | `-e` `--completion` | | none |
 
 Anything else is rejected before any file is read: two commands (`-x -m`), a run

@@ -197,6 +197,9 @@ load_config() {
 
     paramNames=($(echo "$paramListRaw" | tr -d '();'))
 
+    # Parameters that are variables of the .geo file (changed with sed there)
+    geoParamNames=($(foamDictionary "$PARAM_DICT" -entry geoParameters -value 2>/dev/null | tr -d '();'))
+
     local tagName=${PARAMETRIC_TAG:-untagged}
 
     ui_section "Configuration"
@@ -211,6 +214,7 @@ load_config() {
     ui_kv "Identity source" "$identitySource"
     ui_kv "Case prefix" "$prefix"
     ui_kv "Parameters" "${paramNames[*]}"
+    [ ${#geoParamNames[@]} -gt 0 ] && ui_kv "Geo parameters" "${geoParamNames[*]}"
     ui_kv "Processors / case" "$processors"
     ui_kv "Available cores" "$availableCores"
     ui_kv "Concurrent cases" "$maxConcurrentCases"
