@@ -353,12 +353,20 @@ suite_lock() {
 
     exec 9>"$SUITE_ROOT/suite.lock" || return 1
 
+    # A master that was just killed may leave a short-lived child (a poll
+    # sleep, an ssh call) that still holds the lock for a moment.
+    local try
+    for try in 1 2 3; do
+        flock -n 9 && break
+        [ "$try" -lt 3 ] && sleep 1 9>&-
+    done
     if ! flock -n 9; then
         ui_error "Another suite operation is running"
         ui_kv "Lock" "$SUITE_ROOT/suite.lock"
         return 1
     fi
 
+    suite_recover_renumber_journal
     return 0
 }
 
@@ -1034,7 +1042,7 @@ suite_launch_case() {
 
         load_config >/dev/null 2>&1 || exit 1
         run_case "$caseName" "$values"
-    ) > "$tagDir/parametricLogs/worker.${caseName}.log" 2>&1 &
+    ) > "$tagDir/parametricLogs/worker.${caseName}.log" 2>&1 9>&- &
     SUITE_LAST_PID=$!
 }
 
@@ -2081,6 +2089,11 @@ suite_run() {
         "${histMeta[@]}"
 
     mkdir -p "$SUITE_ROOT/logs" "$SUITE_ROOT/tags"
+    if [ "$MODE" == "--delete" ]; then
+        suite_adopt_orphans discard
+    else
+        suite_adopt_orphans
+    fi
     rm -rf "$SUITE_ROOT/running"
     declare -gA SUITE_COUNTS=()
     declare -gA SUITE_CASE_NODE=()
@@ -2946,7 +2959,8 @@ suite_delete_tags_internal() {
 
         rm -rf "$tagDir/parametricStudy" "$tagDir/paramDatabase" \
                "$tagDir/parametricWork" "$tagDir/parametricLogs" \
-               "$tagDir/parametricStatus" "$tagDir/coreScalingLogs"
+               "$tagDir/parametricStatus" "$tagDir/coreScalingLogs" \
+               "$tagDir/parametricRecovered"
         rm -f "$tagDir/calculationScript.backup"
         rm -f "$SUITE_ROOT/tags/$tag.status"
 
@@ -3668,6 +3682,8 @@ suite_status() {
         ui_error "Cannot determine the case prefix (no tag has a prefix and the main paramDict has none)"
         return 1
     fi
+    [ -f "$SUITE_ROOT/renumber.journal" ] && \
+        ui_warn "A renumbering was interrupted; the next editing command or -r repairs it automatically"
 
     while IFS=, read -r tag caseName number; do
         [ "$tag" == "tag" ] && continue
@@ -3893,6 +3909,7 @@ suite_rerun_unfinished() {
     fi
 
     mkdir -p "$SUITE_ROOT/logs" "$SUITE_ROOT/tags"
+    suite_adopt_orphans
     suite_rebuild_case_index
     index="$SUITE_ROOT/caseIndex.csv"
     if [ ! -f "$index" ]; then
@@ -4537,6 +4554,7 @@ suite_clean() {
                 "$CASE_DIR/tags/$tag/parametricWork" \
                 "$CASE_DIR/tags/$tag/parametricLogs" \
                 "$CASE_DIR/tags/$tag/parametricStatus" \
+                "$CASE_DIR/tags/$tag/parametricRecovered" \
                 "$CASE_DIR/tags/$tag/coreScalingLogs"
             rm -f "$CASE_DIR/tags/$tag/calculationScript.backup"
             rm -f "$SUITE_ROOT/tags/$tag.status"
@@ -4985,8 +5003,16 @@ suite_apply_renames() {
         stepTo+=("${RN_NEW[$i]}")
     done
 
+    # Write-ahead journal: if the machine dies half way (power cut), the next
+    # command that takes the suite lock rolls the renames back from this file.
+    suite_journal_write stepTag stepFrom stepTo
+
     local done=0
     for ((k=0;k<${#stepFrom[@]};k++)); do
+        # test hook: simulate a power cut after N rename steps
+        if [ -n "${PARAMETRIC_TEST_CRASH_AFTER:-}" ] && [ "$k" -ge "$PARAMETRIC_TEST_CRASH_AFTER" ]; then
+            kill -9 $$
+        fi
         if suite_renumber_case_files "${stepTag[$k]}" "${stepFrom[$k]}" "${stepTo[$k]}"; then
             done=$((k + 1))
         else
@@ -5002,7 +5028,47 @@ suite_apply_renames() {
         fi
     done
 
+    rm -f "$SUITE_ROOT/renumber.journal"
     return "$failed"
+}
+
+suite_journal_write() {
+    local -n _jt=$1 _jf=$2 _jo=$3
+    local k tmp="$SUITE_ROOT/renumber.journal.tmp"
+
+    mkdir -p "$SUITE_ROOT"
+    : > "$tmp"
+    for ((k=0;k<${#_jf[@]};k++)); do
+        printf '%s\t%s\t%s\n' "${_jt[$k]}" "${_jf[$k]}" "${_jo[$k]}" >> "$tmp"
+    done
+    mv "$tmp" "$SUITE_ROOT/renumber.journal"
+}
+
+# Undo an interrupted renumbering.  Renames are safe to repeat: an item that is
+# not at its new name is skipped, so the journal can be undone from any point.
+suite_recover_renumber_journal() {
+    local journal="$SUITE_ROOT/renumber.journal"
+    local -a jt=() jf=() jo=()
+    local tag from to k
+
+    [ -f "$journal" ] || return 0
+
+    while IFS=$'\t' read -r tag from to; do
+        [ -n "$tag" ] || continue
+        jt+=("$tag"); jf+=("$from"); jo+=("$to")
+    done < "$journal"
+
+    ui_warn "A renumbering was interrupted (power cut or kill); rolling it back"
+    for ((k=${#jf[@]}-1;k>=0;k--)); do
+        suite_renumber_case_files "${jt[$k]}" "${jo[$k]}" "${jf[$k]}" 2>/dev/null || \
+            ui_warn "Could not move ${jo[$k]} back to ${jf[$k]}; check it by hand"
+    done
+    rm -f "$journal"
+    ui_ok "Interrupted renumbering rolled back; run it again if you still want it"
+    history_log "Interrupted renumbering rolled back" \
+        "Steps undone: ${#jf[@]}" \
+        "Reason: the previous renumbering did not finish (power cut or kill)"
+    suite_rebuild_case_index 2>/dev/null || true
 }
 
 # Rebuild every derived file after cases or tags changed.
@@ -5130,6 +5196,20 @@ suite_handle_interrupt() {
                     status_set "$caseName" FAILED "$start" "$now" "$((now - start))" 130 "$reason" "$node"
                 interrupted+=("$tag/$caseName${node:+ @ $node}")
                 ;;
+            FAILED)
+                # A terminal Ctrl-C also reaches the local workers, which then
+                # record a generic failure; name the real cause.
+                PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/$tag/parametricStatus" \
+                    status_load "$caseName"
+                if [ "${ST_RC:-}" == "130" ] || [ "${ST_RC:-}" == "143" ]; then
+                    reason="interrupted by user"
+                    [ -d "$CASE_DIR/tags/$tag/parametricWork/$caseName" ] && \
+                        reason+="; partial files in tags/$tag/parametricWork/$caseName"
+                    PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/$tag/parametricStatus" \
+                        status_set "$caseName" FAILED "${ST_START:-$now}" "${ST_END:-$now}" "${ST_ELAPSED:-0}" "$ST_RC" "$reason" "${ST_NODE:-}"
+                    interrupted+=("$tag/$caseName${ST_NODE:+ @ $ST_NODE}")
+                fi
+                ;;
             QUEUED) notStarted+=("$tag/$caseName") ;;
             DONE)   finished+=("$tag/$caseName") ;;
         esac
@@ -5164,8 +5244,17 @@ suite_clear_stale_case() {
     local caseName=$2
     local tagDir="$CASE_DIR/tags/$tag"
 
-    rm -rf "$tagDir/parametricStudy/$caseName" \
-           "$tagDir/parametricWork/$caseName"
+    rm -rf "$tagDir/parametricStudy/$caseName"
+    # A workspace may hold partial files recovered from a stopped or lost run.
+    # Keep them under parametricRecovered/ instead of deleting them.
+    if [ -n "$(find "$tagDir/parametricWork/$caseName" -mindepth 1 -print -quit 2>/dev/null)" ]; then
+        mkdir -p "$tagDir/parametricRecovered"
+        mv "$tagDir/parametricWork/$caseName" \
+           "$tagDir/parametricRecovered/$caseName.$(date +%Y%m%dT%H%M%S)" 2>/dev/null || \
+            rm -rf "$tagDir/parametricWork/$caseName"
+    else
+        rm -rf "$tagDir/parametricWork/$caseName"
+    fi
     rm -f "$tagDir/parametricStatus/${caseName}.status"
     rm -f "$tagDir/parametricLogs/worker.${caseName}.log" \
           "$tagDir/parametricLogs/full.${caseName}.log" \
@@ -5269,3 +5358,126 @@ single_study_status() {
     return 0
 }
 
+# --------------------------------------------------
+# Jobs left behind by a master that died (power cut, kill -9)
+#
+# parametricSuite/running/<tag>.<case> says where each job was running.  A
+# clean stop or finish removes the entry, so any entry found at the start of
+# a run or resume belongs to a dead master.  For each one:
+#   finished  -> its results are pulled (the case counts as done)
+#   failed    -> its archive and logs are pulled
+#   running   -> the job is stopped and its partial files are pulled into
+#                tags/<tag>/parametricWork/<case>
+# and the node's work folder is removed.  A node that cannot be reached keeps
+# its entry for the next attempt.
+#   suite_adopt_orphans [discard]    discard = just stop and remove (for -d)
+# --------------------------------------------------
+suite_adopt_orphans() {
+    local discard=${1:-}
+    local f status
+    local LOC_NODE LOC_TRANSPORT LOC_RUNTIME LOC_ROOT LOC_TAG LOC_CASE LOC_SUITE LOC_JOB LOC_CONTAINER
+    local -a adopted=() recovered=() killed=() unreachable=()
+    local saveRuntime=${DIST_RUNTIME:-openfoam} saveId=${DIST_SUITE_ID:-}
+
+    [ -d "$SUITE_ROOT/running" ] || return 0
+
+    declare -gA DIST_NODE_TRANSPORT DIST_NODE_CONTAINER DIST_NODE_SOURCE DIST_NODE_MOUNT
+    SUITE_RECOVERED=()
+
+    shopt -s nullglob
+    for f in "$SUITE_ROOT"/running/*; do
+        shopt -u nullglob
+        LOC_NODE="" LOC_TRANSPORT="" LOC_RUNTIME="" LOC_ROOT="" LOC_TAG="" LOC_CASE="" LOC_SUITE="" LOC_JOB="" LOC_CONTAINER=""
+        # shellcheck disable=SC1090
+        . "$f"
+        if [ -z "$LOC_TAG" ] || [ -z "$LOC_CASE" ] || [ -z "$LOC_NODE" ] || [ -z "$LOC_ROOT" ]; then
+            rm -f "$f"
+            continue
+        fi
+
+        DIST_NODE_TRANSPORT[$LOC_NODE]=$LOC_TRANSPORT
+        DIST_NODE_CONTAINER[$LOC_NODE]=$LOC_CONTAINER
+        DIST_RUNTIME=$LOC_RUNTIME
+        DIST_SUITE_ID=$LOC_SUITE
+
+        if [ "$LOC_TRANSPORT" == "ssh" ] && \
+           ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$LOC_NODE" true </dev/null >/dev/null 2>&1; then
+            ui_warn "Node $LOC_NODE is not reachable; its job $LOC_TAG/$LOC_CASE could not be recovered (will retry next time)"
+            unreachable+=("$LOC_TAG/$LOC_CASE@$LOC_NODE")
+            shopt -s nullglob
+            continue
+        fi
+
+        status=$(distributed_job_status "$LOC_NODE" "$LOC_ROOT" "$LOC_CASE")
+
+        if [ "$status" == "running" ] || [ "$status" == "missing" ]; then
+            suite_kill_orphan
+            killed+=("$LOC_TAG/$LOC_CASE@$LOC_NODE")
+        fi
+
+        if [ -z "$discard" ]; then
+            case "$status" in
+                complete)
+                    if distributed_pull_success "$LOC_NODE" "$LOC_ROOT" "$LOC_TAG" "$LOC_CASE" "$LOC_JOB"; then
+                        adopted+=("$LOC_TAG/$LOC_CASE")
+                        ui_ok "Recovered finished case $LOC_TAG/$LOC_CASE from $LOC_NODE (it finished while the master was down)"
+                    fi
+                    ;;
+                failed)
+                    distributed_pull_failure "$LOC_NODE" "$LOC_ROOT" "$LOC_TAG" "$LOC_CASE" "$LOC_JOB"
+                    recovered+=("$LOC_TAG/$LOC_CASE (failed)")
+                    ;;
+                *)
+                    if distributed_recover_partial "$LOC_NODE" "$LOC_ROOT" "$LOC_TAG" "$LOC_CASE"; then
+                        recovered+=("$LOC_TAG/$LOC_CASE")
+                    fi
+                    PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/$LOC_TAG/parametricStatus" \
+                        status_set "$LOC_CASE" FAILED "" "$(date +%s)" "" 130 \
+                        "master lost while running; partial files in tags/$LOC_TAG/parametricWork/$LOC_CASE" "$LOC_NODE"
+                    ;;
+            esac
+        fi
+
+        distributed_remove_job "$LOC_NODE" "$LOC_ROOT"
+        rm -f "$f"
+        shopt -s nullglob
+    done
+    shopt -u nullglob
+
+    DIST_RUNTIME=$saveRuntime
+    DIST_SUITE_ID=$saveId
+
+    if [ $(( ${#adopted[@]} + ${#recovered[@]} + ${#killed[@]} + ${#unreachable[@]} )) -gt 0 ]; then
+        history_log "Jobs of an earlier run found on the nodes (master was lost)" \
+            "Finished while the master was down, results pulled: ${adopted[*]:-none}" \
+            "Stopped and partial files recovered: ${recovered[*]:-none}" \
+            "Still running, now stopped: ${killed[*]:-none}" \
+            "Node unreachable, retry later: ${unreachable[*]:-none}"
+    fi
+    return 0
+}
+
+# Stop the job described by the LOC_* variables.
+suite_kill_orphan() {
+    local pid=""
+
+    if [ "$LOC_RUNTIME" == "container" ] && [ "$LOC_TRANSPORT" == "ssh" ] && [ -n "$LOC_CONTAINER" ]; then
+        ssh -o BatchMode=yes -o ConnectTimeout=10 "$LOC_NODE" \
+            "docker rm -f '$LOC_CONTAINER' >/dev/null 2>&1 || true" </dev/null >/dev/null 2>&1
+        return 0
+    fi
+
+    if [ "$LOC_TRANSPORT" == "local" ]; then
+        [ -f "$LOC_ROOT/job.pid" ] && pid=$(cat "$LOC_ROOT/job.pid" 2>/dev/null)
+        [ -n "$pid" ] && kill_process_tree "$pid" TERM
+        sleep 1
+        [ -n "$pid" ] && kill_process_tree "$pid" KILL
+    else
+        pid=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$LOC_NODE" "cat '$LOC_ROOT/job.pid'" </dev/null 2>/dev/null || true)
+        if [ -n "$pid" ]; then
+            ssh -o BatchMode=yes -o ConnectTimeout=10 "$LOC_NODE" \
+                "kill -TERM -$pid 2>/dev/null || kill -TERM $pid 2>/dev/null; sleep 1; kill -KILL -$pid 2>/dev/null || kill -KILL $pid 2>/dev/null; true" \
+                </dev/null >/dev/null 2>&1
+        fi
+    fi
+}

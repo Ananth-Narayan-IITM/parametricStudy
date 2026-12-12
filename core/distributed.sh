@@ -1130,7 +1130,7 @@ distributed_launch_case() {
             PARAMETRIC_WORKER=1 \
             PARAMETRIC_JOB_FILE="$jobRoot/job.env" \
             setsid nohup "$(suite_engine)" "$jobRoot/case" \
-                </dev/null >worker.log 2>&1 &
+                </dev/null >worker.log 2>&1 9>&- &
             echo $! > job.pid
         ) || return 1
     else
@@ -1821,7 +1821,7 @@ distributed_run_queue() {
         fi
 
         if [ "$pendingCount" -gt 0 ] || [ "$activeTotal" -gt 0 ]; then
-            sleep 1
+            sleep 1 9>&-
         fi
     done
 
@@ -2293,6 +2293,11 @@ distributed_register_job() {
         printf 'LOC_TRANSPORT=%q\n' "${DIST_NODE_TRANSPORT[$node]}"
         printf 'LOC_RUNTIME=%q\n' "${DIST_RUNTIME:-openfoam}"
         printf 'LOC_ROOT=%q\n' "$jobRoot"
+        printf 'LOC_TAG=%q\n' "$tag"
+        printf 'LOC_CASE=%q\n' "$caseName"
+        printf 'LOC_SUITE=%q\n' "${DIST_SUITE_ID:-}"
+        printf 'LOC_JOB=%q\n' "${DIST_SUITE_ID:-}-$caseName"
+        printf 'LOC_CONTAINER=%q\n' "${DIST_NODE_CONTAINER[$node]:-}"
     } > "$SUITE_ROOT/running/$tag.$caseName"
 }
 

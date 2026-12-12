@@ -13,5 +13,12 @@ host=$1; shift
 for d in ${FAKE_SSH_DOWN:-}; do
     if [ "$d" == "$host" ]; then echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; fi
 done
+# FAKE_SSH_DOWN_FILE: a file listing hosts that are "powered off"; it can be
+# created or removed while a run is in progress.
+if [ -n "${FAKE_SSH_DOWN_FILE:-}" ] && [ -f "$FAKE_SSH_DOWN_FILE" ] && grep -qx "$host" "$FAKE_SSH_DOWN_FILE"; then
+    echo "ssh: connect to host $host port 22: No route to host" >&2; exit 255
+fi
 if [ $# -eq 0 ]; then exec bash -l; fi
+# a real ssh never hands the caller's open files (the suite lock) to the remote side
+exec 9>&-
 exec bash -c "$*"

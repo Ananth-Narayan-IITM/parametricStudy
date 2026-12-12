@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-13 — Power-cut safety
+
+- A renumbering is journalled; if the machine dies half way, the next command
+  that takes the suite lock rolls it back (`parametricSuite/renumber.journal`).
+- Running jobs are recorded in `parametricSuite/running/`.  After a master power
+  cut or kill, `-r` (or a new run) finds them: finished jobs are pulled, running
+  ones are stopped and their partial files copied to
+  `tags/<tag>/parametricWork/<case>`, node work folders are removed.
+- Partial files of a case that is rerun move to `tags/<tag>/parametricRecovered/`
+  instead of being deleted; `-x` and `-t` clean that folder.
+- Local workers no longer inherit the suite lock; the lock waits up to 3 s for a
+  just-killed master's children.
+- After Ctrl-C, cases the local workers marked as generic failures are relabelled
+  "interrupted by user".
+- `tests/crash.test.sh`: master kill with live workers, finished-meanwhile jobs,
+  slave power loss, renumbering cut at every step.
+
 ## 2026-12-13 — UX: colours, compact metadata, remote -c, type-to-confirm
 
 - Colours adapt to light/dark terminals (`COLORFGBG`, `PARAMETRIC_THEME`);

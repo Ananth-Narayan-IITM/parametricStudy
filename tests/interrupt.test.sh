@@ -14,7 +14,7 @@ solver_processes() {
 test_slow_local_interrupt_then_resume() {
     new_suite empty
     export FAKE_SLEEP=25
-    interrupt_run INT "$W/tags/*/parametricStatus/*.status" "$T_ROOT/out.txt" "$W" -d -y
+    interrupt_run INT "$W/tags/*/parametricWork/*/started.txt" "$T_ROOT/out.txt" "$W" -d -y
     unset FAKE_SLEEP
 
     assert_rc 130 "$IRC" "Ctrl-C ends the run with status 130"
@@ -51,7 +51,7 @@ test_slow_local_interrupt_then_resume() {
 test_slow_sigterm_behaves_like_ctrl_c() {
     new_suite empty
     export FAKE_SLEEP=25
-    interrupt_run TERM "$W/tags/*/parametricStatus/*.status" "$T_ROOT/out.txt" "$W" -d -y
+    interrupt_run TERM "$W/tags/*/parametricWork/*/started.txt" "$T_ROOT/out.txt" "$W" -d -y
     unset FAKE_SLEEP
     assert_rc 130 "$IRC" "SIGTERM ends the run with status 130"
     assert_contains "$OUT" "Interrupted; stopping active cases" "message"
