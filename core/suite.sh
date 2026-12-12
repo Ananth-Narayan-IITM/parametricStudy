@@ -58,7 +58,7 @@ suite_tag_metadata_value() {
 
     value=$(suite_tag_value "$tag" "$key" | tr -d '"')
     [ -n "$value" ] || value=$(suite_main_value "$key")
-    printf '%s' "$value"
+    suite_clean_value "$value"
 }
 
 suite_case_metadata_value() {
@@ -76,20 +76,150 @@ suite_case_metadata_value() {
     printf '%s' "$value"
 }
 
-suite_print_run_metadata() {
-    local tag
+suite_clean_value() {
+    local value=$1
 
-    ui_section "Run metadata"
-    ui_kv "Run tag" "$(suite_main_value runTag)"
-    ui_kv "Comment" "$(suite_main_value runComment)"
-    ui_kv "Note" "$(suite_main_value authorNote)"
+    value=$(printf '%s' "$value" | sed 's/[[:space:]]*\/[[:space:]]*/\//g')
+    if [[ "$value" == \(*\) ]]; then
+        value=$(printf '%s' "$value" | sed -E 's/^\([[:space:]]*/(/; s/[[:space:]]*\)$/)/; s/[[:space:]]+/ /g')
+    fi
+    printf '%s' "$value"
+}
+
+suite_dict_value() {
+    local dict=$1
+    local key=$2
+    local value
+
+    value=$(foamDictionary "$dict" -entry "$key" -value 2>/dev/null | tr -d '"')
+    suite_clean_value "$value"
+}
+
+suite_print_dict_details() {
+    local dict=$1
+    local key value
+    local -A labels=(
+        [solver]="Solver"
+        [studyType]="Study type"
+        [prefix]="Prefix"
+        [processors]="Processors"
+        [parameters]="Parameters"
+        [meshParameters]="Mesh params"
+        [runTag]="Run tag"
+        [runComment]="Comment"
+        [authorNote]="Note"
+        [tag]="Tagged suite"
+        [tagCases]="Tag cases"
+        [tagMerge]="Tag merge"
+        [distributed]="Distributed"
+        [nodesFile]="Nodes file"
+        [tagNodesFile]="Tag nodes file"
+        [tagAffinityFallback]="Affinity fallback"
+        [availableCores]="Available cores"
+        [maxConcurrentCases]="Concurrent cases"
+        [utilizationTarget]="Utilization"
+        [continueFromPrevious]="Continue previous"
+        [storeAllTime]="Store all time"
+        [logTimeZone]="Log time zone"
+        [coreScreening]="Core screening"
+        [coreList]="Core list"
+        [coreEffMin]="Core efficiency"
+        [optimalCore]="Optimal core"
+        [nodeLoadGuard]="Load guard"
+        [nodeLoadMargin]="Load margin"
+        [nodeLoadInterval]="Load interval"
+        [capacityWaitReport]="Capacity report"
+        [workerRuntime]="Worker runtime"
+        [containerImage]="Container image"
+        [containerUser]="Container user"
+        [containerSource]="Container source"
+        [containerMount]="Container mount"
+        [containerEnvScript]="Container env"
+        [containerGroup]="Container group"
+        [containerShmSize]="Container shm"
+        [containerAllmake]="Allmake"
+        [containerAllmakeLocal]="Allmake local"
+        [containerAllmakeTimeout]="Allmake timeout"
+        [containerKeepOnFailure]="Keep on failure"
+        [meshFile]="Mesh file"
+        [meshOut]="Mesh output"
+        [runUser]="Run user"
+        [nodeIp]="Node IP"
+        [sshIp]="SSH IP"
+        [identitySource]="Identity source"
+        [node]="Node"
+    )
+    local -a order=(
+        solver studyType prefix processors parameters meshParameters
+        runTag runComment authorNote
+        tag tagCases tagMerge
+        distributed nodesFile tagNodesFile tagAffinityFallback
+        availableCores maxConcurrentCases utilizationTarget
+        continueFromPrevious storeAllTime logTimeZone
+        coreScreening coreList coreEffMin optimalCore
+        nodeLoadGuard nodeLoadMargin nodeLoadInterval capacityWaitReport
+        workerRuntime containerImage containerUser containerSource
+        containerMount containerEnvScript containerGroup containerShmSize
+        containerAllmake containerAllmakeLocal containerAllmakeTimeout
+        containerKeepOnFailure
+        meshFile meshOut
+        runUser nodeIp sshIp identitySource node
+    )
+
+    for key in "${order[@]}"; do
+        value=$(suite_dict_value "$dict" "$key")
+        [ -z "$value" ] && continue
+        ui_kv "${labels[$key]:-$key}" "$value"
+    done
+}
+
+suite_print_run_metadata() {
+    local tag key value cases done failed state first last
+
+    ui_section "Main metadata"
+    ui_kv "Case directory" "$CASE_DIR"
+    ui_kv "ParamDict" "$CASE_DIR/system/paramDict"
+    ui_kv "History" "$(history_file)"
+    suite_print_dict_details "$CASE_DIR/system/paramDict"
+
+    if [ -f "$SUITE_ROOT/summary.csv" ]; then
+        ui_section "Suite summary"
+        suite_print_summary_rows
+    fi
 
     for tag in "${SUITE_TAGS[@]}"; do
-        printf '  %-24s tag=%s | comment=%s | note=%s\n' \
-            "$tag" \
-            "$(suite_tag_metadata_value "$tag" runTag)" \
-            "$(suite_tag_metadata_value "$tag" runComment)" \
-            "$(suite_tag_metadata_value "$tag" authorNote)"
+        ui_section "Tag: $tag"
+        ui_kv "Tag directory" "$CASE_DIR/tags/$tag"
+        ui_kv "ParamDict" "$CASE_DIR/tags/$tag/system/paramDict"
+        suite_print_dict_details "$CASE_DIR/tags/$tag/system/paramDict"
+        ui_kv "Effective run tag" "$(suite_tag_metadata_value "$tag" runTag)"
+        ui_kv "Effective comment" "$(suite_tag_metadata_value "$tag" runComment)"
+        ui_kv "Effective note" "$(suite_tag_metadata_value "$tag" authorNote)"
+
+        if [ -f "$SUITE_ROOT/tags/$tag.status" ]; then
+            cases=""
+            done=""
+            failed=""
+            state=""
+            first=""
+            last=""
+            while IFS='=' read -r key value; do
+                case "$key" in
+                    cases) cases=$value ;;
+                    done) done=$value ;;
+                    failed) failed=$value ;;
+                    state) state=$value ;;
+                    firstCase) first=$value ;;
+                    lastCase) last=$value ;;
+                esac
+            done < "$SUITE_ROOT/tags/$tag.status"
+            ui_kv "Cases" "${cases:-?}"
+            ui_kv "Done" "${done:-?}"
+            ui_kv "Failed" "${failed:-?}"
+            ui_kv "Status" "${state:-?}"
+            ui_kv "First case" "${first:-?}"
+            ui_kv "Last case" "${last:-?}"
+        fi
     done
 }
 
@@ -108,10 +238,31 @@ suite_metadata_command() {
 }
 
 show_run_metadata_main() {
-    ui_section "Run metadata"
-    ui_kv "Run tag" "${runTag:-}"
-    ui_kv "Comment" "${runComment:-}"
-    ui_kv "Note" "${authorNote:-}"
+    local total done failed
+
+    ui_section "Main metadata"
+    ui_kv "Case directory" "$CASE_DIR"
+    ui_kv "ParamDict" "$CASE_DIR/system/paramDict"
+    ui_kv "History" "$(history_file)"
+    suite_print_dict_details "$CASE_DIR/system/paramDict"
+
+    if [ -f "$CASE_DIR/paramDatabase/paramTable.csv" ]; then
+        total=$(( $(wc -l < "$CASE_DIR/paramDatabase/paramTable.csv") - 1 ))
+        done=$(awk -F, '
+            NR==1 { for (i=1;i<=NF;i++) if ($i=="status") s=i; next }
+            s && $s=="DONE" { n++ }
+            END { print n+0 }
+        ' "$CASE_DIR/paramDatabase/paramTable.csv")
+        failed=$(awk -F, '
+            NR==1 { for (i=1;i<=NF;i++) if ($i=="status") s=i; next }
+            s && $s=="FAILED" { n++ }
+            END { print n+0 }
+        ' "$CASE_DIR/paramDatabase/paramTable.csv")
+        ui_section "Case summary"
+        ui_kv "Cases" "$total"
+        ui_kv "Done" "$done"
+        ui_kv "Failed" "$failed"
+    fi
 }
 
 suite_tag_prefix() {

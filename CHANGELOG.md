@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-12 — Expanded metadata report
+
+- `--metadata` now prints all non-empty main and per-tag `paramDict` details,
+  the suite summary, and per-tag case counts/status.  It is the single place to
+  inspect solver, parameters, tag settings, distributed/container settings, run
+  metadata, and tag progress before deciding what to delete, clean, merge, or
+  renumber.
+- Values are normalized for readability (paths, time zones, and lists).
+
 ## 2026-12-12 — Case renumbering, tag deletion, and plain-text history
 
 - Added `--renumber-cases START-END` to delete selected tags and compact the

@@ -1360,7 +1360,7 @@ allParametric --append       # or -a
 allParametric --backup       # or -b
 allParametric --rerun <case...>   # or -r
 allParametric --case <caseName>    # or -c
-allParametric --metadata        # runTag, runComment, authorNote (main and tags)
+allParametric --metadata        # all main and per-tag paramDict details
 allParametric --run-info        # alias for --metadata
 allParametric --append --tag <tag...>   # limit a tagged run to one or more tags
 allParametric --append --tags <tag...>  # same as --tag
@@ -1404,9 +1404,16 @@ allParametric --metadata
 allParametric --run-info
 ```
 
-In a tagged suite this prints the main `system/paramDict` values followed by one
-line per tag, using each tag's own `system/paramDict` when it defines the key.
-The same metadata block is printed at the end of every suite run.
+In a tagged suite this prints:
+
+- the main `system/paramDict` details, including solver, study type, prefix,
+  parameters, tag settings, distributed/container settings, and run metadata;
+- the suite summary table;
+- one section per tag with the tag's `system/paramDict` details, effective run
+  metadata, and case counts/status.
+
+The same metadata block is printed at the end of every suite run.  Use this view
+to decide which tags or cases to delete, clean, merge, or renumber.
 
 ### Failed cases
 
