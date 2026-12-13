@@ -1,0 +1,71 @@
+Parametric Study History
+Case directory: /usr/lib/openfoam/openfoam2406/src/solutionMonitoring/parametricStudy/testCase/container
+======================================================================
+
+2026-12-13 08:04:04 IST
+Suite run completed with failures
+  By: poisson@poisson
+  Command: allParametric -d
+  Tags: h0R20
+  Cases: 6
+  Elapsed: 00:00:28
+  Highest case: h0R20v6
+  Tag h0R20: 0 done, 0 failed (of 6)
+----------------------------------------------------------------------
+
+2026-12-13 08:04:02 IST
+Tags merged
+  By: poisson@poisson
+  Command: allParametric -d
+  Tags: h0R20
+  Merged cases: 6
+  Main cases: 6
+----------------------------------------------------------------------
+
+2026-12-13 08:04:01 IST
+Tag finalized
+  By: poisson@poisson
+  Command: allParametric -d
+  Tag: h0R20
+  Cases: 6
+  Failed: 0
+  Run tag: 1e-7, Primal tolerance
+  Comment: Primal Solution
+  Note: Su2021; Wu2015
+----------------------------------------------------------------------
+
+2026-12-13 08:03:36 IST
+Suite execution
+  By: poisson@poisson
+  Command: allParametric -d
+  Tags: h0R20
+  Cases: 6
+  Execution: distributed (nodes file: /usr/lib/openfoam/openfoam2406/src/solutionMonitoring/parametricStudy/testCase/container/system/nodes.conf)
+  Cases per tag:
+    h0R20: 6 case(s) h0R20v1-6
+  Suite ID: 20261213T080336-3855934-20599
+----------------------------------------------------------------------
+
+2026-12-13 08:03:36 IST
+Tag results deleted
+  By: poisson@poisson
+  Command: allParametric -d
+  Tag: h0R20
+  Removed: parametricStudy, paramDatabase, coreScalingLogs, backups
+  Run tag: 1e-7, Primal tolerance
+  Comment: Primal Solution
+  Note: Su2021; Wu2015
+----------------------------------------------------------------------
+
+2026-12-13 08:03:36 IST
+Suite run started
+  By: poisson@poisson
+  Command: allParametric -d
+  Mode: --delete
+  Tags: h0R20
+  Tag details:
+    h0R20: 8 rank(s) per case, prefix h0R20v; Run tag: 1e-7, Primal tolerance; Comment: Primal Solution; Note: Su2021; Wu2015
+  Run tag: 1e-7, Primal tolerance
+  Comment: Primal Solution
+  Note: Su2021; Wu2015
+----------------------------------------------------------------------

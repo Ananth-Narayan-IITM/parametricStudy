@@ -296,6 +296,37 @@ Two more guards: `-a` warns when new cases repeat parameter values that already
 exist in the same tag, and `-r` warns when a case to rerun holds values that the
 tag's `paramDict` no longer lists (resume uses the stored `caseMatrix.csv`).
 
+### Terminating one case on purpose (`-X`)
+
+When the log of a running case shows that it will not converge, stop just that case
+from any terminal on the master:
+
+```bash
+allParametric -X c12 -W "residuals diverge after 200 iterations"
+allParametric -X c12 c15 -W "bad mesh"          # several cases, one reason
+allParametric -X c12                            # on a terminal: asks for the reason
+```
+
+- The reason is **required**: it is asked for when `-W` is missing, Enter alone
+  cancels, and without a terminal `-W` must be given.
+- Only the solver of that case is stopped (on the node where it runs, also inside a
+  container); the suite goes on with all other cases.
+- The case counts as **finished (state `DONE`)** with the note `terminated manually
+  by <user>: <reason>`, not as a failure, so the tag is finalized normally and `-r`
+  does not rerun it.
+- The files that exist are kept and brought back to the usual place,
+  `tags/<tag>/parametricStudy/<case>/` on the master.  A parallel case is
+  reconstructed (`reconstructPar -latestTime`); if that is not possible the
+  `processor*` folders are archived instead.  The archive holds `TERMINATED.txt`
+  (who, when, reason).
+- The reason is stored in the case status, the result table (`reason` column),
+  `parametricHistory.txt`, and shown by `-c` (`State DONE (terminated manually)`),
+  `-l` (`1 terminated manually`), `-m` (case groups: `DONE 4 (1 term)`) and in the
+  `Completed ...` line of the run.
+- Works for tagged and plain studies, local and node runs.  `-n` shows what would
+  be stopped.  Only RUNNING cases can be terminated (a QUEUED case has not started;
+  a finished one has nothing to stop).
+
 ### Scheduling rules
 
 - `maxConcurrentCases auto` lets the scheduler fill the capacity:
@@ -3403,6 +3434,8 @@ after a list.
 | `-R C...` | `--rerun` | Rerun named cases from the base case (`case` or `tag/case`) |
 | `-c NAME` | `--case` | Show one case; follows the live log while running |
 | `-D C...` | `--delete-cases` | Delete cases, logs and database rows |
+| `-X C...` | `--terminate` | Stop running case(s) on purpose; keeps the files, counts as finished |
+| `-W text` | `--reason` | Why (with `-X`; asked for when missing) |
 | `-t T...` | `--delete-tags` | Delete tags and all of their results |
 | `-N A-B` | `--renumber` | Keep cases A..B, drop other tags, renumber from 1 |
 |  | `--renumber-tags T...` | Renumber the cases of tags, in the order given |

@@ -7,8 +7,8 @@
 # after the command line is parsed and validated, so hundreds of combinations
 # run in a few seconds without touching any study.
 
-COMMANDS=("" "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "-N 5-12" "--renumber-tags beta" "-M" "-x" "-H" "-k")
-MODIFIERS=("-a" "-b" "-d" "-n" "-y" "-s" "-f" "--purge" "-T alpha" "-S 3")
+COMMANDS=("" "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "-N 5-12" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1")
+MODIFIERS=("-a" "-b" "-d" "-n" "-y" "-s" "-f" "--purge" "-T alpha" "-S 3" "-W why")
 
 cmd_kind() {
     case "$1" in
@@ -26,6 +26,7 @@ cmd_kind() {
         "-x")                     echo clean ;;
         "-H")                     echo history ;;
         "-k")                     echo check ;;
+        "-X c1")                  echo terminate ;;
     esac
 }
 
@@ -35,12 +36,13 @@ expected_valid() {
     case "$mod" in
         -a|-b|-d)  [ "$kind" == run ] ;;
         -y)        return 0 ;;
-        -n)        case "$kind" in delcases|deltags|renumber|rentags|rerun|resume|clean) return 0 ;; *) return 1 ;; esac ;;
+        -n)        case "$kind" in delcases|deltags|renumber|rentags|rerun|resume|clean|terminate) return 0 ;; *) return 1 ;; esac ;;
         -s)        case "$kind" in run|rerun|resume) return 0 ;; *) return 1 ;; esac ;;
         -f)        [ "$kind" == renumber ] ;;
         --purge)   case "$kind" in deltags|renumber) return 0 ;; *) return 1 ;; esac ;;
         "-T alpha") case "$kind" in run|clean|resume|merge|check) return 0 ;; *) return 1 ;; esac ;;
         "-S 3")    case "$kind" in renumber|rentags) return 0 ;; *) return 1 ;; esac ;;
+        "-W why")  [ "$kind" == terminate ] ;;
     esac
 }
 
@@ -71,8 +73,8 @@ test_every_command_with_every_modifier() {
 test_every_pair_of_commands() {
     new_suite ok
     local a b ka kb bad=0 n=0 skip
-    for a in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "-N 5-12" "--renumber-tags beta" "-M" "-x" "-H" "-k"; do
-        for b in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "-N 5-12" "--renumber-tags beta" "-M" "-x" "-H" "-k"; do
+    for a in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "-N 5-12" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1"; do
+        for b in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "-N 5-12" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1"; do
             ka=$(cmd_kind "$a"); kb=$(cmd_kind "$b")
             # shellcheck disable=SC2086
             parse_only $a $b

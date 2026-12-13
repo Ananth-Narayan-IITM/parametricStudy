@@ -224,7 +224,10 @@ show_case_details() {
 
     ui_section "CASE $caseName"
     ui_kv "Tag" "${caseTagValue:-${PARAMETRIC_TAG:-untagged}}"
-    ui_kv "State" "${state:-unknown}"
+    case "$caseReason" in
+        "terminated manually"*) ui_kv "State" "${state:-unknown} (terminated manually)" ;;
+        *)                      ui_kv "State" "${state:-unknown}" ;;
+    esac
     [ -n "$caseRunTag" ] && ui_kv "Run tag" "$caseRunTag"
     [ -n "$caseRunComment" ] && ui_kv "Comment" "$caseRunComment"
     [ -n "$caseAuthorNote" ] && ui_kv "Note" "$caseAuthorNote"

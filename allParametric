@@ -39,6 +39,8 @@ TAG_FILTER=()
 DELETE_CASES=()
 DELETE_TAGS=()
 RENUMBER_TAGS=()
+TERMINATE_CASES=()
+TERMINATE_REASON=""
 RENUMBER_RANGE=""
 RENUMBER_START=""
 HISTORY_COUNT=""
@@ -79,6 +81,8 @@ Cases
   -c, --case NAME         Show one case; follows the log while it runs
   -R, --rerun C...        Rerun named cases from the base case (C or tag/C)
   -D, --delete-cases C... Delete cases, their logs and database rows
+  -X, --terminate C...    Stop a running case on purpose (not converging); its files are kept
+  -W, --reason "text"     Why (asked for when left out); stored with the case and in the history
 
 Tags and numbering
   -t, --delete-tags T...  Delete tags (a tag may be the last one)
@@ -116,6 +120,7 @@ Examples
   allParametric -r -n                             what would a resume do?
   allParametric -r -y                             resume without asking
   allParametric -R c12 c15                        rerun two cases
+  allParametric -X c12 -W "not converging"        stop a running case, keep its files
   allParametric -t coarse fine -n                 preview a tag deletion
   allParametric -t fine -y                        delete a tag (no backup is made)
   allParametric -N 81-100 -t coarse -S 1 -n       preview compaction of 81..100
@@ -342,6 +347,16 @@ parse_args() {
                     i=$((i + 1))
                 fi
                 ;;
+            --terminate|-X)
+                set_command terminate "$arg" || return 1
+                seen_opt terminate; curList=TERMINATE_CASES
+                ;;
+            --reason|-W)
+                takeValue || return 1
+                TERMINATE_REASON=$value
+                seen_opt reason
+                curList=""
+                ;;
             --check|-k)
                 set_command check "$arg" || return 1
                 curList=""
@@ -409,6 +424,7 @@ positional() {
         DELETE_CASES)   DELETE_CASES+=("$word") ;;
         DELETE_TAGS)    DELETE_TAGS+=("$word") ;;
         RENUMBER_TAGS)  RENUMBER_TAGS+=("$word") ;;
+        TERMINATE_CASES) TERMINATE_CASES+=("$word") ;;
         TAG_FILTER)     TAG_FILTER+=("$word") ;;
         *)
             if [ -n "$CASE_DIR" ]; then
@@ -452,6 +468,12 @@ validate_args() {
         case)
             if [ -z "$CASE_QUERY" ]; then
                 die "--case requires a case name"
+                return 1
+            fi
+            ;;
+        terminate)
+            if [ ${#TERMINATE_CASES[@]} -eq 0 ]; then
+                die "$COMMAND_OPT needs at least one running case (e.g. -X c12 -W \"not converging\")"
                 return 1
             fi
             ;;
@@ -514,6 +536,11 @@ validate_args() {
         RENUMBER_START=$((10#$RENUMBER_START))
     fi
 
+    if has_opt reason && [ "$cmd" != "terminate" ]; then
+        die "--reason only applies to --terminate (-X)"
+        return 1
+    fi
+
     if [ "$FORCE" -eq 1 ] && [ "$cmd" != "renumber-cases" ]; then
         die "--force only applies to --renumber with --delete-tags"
         return 1
@@ -547,7 +574,7 @@ validate_args() {
 
     if [ "$DRY_RUN" -eq 1 ]; then
         case "$cmd" in
-            delete-cases|delete-tags|renumber-cases|renumber-tags|rerun|rerun-unfinished|clean) ;;
+            delete-cases|delete-tags|renumber-cases|renumber-tags|rerun|rerun-unfinished|clean|terminate) ;;
             *) die "--dry-run does not apply to $shown"; return 1 ;;
         esac
     fi
@@ -774,6 +801,7 @@ source "$PARAMETRIC_CORE_DIR/parallel.sh"
 source "$PARAMETRIC_CORE_DIR/coreScreening.sh"
 source "$PARAMETRIC_CORE_DIR/suite.sh"
 source "$PARAMETRIC_CORE_DIR/check.sh"
+source "$PARAMETRIC_CORE_DIR/terminate.sh"
 source "$PARAMETRIC_CORE_DIR/distributed.sh"
 
 handle_failed_run() {
@@ -868,6 +896,11 @@ fi
 
 if [ "$COMMAND" == "check" ]; then
     run_check
+    exit $?
+fi
+
+if [ "$COMMAND" == "terminate" ]; then
+    terminate_cases "${TERMINATE_CASES[@]}"
     exit $?
 fi
 

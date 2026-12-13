@@ -68,6 +68,17 @@ archive_case() {
     fi
   done
 
+  # A manually terminated case: say so inside the archive and, when the latest
+  # data could not be reconstructed, keep the decomposed folders.
+  if [ -f TERMINATED.txt ]; then
+    copy_item TERMINATED.txt "$dest/"
+  fi
+  if [ -f .keep_processors ]; then
+    for d in processor*/; do
+      [ -d "$d" ] && copy_item "${d%/}" "$dest/"
+    done
+  fi
+
   # Copy engine summary log
   if [ -f "$logFile" ]; then
     copy_item "$logFile" "$dest/"

@@ -54,6 +54,10 @@ while time.time() < deadline:
             ans = {'right': token, 'wrong': token + 'x', 'empty': '', 'text': 'banana',
                    'upper': token.upper()}.get(mode, '')
             os.write(fd, (ans + '\n').encode())
+        elif buf.endswith('Enter alone cancels): ') and 'r' not in answered:
+            answered.add('r')
+            ans = {'empty': ''}.get(mode, 'residuals are diverging')
+            os.write(fd, (ans + '\n').encode())
         elif buf.rstrip().endswith('[y/N]') and 'y' not in answered:
             answered.add('y')
             os.write(fd, (('y' if mode == 'yes' else 'n') + '\n').encode())

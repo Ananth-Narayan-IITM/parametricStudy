@@ -1615,8 +1615,10 @@ suite_report_case_result() {
             node=${ST_NODE:-$(suite_case_node "$tag" "$caseName")}
             endTime=$(fmt_wallclock "$ST_END")
             elapsed=$(fmt_duration "$ST_ELAPSED")
-            ui_ok "Completed $tag/$caseName at $endTime on $node  ($elapsed)  [running $runCount, queued $queueCount]"
-            logLine="[ OK ] Completed $tag/$caseName at $endTime on $node  ($elapsed)"
+            local termNote=""
+            case "${ST_REASON:-}" in "terminated manually"*) termNote=" -- ${ST_REASON}" ;; esac
+            ui_ok "Completed $tag/$caseName at $endTime on $node  ($elapsed)${termNote}  [running $runCount, queued $queueCount]"
+            logLine="[ OK ] Completed $tag/$caseName at $endTime on $node  ($elapsed)${termNote}"
             ;;
         FAILED)
             node=${ST_NODE:-$(suite_case_node "$tag" "$caseName")}
@@ -3677,7 +3679,7 @@ suite_merge_command() {
 suite_status() {
     local tag caseName number state
     local highest nextNumber unfinished=0
-    local -A cases=() doneN=() failedN=() runN=() queuedN=() otherN=() firstC=() lastC=()
+    local -A cases=() doneN=() failedN=() runN=() queuedN=() otherN=() firstC=() lastC=() termN=()
     local -a tags=()
 
     if ! suite_is_enabled; then
@@ -3702,7 +3704,10 @@ suite_status() {
         [ -z "${firstC[$tag]:-}" ] && firstC[$tag]=$caseName
         lastC[$tag]=$caseName
         case "$state" in
-            DONE)    doneN[$tag]=$(( ${doneN[$tag]:-0} + 1 )) ;;
+            DONE)
+                doneN[$tag]=$(( ${doneN[$tag]:-0} + 1 ))
+                suite_case_terminated "$tag" "$caseName" && termN[$tag]=$(( ${termN[$tag]:-0} + 1 ))
+                ;;
             FAILED)  failedN[$tag]=$(( ${failedN[$tag]:-0} + 1 )) ;;
             RUNNING) runN[$tag]=$(( ${runN[$tag]:-0} + 1 )) ;;
             QUEUED)  queuedN[$tag]=$(( ${queuedN[$tag]:-0} + 1 )) ;;
@@ -3723,7 +3728,7 @@ suite_status() {
             "$(ui_fit "$tag" 16)" "$listed" "${cases[$tag]:-0}" "${doneN[$tag]:-0}" \
             "${failedN[$tag]:-0}" "${runN[$tag]:-0}" \
             "$(( ${queuedN[$tag]:-0} + ${otherN[$tag]:-0} ))" \
-            "${firstC[$tag]:+${firstC[$tag]}..${lastC[$tag]}}"
+            "${firstC[$tag]:+${firstC[$tag]}..${lastC[$tag]}}${termN[$tag]:+  (${termN[$tag]} terminated manually)}"
     done
     } | ui_paint
     for tag in "${tags[@]}"; do
@@ -4910,7 +4915,7 @@ suite_print_case_groups() {
     local -a names=()
     local -A stateCount=()
     local tagRunTag tagComment tagNote
-    local differs=0
+    local differs=0 groupTerm=0
 
     # Emits one TSV row for the group collected so far.
     flush_group() {
@@ -4921,6 +4926,7 @@ suite_print_case_groups() {
         for s in DONE FAILED RUNNING QUEUED; do
             [ -n "${stateCount[$s]:-}" ] && states+="${states:+, }$s ${stateCount[$s]}"
         done
+        [ "${groupTerm:-0}" -gt 0 ] && states+=" (${groupTerm} term)"
         for s in "${!stateCount[@]}"; do
             case "$s" in DONE|FAILED|RUNNING|QUEUED) continue ;; esac
             states+="${states:+, }${s:-unknown} ${stateCount[$s]}"
@@ -4970,9 +4976,13 @@ suite_print_case_groups() {
                 curNote=$note
                 names=()
                 stateCount=()
+                groupTerm=0
             fi
             names+=("$caseName")
             stateCount[$state]=$(( ${stateCount[$state]:-0} + 1 ))
+            if [ "$state" == "DONE" ] && suite_case_terminated "$tag" "$caseName"; then
+                groupTerm=$((groupTerm + 1))
+            fi
         done < <(suite_emit_case_index)
         flush_group
         # the footnote flag travels through the subshell below via a marker row
@@ -5600,4 +5610,29 @@ suite_resume_dict_warnings() {
         printf '         %s\n' "${notes[$i]}" >&2
     done
     ui_warn "Editing the paramDict does not change a resumed case.  To change its values edit tags/<tag>/paramDatabase/caseMatrix.csv, or delete the case (-D) and add the new values with -a."
+}
+
+# The note stored with a case ("terminated manually by ...", failure reasons).
+suite_case_reason() {
+    local tag=$1 caseName=$2 table value
+
+    if [ -f "$CASE_DIR/tags/$tag/parametricStatus/$caseName.status" ]; then
+        value=$(sed -n 's/^reason=//p' "$CASE_DIR/tags/$tag/parametricStatus/$caseName.status" | head -n1)
+        [ -n "$value" ] && { printf '%s' "$value"; return 0; }
+    fi
+    for table in "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv" "$CASE_DIR/paramDatabase/paramTable.csv"; do
+        [ -f "$table" ] || continue
+        value=$(awk -F, -v c="$caseName" '
+            NR==1 { for (i=1;i<=NF;i++) if ($i=="reason") r=i; next }
+            $1==c && r { print $r; exit }' "$table")
+        [ -n "$value" ] && { printf '%s' "$value"; return 0; }
+    done
+    return 0
+}
+
+suite_case_terminated() {
+    case "$(suite_case_reason "$1" "$2")" in
+        "terminated manually"*) return 0 ;;
+    esac
+    return 1
 }

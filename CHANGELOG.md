@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-13 — Terminate a running case on purpose
+
+- `-X` / `--terminate <case...>` with `-W` / `--reason "text"` stops the solver of
+  one running case (local, on a node, in a container) while the suite continues.
+  The reason is asked for when missing and is required.
+- The case counts as finished (DONE, "terminated manually by <user>: <reason>"):
+  its files are archived (latest time reconstructed, or `processor*` kept) and pulled
+  back to `tags/<tag>/parametricStudy/<case>`, with `TERMINATED.txt`.  The reason is
+  in the status, result table, history, `-c`, `-l`, `-m`.
+- Tests: `tests/terminate.test.sh`.
+
 ## 2026-12-13 — geoParameters, --check and guards
 
 - `geoParameters (Nx Ny);` declares parameters that are variables of the `.geo`

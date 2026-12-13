@@ -523,9 +523,11 @@ run_case() {
     rc=$?
 
     if [ "$rc" -eq 0 ]; then
+        doneReason=""
+        [ -f "$workDir/.terminated" ] && doneReason=$(cat "$workDir/.terminated")
         rm -rf "$workDir"
-        mark_case_finished "$caseName" 0
-        ui_ok "[DONE] $caseName"
+        mark_case_finished "$caseName" 0 "$doneReason"
+        ui_ok "[DONE] $caseName${doneReason:+ ($doneReason)}"
     else
         reason=""
         if [ -f "$workDir/runFailure" ]; then

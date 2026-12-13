@@ -178,8 +178,9 @@ EOT
 #!/bin/bash
 # Fake solver: leaves a partial result, sleeps FAKE_SLEEP seconds, fails when
 # M == 99, else writes the final time directory.
-mkdir -p 0.5
+mkdir -p 0.5 processor0/0.5
 echo "partial" > 0.5/partial
+echo "decomposed" > processor0/0.5/U
 echo "started" > started.txt
 echo "solver iteration 1 residual 1e-3"
 sleep "${FAKE_SLEEP:-0}"

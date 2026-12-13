@@ -40,13 +40,13 @@ test_help_covers_every_option() {
     local opt help
     help=$("$ENGINE" -h 2>&1)
     for opt in --append --backup --delete --metadata --status --resume --clean \
-               --delete-tags --delete-cases --rerun --case --renumber \
+               --delete-tags --delete-cases --terminate --reason --rerun --case --renumber \
                --renumber-tags --start --force --purge --merge-tags --tag \
                --dry-run --yes --save-on-failure --check --export --history --version \
                --help --completion; do
         assert_contains "$help" -- "$opt" "help mentions $opt"
     done
-    for opt in "-a," "-b," "-d," "-m," "-l," "-r," "-x," "-t," "-D," "-R," "-c," "-N," "-S," \
+    for opt in "-a," "-b," "-d," "-m," "-l," "-r," "-x," "-t," "-D," "-X," "-W," "-R," "-c," "-N," "-S," \
                "-f," "-M," "-T," "-n," "-y," "-s," "-k," "-e," "-H," "-V," "-h,"; do
         assert_contains "$help" "$opt" "help lists short $opt"
     done

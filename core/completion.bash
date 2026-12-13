@@ -46,7 +46,7 @@ _allParametric() {
     local opts="
         -a --append -b --backup -d --delete
         -m --metadata -l --status -r --resume -x --clean
-        -t --delete-tags -D --delete-cases -R --rerun -c --case
+        -t --delete-tags -D --delete-cases -X --terminate -W --reason -R --rerun -c --case
         -N --renumber --renumber-tags -S --start -f --force --purge
         -M --merge-tags -T --tag
         -n --dry-run -y --yes -s --save-on-failure
@@ -77,10 +77,10 @@ _allParametric() {
         -T|--tag|--tags|-t|--delete-tags|--renumber-tags)
             COMPREPLY=($(compgen -W "$(_allParametric_tags "$dir")" -- "$cur"))
             ;;
-        -c|--case|-R|--rerun|-D|--delete-cases)
+        -c|--case|-R|--rerun|-D|--delete-cases|-X|--terminate)
             COMPREPLY=($(compgen -W "$(_allParametric_cases "$dir")" -- "$cur"))
             ;;
-        -S|--start|-N|--renumber|--renumber-cases|-H|--history)
+        -S|--start|-N|--renumber|--renumber-cases|-H|--history|-W|--reason)
             COMPREPLY=()
             return 0
             ;;
