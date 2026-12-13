@@ -96,9 +96,8 @@ allParametric -r -n                 # what would a resume do?   (-r -y does it)
 allParametric -t coarse -n          # what would deleting a tag remove? (-y does it)
 ```
 
-Destructive commands (`-d`, `-D`, `-t`, `-N`, `-M`, `-x`) ask you to type what is
-being removed (or answer a small sum) before removing anything.  Enter or a wrong
-answer cancels.
+Destructive commands (`-d`, `-D`, `-t`, `-N`, `-M`, `-x`) ask you to type a random
+captcha before removing anything.  Enter or a wrong code cancels.
 Use `-y` to skip the question in scripts; without a terminal `-y` is required.
 Use `-n` (dry run) first when you are unsure: it prints exactly what would
 change and touches nothing.
@@ -3498,25 +3497,28 @@ tools cannot read such paths).
 
 ### 13.3 Safety
 
-Every command that removes data asks for a confirmation that makes you look at
-what is lost:
+Every command that removes data (`-d`, `-D`, `-t`, `-N`, `--renumber-tags`, `-M`,
+`-x`) shows what is about to be lost and asks for a captcha:
 
 ```text
    CONFIRM  Delete these tags and all of their results (no backup is made)?
+  About to delete: beta gamma
   This cannot be undone.  Press Enter alone to cancel.
-  To confirm, type  "beta gamma"  :
+
+      Captcha:   w | 3 | Q | 2 | t | w
+
+  Type the 6 characters without spaces or bars (upper/lower case matters):
 ```
 
-| Command | You type |
-|---|---|
-| `-t` | the tag names, as shown (case does not matter) |
-| `-D` | `delete N` (N = number of cases) |
-| `-x`, `-d` | the case folder name |
-| `-N`, `--renumber-tags`, `-M` | an arithmetic answer (`what is 7 + 4?`) |
+Type `w3Q2tw`.  The code is six random letters and digits, new every time, so
+there is nothing to copy and nothing to type on reflex.  Upper and lower case
+letters are different; the look-alikes `0 O o 1 l I` are never used, so every
+character can be read without doubt.  Typing it with the bars and spaces as shown
+is accepted too.
 
-Enter alone, a wrong answer, or no terminal without `-y` cancels with exit
-status 1 and changes nothing.  `PARAMETRIC_CONFIRM=math` asks the arithmetic
-question for everything.  `-r` asks `[y/N]`.
+Enter alone, a wrong code, or no terminal without `-y` cancels with exit status 1
+and changes nothing.  `PARAMETRIC_CONFIRM=math` asks an arithmetic question
+instead.  `-r` asks `[y/N]`; `-X` asks for the reason.
 
 ### 13.3a Colours
 

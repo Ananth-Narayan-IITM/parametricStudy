@@ -2,6 +2,15 @@ Parametric Study History
 Case directory: /usr/lib/openfoam/openfoam2406/src/solutionMonitoring/parametricStudy/testCase/container
 ======================================================================
 
+2026-12-13 10:14:53 IST
+Cleanup completed
+  By: poisson@poisson
+  Command: allParametric -x
+  Scope: whole
+  Tags: h0R20
+  Removed: tag and merged results, work/log/status folders
+----------------------------------------------------------------------
+
 2026-12-13 08:04:04 IST
 Suite run completed with failures
   By: poisson@poisson

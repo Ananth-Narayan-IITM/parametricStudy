@@ -48,11 +48,13 @@ while time.time() < deadline:
             ans = {'right': str(solve(buf)), 'wrong': str(solve(buf) + 1),
                    'empty': '', 'text': 'banana'}.get(mode, '')
             os.write(fd, (ans + '\n').encode())
-        elif re.search(r'To confirm, type\s+"(.*)"\s+: $', buf) and 't' not in answered:
+        elif re.search(r'upper/lower case matters\): $', buf) and 't' not in answered:
             answered.add('t')
-            token = re.search(r'To confirm, type\s+"(.*)"\s+: $', buf).group(1)
-            ans = {'right': token, 'wrong': token + 'x', 'empty': '', 'text': 'banana',
-                   'upper': token.upper()}.get(mode, '')
+            m = re.findall(r'Captcha:\s+(\S) \| (\S) \| (\S) \| (\S) \| (\S) \| (\S)', buf)[-1]
+            code = ''.join(m)
+            ans = {'right': code, 'wrong': code[:-1] + ('x' if code[-1] != 'x' else 'y'),
+                   'empty': '', 'text': 'banana', 'upper': code.swapcase(),
+                   'spaced': ' | '.join(code), 'short': code[:-1]}.get(mode, '')
             os.write(fd, (ans + '\n').encode())
         elif buf.endswith('Enter alone cancels): ') and 'r' not in answered:
             answered.add('r')

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-13 — Captcha confirmation
+
+- Deletions, renumbering, merging and cleaning now show what is lost and ask for a
+  random 6-character captcha (`w | 3 | Q | 2 | t | w` -> type `w3Q2tw`): letters of
+  both cases and digits, never `0 O o 1 l I`, always at least one capital, one
+  small letter and one digit.  Replaces typing the tag/case name.
+  `PARAMETRIC_CONFIRM=math` keeps the arithmetic question.
+- Tests: `tests/captcha.test.sh` (shape, no look-alikes, randomness, display) and
+  the prompt tests on a pseudo terminal.
+
 ## 2026-12-13 — Terminate a running case on purpose
 
 - `-X` / `--terminate <case...>` with `-W` / `--reason "text"` stops the solver of

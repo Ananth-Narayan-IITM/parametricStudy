@@ -278,14 +278,59 @@ ui_columns2() {
 # --------------------------------------------------
 # Confirmation before anything is deleted
 #
-#   confirm_delete "What will happen" [expected-text]
+#   confirm_delete "What will happen" [what is being deleted]
 #
-# With an expected text the user must TYPE it (a tag name, the case folder,
-# a count): this forces a look at what is about to be lost, where an arithmetic
-# answer is easily typed on reflex.  Without it, or with
-# PARAMETRIC_CONFIRM=math, a small arithmetic question is asked.
+# The user must read six random characters and type them, e.g.
+#
+#       Captcha:   w | 3 | Q | 2 | t | w          ->  type  w3Q2tw
+#
+# Nothing can be copied from the screen and nothing is typed on reflex.  Letters
+# (upper and lower case) and digits only; the look-alikes 0 O o 1 l I are never
+# used, so every character can be read without doubt.  Case matters.  With
+# PARAMETRIC_CONFIRM=math a small arithmetic question is asked instead.
 # Enter alone, a wrong answer, or no terminal (without --yes) cancels.
 # --------------------------------------------------
+
+UI_CAPTCHA_UPPER="ABCDEFGHJKLMNPQRSTUVWXYZ"     # no I, O
+UI_CAPTCHA_LOWER="abcdefghijkmnpqrstuvwxyz"     # no l, o
+UI_CAPTCHA_DIGIT="23456789"                     # no 0, 1
+
+# Print a 6 character code: at least one upper case letter, one lower case
+# letter and one digit.
+ui_captcha() {
+    local all="$UI_CAPTCHA_UPPER$UI_CAPTCHA_LOWER$UI_CAPTCHA_DIGIT"
+    local code n
+    local -a nums=()
+
+    while :; do
+        # six random 16-bit numbers from one read of the kernel generator
+        read -r -a nums < <(od -An -N12 -tu2 /dev/urandom 2>/dev/null)
+        code=""
+        for n in "${nums[@]}"; do
+            code+=${all:$((n % ${#all})):1}
+        done
+        # fallback when /dev/urandom is unavailable
+        if [ ${#code} -ne 6 ]; then
+            code=""
+            for n in 1 2 3 4 5 6; do
+                code+=${all:$((RANDOM % ${#all})):1}
+            done
+        fi
+        [[ "$code" =~ [A-Z] ]] && [[ "$code" =~ [a-z] ]] && [[ "$code" =~ [0-9] ]] && break
+    done
+    printf '%s' "$code"
+}
+
+# "w3Q2tw" -> "w | 3 | Q | 2 | t | w"
+ui_captcha_display() {
+    local code=$1 i out=""
+
+    for ((i=0;i<${#code};i++)); do
+        out+="${out:+ | }${code:$i:1}"
+    done
+    printf '%s' "$out"
+}
+
 confirm_delete() {
     local prompt=$1
     local token=${2:-}
@@ -303,21 +348,24 @@ confirm_delete() {
     printf '\n'
     printf '  %s CONFIRM %s %s\n' "${UI_RED}${UI_BOLD}" "$UI_RESET" "$prompt"
 
-    if [ -n "$token" ] && [ "${PARAMETRIC_CONFIRM:-type}" != "math" ]; then
-        printf '  %sThis cannot be undone.  Press Enter alone to cancel.%s\n' "$UI_DIM" "$UI_RESET"
-        printf '  To confirm, type  %s"%s"%s  : ' "$UI_BOLD" "$token" "$UI_RESET"
+    if [ "${PARAMETRIC_CONFIRM:-captcha}" != "math" ]; then
+        local code
+        code=$(ui_captcha)
+        [ -n "$token" ] && printf '  About to delete: %s%s%s\n' "$UI_BOLD" "$token" "$UI_RESET"
+        printf '  %sThis cannot be undone.  Press Enter alone to cancel.%s\n\n' "$UI_DIM" "$UI_RESET"
+        printf '      Captcha:   %s%s%s\n\n' "$UI_BOLD" "$(ui_captcha_display "$code")" "$UI_RESET"
+        printf '  Type the 6 characters without spaces or bars (upper/lower case matters): '
         read -r answer
-        answer=${answer#"${answer%%[![:space:]]*}"}
-        answer=${answer%"${answer##*[![:space:]]}"}
+        answer=${answer//[[:space:]|]/}
 
         if [ -z "$answer" ]; then
             ui_info "Cancelled; nothing was changed"
             return 1
         fi
-        if [ "${answer,,}" == "${token,,}" ]; then
+        if [ "$answer" == "$code" ]; then
             return 0
         fi
-        ui_error "That is not \"$token\"; cancelled, nothing was changed"
+        ui_error "That is not the captcha; cancelled, nothing was changed"
         return 1
     fi
 

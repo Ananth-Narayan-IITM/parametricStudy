@@ -128,9 +128,9 @@ Examples
   allParametric -x -y                             clean everything
 
 Safety and history
-  Deleting asks you to TYPE what is being deleted (tag names, 'delete 3' for
-  3 cases, the case folder for a clean); a wrong or empty answer cancels.
-  PARAMETRIC_CONFIRM=math switches to arithmetic questions.
+  Deleting shows what is lost and asks for a random 6-character captcha
+  (w | 3 | Q | 2 | t | w  -> type w3Q2tw; no 0 O o 1 l I); a wrong or empty
+  answer cancels.  PARAMETRIC_CONFIRM=math switches to arithmetic questions.
   Deleting and renumbering never create backups.  Every state-changing command
   is recorded in parametricHistory.txt (newest entry first) with the command
   line, user, host, cases and tags involved, and old -> new case names.

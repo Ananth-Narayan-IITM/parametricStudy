@@ -2526,7 +2526,7 @@ suite_delete_cases_main() {
         return 0
     fi
 
-    if ! confirm_delete "Delete these cases and their logs, and update the databases (no backup)?" "delete ${#queries[@]}"; then
+    if ! confirm_delete "Delete these cases and their logs, and update the databases (no backup)?" "${#queries[@]} case(s)"; then
         suite_unlock
         return 1
     fi
@@ -2630,7 +2630,7 @@ suite_delete_cases() {
         return 0
     fi
 
-    if ! confirm_delete "Delete these cases and their logs, and update the databases (no backup)?" "delete ${#resolvedCases[@]}"; then
+    if ! confirm_delete "Delete these cases and their logs, and update the databases (no backup)?" "${#resolvedCases[@]} case(s)"; then
         suite_unlock
         return 1
     fi
