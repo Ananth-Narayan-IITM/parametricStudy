@@ -3,7 +3,8 @@
 ## 2026-12-13 — Fixes found by testing local + taylor, host and container mode
 
 - `-k` no longer asks the local node of a container study for docker and the
-  image: it is the master container itself and is checked for OpenFOAM only.
+  image: it is the master container itself and is checked for OpenFOAM only
+  (sync this engine version to the master; older copies still report 2 errors).
 - Inside a container the engine now uses `umask 0002`, so everything it creates
   (results, recovered files, suite folders) stays writable for the host user of
   the shared group; before, folders were mode 755 and could not be deleted from

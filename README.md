@@ -329,13 +329,18 @@ as `distibuted`, with a suggestion), tags, `Allrun`, prefix, processors, that ev
 parameter can be changed, the number of cases, the positional `tagNodes.conf`
 against `tagCases`, disk space, cores, pending interrupted work, and for every
 node: ssh, `foamDictionary` in a non-interactive shell, `rsync`/`setsid`, temp
-root, free disk (container runtime: docker and the image).  `-T tag` limits it.
+root, free disk (container runtime: docker and the image on every `ssh` node).
+The `local` node of a container study is the master container itself: it is
+checked for OpenFOAM (through `containerEnvScript`), never for docker or the image,
+so `-k` run inside `daFoamContainer` reports no docker errors for it.
+`-T tag` limits it.
 Runs, reruns and resumes repeat the parameter check and the unknown-key warning
 automatically.
 
-Two more guards: `-a` warns when new cases repeat parameter values that already
-exist in the same tag, and `-r` warns when a case to rerun holds values that the
-tag's `paramDict` no longer lists (resume uses the stored `caseMatrix.csv`).
+Two more guards: any run asks what to do with new cases whose parameter values
+already exist (see *Repeated parameter values*), and `-r` warns when a case to rerun
+holds values that the tag's `paramDict` no longer lists (resume uses the stored
+`caseMatrix.csv`).
 
 ### Terminating one case on purpose (`-X`)
 
