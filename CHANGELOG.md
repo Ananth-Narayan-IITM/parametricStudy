@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-13 — Study type derived from geoParameters; parameter summary
+
+- `studyType` is no longer needed: no `geoParameters` = `parametricStudy`; all
+  parameters geo = `gridIndependence`; a mix = `gridIndependence+parametricStudy`.
+  The old `meshParameters` form still works and is flagged by `-k`.
+- Mixed studies work: geo parameters go to the `.geo`, the others to
+  `calculationScript`, in one run.
+- New **Parameter summary** before every run (study type, where each parameter is
+  changed, its values, case count / sets rows) followed by the combination table.
+
 ## 2026-12-13 — Captcha confirmation
 
 - Deletions, renumbering, merging and cleaning now show what is lost and ask for a

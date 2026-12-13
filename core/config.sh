@@ -187,18 +187,11 @@ load_config() {
     maxConcurrentCases=${maxConcurrentCases:-auto}
     continueFromPrevious=${continueFromPrevious:-false}
 
-    studyType=$(foamDictionary "$PARAM_DICT" -entry studyType -value)
-
-    if [ "$studyType" == "parametricStudy" ]; then
-        paramListRaw=$(foamDictionary "$PARAM_DICT" -entry parameters -value)
-    else
-        paramListRaw=$(foamDictionary "$PARAM_DICT" -entry meshParameters -value)
-    fi
-
-    paramNames=($(echo "$paramListRaw" | tr -d '();'))
-
-    # Parameters that are variables of the .geo file (changed with sed there)
-    geoParamNames=($(foamDictionary "$PARAM_DICT" -entry geoParameters -value 2>/dev/null | tr -d '();'))
+    # Parameters, mesh (.geo) parameters and the study type derived from them
+    param_load_dict "$PARAM_DICT"
+    studyType=$PD_STUDY
+    paramNames=("${PD_NAMES[@]}")
+    geoParamNames=("${PD_GEO[@]}")
 
     local tagName=${PARAMETRIC_TAG:-untagged}
 

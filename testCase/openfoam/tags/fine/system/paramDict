@@ -13,16 +13,21 @@ FoamFile
     object      paramDict;
 }
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
-// TAG paramDict.  Read from this file: solver studyType prefix processors
-// parameters meshParameters sets meshFile meshOut geoParameters runComment runTag authorNote
-// storeAllTime logTimeZone and one value list per parameter.  Everything else
-// (tag list, nodes, scheduling, containers) comes from the main
-// system/paramDict; see its header for the full key reference.
+// TAG paramDict.  Read from this file: solver prefix processors parameters
+// geoParameters sets meshFile meshOut runComment runTag authorNote storeAllTime
+// logTimeZone and one value list per parameter.  Everything else (tag list,
+// nodes, scheduling, containers) comes from the main system/paramDict; see its
+// header for the full key reference.
+//
+// The study type is not written down: it follows from geoParameters
+//   none of the parameters in geoParameters  -> parametricStudy
+//   all of them                              -> gridIndependence
+//   some of them                             -> gridIndependence+parametricStudy
+//
 // runComment / runTag / authorNote are what "allParametric -m" shows for this
 // tag, so describe the batch here.
 // SOLVER * * * * * * * * * * * * * * * * * * * * * //
 solver      ehdFoam_b2R4; // Solver name
-studyType   parametricStudy; //parametricStudy, gridIndependence
 prefix      c0R6v; // Folder prefix to store results
 processors 8; // fine mesh: 8 ranks per case
 
@@ -53,25 +58,21 @@ runTag      "tag-fine";
 authorNote  "Sweeping data";
 
 // PARAMETERS * * * * * * * * * * * * * * * * * * * *//
+//
+// EXAMPLE: a plain parametric study (study type: parametricStudy).  Both
+// parameters are variables of calculationScript ("M 20;", "T 100;"); there is no
+// geoParameters entry.  The cases below are the explicit rows of "sets".
+//
+// To vary the mesh as well, add the .geo variable to parameters and list it in
+// geoParameters (see tags/coarse/system/paramDict):
+//   parameters (M T Ny);   geoParameters (Ny);   Ny (100 200);
 
-// meshParameters (Nx Ny);
+parameters (M T);
 
-// Nx (50 100 150);
-// Ny (20 40 60);
-
-// sets
-// (
-//     (50 20)
-//     (100 40)
-//     (150 60)
-// );
-
-parameters (M T); // Parameter index for sets
-
-M (10 10 30);
+M (10 10 30);       // used only when "sets" is absent
 T (10 3 6);
 
-// If sets is present, this will be considered
+// If sets is present, it replaces the combinations of the lists above
 
 sets
 (

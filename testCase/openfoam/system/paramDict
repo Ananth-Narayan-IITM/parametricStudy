@@ -27,7 +27,7 @@ FoamFile
 //                                  parameters, comments, mesh files
 //
 // Keys a TAG paramDict may set (everything else is read from the main file):
-//   solver studyType prefix processors parameters meshParameters sets
+//   solver prefix processors parameters geoParameters sets
 //   meshFile meshOut geoParameters runComment runTag authorNote storeAllTime logTimeZone
 //   <one entry per parameter listed in "parameters">
 //
@@ -43,8 +43,10 @@ FoamFile
 // 1. SOLVER
 // ==========================================================================
 solver      ehdFoam_b2R4;       // solver executable started by Allrun (required)
-studyType   parametricStudy;    // parametricStudy : vary values in calculationScript
-                                // gridIndependence: vary mesh parameters in the .geo file
+// studyType is NOT needed any more: it follows from geoParameters (section 10)
+//   no geoParameters                  -> parametricStudy
+//   every parameter in geoParameters  -> gridIndependence
+//   a mix of both                     -> gridIndependence+parametricStudy
 prefix      c0R6v;              // case-name prefix; cases are c0R6v1, c0R6v2, ...
                                 // (all tags of one suite MUST use the same prefix)
 processors  8;                  // MPI ranks per case (integer >= 1).  A tag
@@ -98,7 +100,7 @@ utilizationTarget   0.9;        // 0 < x <= 1: safe ranks = floor(cores * x); th
                                 // stays free for the OS and you
 continueFromPrevious false;     // true = run the cases one after another and start
                                 // each from the previous result (hysteresis paths);
-                                // not allowed with coreScreening, gridIndependence, tags
+                                // not allowed with coreScreening, geoParameters, tags
 storeAllTime        no;         // yes = reconstruct and archive EVERY written time
                                 // directory (transient studies); no = latest time only
 logTimeZone         Asia/Kolkata;  // zone of every printed time: UTC, Europe/London, ...
@@ -118,13 +120,15 @@ capacityWaitReport  true;       // true : warn when NOTHING of this suite runs a
 // ==========================================================================
 meshFile    "Mesh/c0R6.geo";    // gmsh geometry copied into every archived case
 meshOut     "Mesh/c0R6_OF.msh"; // mesh written by gmsh (regenerated for every case)
-// geoParameters (Nx Ny);       // parameters (see section 10) that are VARIABLES OF THE .geo FILE
+// geoParameters (Nx Ny);       // parameters (section 10) that are VARIABLES OF THE .geo FILE
 //                              // (lines such as  Nx = 100;  or  Ny=200; // cells ).  They are changed
 //                              // with sed in the case's copy of meshFile; every other parameter is
 //                              // changed in calculationScript.  A parameter that is in neither place
 //                              // stops the run with an error and the line to add.
-// meshParameters (Nx Ny);      // gridIndependence only: names edited in meshFile
-// Nx (50 100 150);             // one value list per mesh parameter
+//                              // Grid independence: list the mesh variables in BOTH
+//                              //   parameters (Nx Ny);  geoParameters (Nx Ny);
+//                              // (the old "meshParameters (Nx Ny);" form still works)
+// Nx (50 100 150);             // one value list per parameter
 // Ny (20 40 60);
 
 // ==========================================================================

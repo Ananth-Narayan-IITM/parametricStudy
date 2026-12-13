@@ -2,6 +2,465 @@ Parametric Study History
 Case directory: /usr/lib/openfoam/openfoam2406/src/solutionMonitoring/parametricStudy/testCase/openfoam
 ======================================================================
 
+2026-12-13 11:36:36 IST
+Suite execution
+  By: poisson@poisson
+  Command: allParametric -d
+  Tags: coarse fine
+  Cases: 4
+  Execution: distributed (nodes file: /usr/lib/openfoam/openfoam2406/src/solutionMonitoring/parametricStudy/testCase/openfoam/system/nodes.conf)
+  Cases per tag:
+    coarse: 2 case(s) c0R6v1-2
+    fine: 2 case(s) c0R6v3-4
+  Suite ID: 20261213T113630-755053-32187
+----------------------------------------------------------------------
+
+2026-12-13 11:36:35 IST
+Tag results deleted
+  By: poisson@poisson
+  Command: allParametric -d
+  Tag: fine
+  Removed: parametricStudy, paramDatabase, coreScalingLogs, backups
+  Run tag: tag-fine
+  Comment: Check-fine
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:36:35 IST
+Tag results deleted
+  By: poisson@poisson
+  Command: allParametric -d
+  Tag: coarse
+  Removed: parametricStudy, paramDatabase, coreScalingLogs, backups
+  Run tag: tag-coarse
+  Comment: Check-coarse
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:36:30 IST
+Suite run started
+  By: poisson@poisson
+  Command: allParametric -d
+  Mode: --delete
+  Tags: coarse fine
+  Tag details:
+    coarse: 4 rank(s) per case, prefix c0R6v; Run tag: tag-coarse; Comment: Check-coarse; Note: Sweeping data
+    fine: 8 rank(s) per case, prefix c0R6v; Run tag: tag-fine; Comment: Check-fine; Note: Sweeping data
+  Run tag: new revision
+  Comment: Check
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:35:40 IST
+Suite run started
+  By: poisson@poisson
+  Command: allParametric -d
+  Mode: --delete
+  Tags: coarse fine
+  Tag details:
+    coarse: 4 rank(s) per case, prefix c0R6v; Run tag: tag-coarse; Comment: Check-coarse; Note: Sweeping data
+    fine: 8 rank(s) per case, prefix c0R6v; Run tag: tag-fine; Comment: Check-fine; Note: Sweeping data
+  Run tag: new revision
+  Comment: Check
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:34:39 IST
+Suite run completed
+  By: poisson@poisson
+  Command: allParametric -d
+  Tags: coarse fine
+  Cases: 4
+  Elapsed: 00:01:26
+  Highest case: c0R6v4
+  Tag coarse: 2 done, 0 failed (of 2)
+  Tag fine: 2 done, 0 failed (of 2)
+----------------------------------------------------------------------
+
+2026-12-13 11:34:37 IST
+Tag finalized
+  By: poisson@poisson
+  Command: allParametric -d
+  Tag: fine
+  Cases: 2
+  Failed: 0
+  Run tag: tag-fine
+  Comment: Check-fine
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:34:36 IST
+Tag finalized
+  By: poisson@poisson
+  Command: allParametric -d
+  Tag: coarse
+  Cases: 2
+  Failed: 0
+  Run tag: tag-coarse
+  Comment: Check-coarse
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:34:29 IST
+Case terminated manually
+  By: poisson@poisson
+  Command: allParametric -X c0R6v2
+  Cases: coarse/c0R6v2@local
+  Reason: Check
+  Counted as finished (DONE); the files are archived and pulled back by the running suite
+----------------------------------------------------------------------
+
+2026-12-13 11:33:15 IST
+Suite execution
+  By: poisson@poisson
+  Command: allParametric -d
+  Tags: coarse fine
+  Cases: 4
+  Execution: distributed (nodes file: /usr/lib/openfoam/openfoam2406/src/solutionMonitoring/parametricStudy/testCase/openfoam/system/nodes.conf)
+  Cases per tag:
+    coarse: 2 case(s) c0R6v1-2
+    fine: 2 case(s) c0R6v3-4
+  Suite ID: 20261213T113313-699692-17566
+----------------------------------------------------------------------
+
+2026-12-13 11:33:13 IST
+Tag results deleted
+  By: poisson@poisson
+  Command: allParametric -d
+  Tag: fine
+  Removed: parametricStudy, paramDatabase, coreScalingLogs, backups
+  Run tag: tag-fine
+  Comment: Check-fine
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:33:13 IST
+Tag results deleted
+  By: poisson@poisson
+  Command: allParametric -d
+  Tag: coarse
+  Removed: parametricStudy, paramDatabase, coreScalingLogs, backups
+  Run tag: tag-coarse
+  Comment: Check-coarse
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:33:13 IST
+Suite run started
+  By: poisson@poisson
+  Command: allParametric -d
+  Mode: --delete
+  Tags: coarse fine
+  Tag details:
+    coarse: 4 rank(s) per case, prefix c0R6v; Run tag: tag-coarse; Comment: Check-coarse; Note: Sweeping data
+    fine: 8 rank(s) per case, prefix c0R6v; Run tag: tag-fine; Comment: Check-fine; Note: Sweeping data
+  Run tag: new revision
+  Comment: Check
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:31:47 IST
+Cleanup completed
+  By: poisson@poisson
+  Command: allParametric -x -y
+  Scope: whole
+  Tags: coarse fine
+  Removed: tag and merged results, work/log/status folders
+----------------------------------------------------------------------
+
+2026-12-13 11:12:49 IST
+Suite run completed with failures
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Tags: coarse fine
+  Cases: 8
+  Elapsed: 00:05:02
+  Highest case: c0R6v8
+  Tag coarse: 6 done, 0 failed (of 6)
+  Tag fine: 1 done, 1 failed (of 2)
+  Failed cases:
+    fine/c0R6v7 on node1: step "Case run" failed with exit code 134 (exit 1)
+----------------------------------------------------------------------
+
+2026-12-13 11:12:47 IST
+Tag finalized
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Tag: fine
+  Cases: 2
+  Failed: 0
+  Run tag: tag-fine
+  Comment: Check-fine
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:12:45 IST
+Tag finalized
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Tag: coarse
+  Cases: 6
+  Failed: 0
+  Run tag: tag-coarse
+  Comment: Check-coarse
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:07:49 IST
+Suite execution
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Tags: coarse fine
+  Cases: 8
+  Execution: distributed (nodes file: /usr/lib/openfoam/openfoam2406/src/solutionMonitoring/parametricStudy/testCase/openfoam/system/nodes.conf)
+  Cases per tag:
+    coarse: 6 case(s) c0R6v1-6
+    fine: 2 case(s) c0R6v7-8
+  Suite ID: 20261213T110747-428790-8578
+----------------------------------------------------------------------
+
+2026-12-13 11:07:48 IST
+Tag results deleted
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Tag: fine
+  Removed: parametricStudy, paramDatabase, coreScalingLogs, backups
+  Run tag: tag-fine
+  Comment: Check-fine
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:07:48 IST
+Tag results deleted
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Tag: coarse
+  Removed: parametricStudy, paramDatabase, coreScalingLogs, backups
+  Run tag: tag-coarse
+  Comment: Check-coarse
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:07:47 IST
+Suite run started
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Mode: --delete
+  Tags: coarse fine
+  Tag details:
+    coarse: 4 rank(s) per case, prefix c0R6v; Run tag: tag-coarse; Comment: Check-coarse; Note: Sweeping data
+    fine: 8 rank(s) per case, prefix c0R6v; Run tag: tag-fine; Comment: Check-fine; Note: Sweeping data
+  Run tag: new revision
+  Comment: Check
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:06:25 IST
+Cleanup completed
+  By: poisson@poisson
+  Command: allParametric -x
+  Scope: whole
+  Tags: coarse fine
+  Removed: tag and merged results, work/log/status folders
+----------------------------------------------------------------------
+
+2026-12-13 11:05:50 IST
+Suite run interrupted
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Tags: coarse fine
+  Finished before the stop: none
+  Stopped while running: none
+  Never started: coarse/c0R6v1 fine/c0R6v3 coarse/c0R6v2 fine/c0R6v4
+  Recovered from nodes: nothing
+  Resume with: allParametric -r
+----------------------------------------------------------------------
+
+2026-12-13 11:05:27 IST
+Suite execution
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Tags: coarse fine
+  Cases: 4
+  Execution: distributed (nodes file: /usr/lib/openfoam/openfoam2406/src/solutionMonitoring/parametricStudy/testCase/openfoam/system/nodes.conf)
+  Cases per tag:
+    coarse: 2 case(s) c0R6v1-2
+    fine: 2 case(s) c0R6v3-4
+  Suite ID: 20261213T110525-425698-22922
+----------------------------------------------------------------------
+
+2026-12-13 11:05:25 IST
+Tag results deleted
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Tag: fine
+  Removed: parametricStudy, paramDatabase, coreScalingLogs, backups
+  Run tag: tag-fine
+  Comment: Check-fine
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:05:25 IST
+Tag results deleted
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Tag: coarse
+  Removed: parametricStudy, paramDatabase, coreScalingLogs, backups
+  Run tag: tag-coarse
+  Comment: Check-coarse
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:05:25 IST
+Suite run started
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Mode: --delete
+  Tags: coarse fine
+  Tag details:
+    coarse: 4 rank(s) per case, prefix c0R6v; Run tag: tag-coarse; Comment: Check-coarse; Note: Sweeping data
+    fine: 8 rank(s) per case, prefix c0R6v; Run tag: tag-fine; Comment: Check-fine; Note: Sweeping data
+  Run tag: new revision
+  Comment: Check
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:05:14 IST
+Suite run interrupted
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Tags: coarse fine
+  Finished before the stop: none
+  Stopped while running: none
+  Never started: coarse/c0R6v1 fine/c0R6v3 coarse/c0R6v2 fine/c0R6v4
+  Recovered from nodes: nothing
+  Resume with: allParametric -r
+----------------------------------------------------------------------
+
+2026-12-13 11:04:49 IST
+Suite execution
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Tags: coarse fine
+  Cases: 4
+  Execution: distributed (nodes file: /usr/lib/openfoam/openfoam2406/src/solutionMonitoring/parametricStudy/testCase/openfoam/system/nodes.conf)
+  Cases per tag:
+    coarse: 2 case(s) c0R6v1-2
+    fine: 2 case(s) c0R6v3-4
+  Suite ID: 20261213T110448-424482-9067
+----------------------------------------------------------------------
+
+2026-12-13 11:04:48 IST
+Tag results deleted
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Tag: fine
+  Removed: parametricStudy, paramDatabase, coreScalingLogs, backups
+  Run tag: tag-fine
+  Comment: Check-fine
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:04:48 IST
+Tag results deleted
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Tag: coarse
+  Removed: parametricStudy, paramDatabase, coreScalingLogs, backups
+  Run tag: tag-coarse
+  Comment: Check-coarse
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:04:48 IST
+Suite run started
+  By: poisson@poisson
+  Command: allParametric -d -y
+  Mode: --delete
+  Tags: coarse fine
+  Tag details:
+    coarse: 4 rank(s) per case, prefix c0R6v; Run tag: tag-coarse; Comment: Check-coarse; Note: Sweeping data
+    fine: 8 rank(s) per case, prefix c0R6v; Run tag: tag-fine; Comment: Check-fine; Note: Sweeping data
+  Run tag: new revision
+  Comment: Check
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:04:43 IST
+Suite run started
+  By: poisson@poisson
+  Command: allParametric -d
+  Mode: --delete
+  Tags: coarse fine
+  Tag details:
+    coarse: 4 rank(s) per case, prefix c0R6v; Run tag: tag-coarse; Comment: Check-coarse; Note: Sweeping data
+    fine: 8 rank(s) per case, prefix c0R6v; Run tag: tag-fine; Comment: Check-fine; Note: Sweeping data
+  Run tag: new revision
+  Comment: Check
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:02:11 IST
+Suite run interrupted
+  By: poisson@poisson
+  Command: allParametric -d
+  Tags: coarse fine
+  Finished before the stop: none
+  Stopped while running: coarse/c0R6v1 @ poisson coarse/c0R6v2 @ poisson
+  Never started: fine/c0R6v3 fine/c0R6v4
+  Recovered from nodes: nothing
+  Resume with: allParametric -r
+----------------------------------------------------------------------
+
+2026-12-13 11:02:05 IST
+Suite execution
+  By: poisson@poisson
+  Command: allParametric -d
+  Tags: coarse fine
+  Cases: 4
+  Execution: local
+  Cases per tag:
+    coarse: 2 case(s) c0R6v1-2
+    fine: 2 case(s) c0R6v3-4
+  Suite ID: 20261213T110204-420803-594
+----------------------------------------------------------------------
+
+2026-12-13 11:02:04 IST
+Tag results deleted
+  By: poisson@poisson
+  Command: allParametric -d
+  Tag: fine
+  Removed: parametricStudy, paramDatabase, coreScalingLogs, backups
+  Run tag: tag-fine
+  Comment: Check-fine
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:02:04 IST
+Tag results deleted
+  By: poisson@poisson
+  Command: allParametric -d
+  Tag: coarse
+  Removed: parametricStudy, paramDatabase, coreScalingLogs, backups
+  Run tag: tag-coarse
+  Comment: Check-coarse
+  Note: Sweeping data
+----------------------------------------------------------------------
+
+2026-12-13 11:02:04 IST
+Suite run started
+  By: poisson@poisson
+  Command: allParametric -d
+  Mode: --delete
+  Tags: coarse fine
+  Tag details:
+    coarse: 4 rank(s) per case, prefix c0R6v; Run tag: tag-coarse; Comment: Check-coarse; Note: Sweeping data
+    fine: 8 rank(s) per case, prefix c0R6v; Run tag: tag-fine; Comment: Check-fine; Note: Sweeping data
+  Run tag: new revision
+  Comment: Check
+  Note: Sweeping data
+----------------------------------------------------------------------
+
 2026-12-13 10:43:56 IST
 Cleanup completed
   By: poisson@poisson

@@ -280,3 +280,106 @@ EOF
     assert_rc 1 "$RC" "without geoParameters the same setup is refused"
     assert_contains "$OUT" "geoParameters (Nx);" "with the recommendation"
 }
+
+# ---------------- the study type follows from geoParameters ----------------
+
+mixed_tag() {
+    # alpha: M (calculationScript) + Nx (geo)  -> mixed
+    printf 'Nx = 10;\n' > "$W/tags/alpha/Mesh/x.geo"
+    sed -i 's/^parameters .*/parameters (M Nx);/; /^M (/d; /^T (/d' "$W/tags/alpha/system/paramDict"
+    printf 'geoParameters (Nx);\nM (1 2);\nNx (50 100 150);\n' >> "$W/tags/alpha/system/paramDict"
+}
+
+test_study_type_is_derived() {
+    new_suite empty
+    mixed_tag
+    # beta: only geo parameters -> grid independence
+    printf 'Nx = 10;\nNy = 5;\n' > "$W/tags/beta/Mesh/x.geo"
+    sed -i 's/^parameters .*/parameters (Nx Ny);/; /^M (/d; /^T (/d' "$W/tags/beta/system/paramDict"
+    printf 'geoParameters (Nx Ny);\nNx (20 40);\nNy (3);\n' >> "$W/tags/beta/system/paramDict"
+    eng -k
+    assert_rc 0 "$RC" "check passes"
+    assert_contains "$OUT" "tag alpha: gridIndependence+parametricStudy;" "geo + calculationScript parameters: both"
+    assert_contains "$OUT" "tag beta: gridIndependence;" "only geo parameters: grid independence"
+    assert_contains "$OUT" "tag gamma: parametricStudy;" "no geoParameters: parametric study"
+}
+
+test_study_type_written_in_the_dict_is_not_needed() {
+    new_suite empty
+    sed -i '/^studyType/d' "$W/tags/alpha/system/paramDict"
+    eng -k -T alpha
+    assert_rc 0 "$RC" "a paramDict without studyType is fine"
+    assert_contains "$OUT" "tag alpha: parametricStudy;" "derived"
+    # a stale gridIndependence line that no longer matches is reported
+    sed -i 's/^prefix /studyType gridIndependence;\nprefix /' "$W/tags/alpha/system/paramDict"
+    eng -k -T alpha
+    assert_contains "$OUT" "'studyType gridIndependence' is not used any more" "warning for a contradicting line"
+    # a leftover that agrees stays quiet
+    new_suite empty
+    eng -k -T alpha
+    assert_not_contains "$OUT" "is not used any more" "no noise for 'studyType parametricStudy'"
+}
+
+test_old_meshparameters_form_still_works_but_is_flagged() {
+    new_suite empty
+    printf 'Nx = 10;\nNy = 5;\n' > "$W/tags/alpha/Mesh/x.geo"
+    sed -i 's/^parameters .*//; /^M (/d; /^T (/d; s/^studyType .*/studyType gridIndependence;/' "$W/tags/alpha/system/paramDict"
+    printf 'meshParameters (Nx Ny);\nNx (20 40);\nNy (3);\n' >> "$W/tags/alpha/system/paramDict"
+    eng -k -T alpha
+    assert_rc 0 "$RC" "the old form is accepted"
+    assert_contains "$OUT" "tag alpha: gridIndependence;" "all parameters are mesh parameters"
+    assert_contains "$OUT" "'meshParameters' is the old form; write  parameters (Nx Ny);  geoParameters (Nx Ny);" "with the new form spelled out"
+}
+
+test_slow_parameter_summary_is_shown_before_the_run() {
+    new_suite empty
+    mixed_tag
+    eng -d -y -T alpha
+    assert_rc 0 "$RC" "run"
+    local summary
+    summary=$(printf '%s\n' "$OUT" | sed -n '/^Parameter summary/,/^Suite plan/p')
+    assert_contains "$summary" "tag alpha   study: gridIndependence+parametricStudy" "study type"
+    assert_match "$summary" "M +calculationScript +1 2" "calculationScript parameter and its values"
+    assert_match "$summary" "Nx +\.geo \(Mesh/x\.geo\) +50 100 150" "geo parameter, where it is changed, and its values"
+    assert_contains "$summary" "combinations: 2 x 3 = 6 case(s)" "how the case count arises"
+    # the table of combinations follows, one line per case, before anything runs
+    assert_match "$OUT" "alpha +c1 +QUEUED +[^ ]+ +M=1 Nx=50" "first combination listed"
+    assert_match "$OUT" "alpha +c6 +QUEUED +[^ ]+ +M=2 Nx=150" "last combination listed"
+    # and it is the study type recorded with the results
+    assert_match "$(grep '^c1,' "$W/tags/alpha/paramDatabase/paramTable.csv")" "^c1,alpha,gridIndependence\+parametricStudy," "result table"
+    assert_file_contains "$W/tags/alpha/parametricStudy/c1/system/paramDict" "studyType \"gridIndependence+parametricStudy\"" "archived paramDict"
+}
+
+test_summary_with_sets() {
+    new_suite empty
+    printf 'sets ( (1 1) (2 2) (3 1) );\n' >> "$W/tags/alpha/system/paramDict"
+    sed -i '/^M (/d; /^T (/d' "$W/tags/alpha/system/paramDict"
+    printf 'M (9);\nT (9);\n' >> "$W/tags/alpha/system/paramDict"
+    out=$(source "$ENGINE_DIR/core/ui.sh"; source "$ENGINE_DIR/core/mesh.sh"; source "$ENGINE_DIR/core/check.sh"; param_print_summary "$W/tags/alpha" "tag alpha")
+    assert_contains "$out" "explicit sets: 3 case(s)" "sets replace the product"
+    assert_contains "$out" "M=1  T=1" "first row"
+    assert_contains "$out" "M=3  T=1" "last row"
+}
+
+test_continue_from_previous_is_refused_with_geo_parameters() {
+    new_suite single
+    printf 'Nx = 10;\n' > "$W/Mesh/x.geo"
+    sed -i 's/^parameters .*/parameters (M Nx);/; /^T (/d' "$W/system/paramDict"
+    printf 'geoParameters (Nx);\nNx (20 30);\ncontinueFromPrevious true;\n' >> "$W/system/paramDict"
+    eng -d -y
+    assert_rc 1 "$RC" "refused"
+    assert_contains "$OUT" "continueFromPrevious is not supported with geoParameters" "message"
+}
+
+test_slow_grid_independence_with_only_geo_parameters() {
+    new_suite empty
+    printf 'Nx = 10;\nNy = 5;\n' > "$W/tags/beta/Mesh/x.geo"
+    sed -i 's/^parameters .*/parameters (Nx Ny);/; /^M (/d; /^T (/d' "$W/tags/beta/system/paramDict"
+    printf 'geoParameters (Nx Ny);\nNx (20 40);\nNy (3);\n' >> "$W/tags/beta/system/paramDict"
+    eng -d -y -T beta
+    assert_rc 0 "$RC" "a study with only geoParameters runs"
+    assert_file_contains "$W/tags/beta/parametricStudy/c1/Mesh/x.geo" "Nx = 20;" "Nx"
+    assert_file_contains "$W/tags/beta/parametricStudy/c2/Mesh/x.geo" "Nx = 40;" "Nx of the second case"
+    assert_file_contains "$W/tags/beta/parametricStudy/c1/Mesh/x.geo" "Ny = 3;" "Ny"
+    assert_match "$(grep '^c1,' "$W/tags/beta/paramDatabase/paramTable.csv")" "^c1,beta,gridIndependence," "recorded as gridIndependence"
+}

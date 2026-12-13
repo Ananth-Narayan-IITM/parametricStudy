@@ -115,7 +115,7 @@ check_case_count() {
 param_check_dir() {
     local dir=$1 label=$2
     local dict="$dir/system/paramDict" script="$dir/calculationScript"
-    local studyType meshFile meshPath name line g rows width found isGeo
+    local studyType meshFile meshPath name line g rows width found isGeo declared
     local errors=0
     local -a names=() geo=()
 
@@ -137,13 +137,18 @@ param_check_dir() {
         return 1
     fi
 
-    studyType=$(foamDictionary "$dict" -entry studyType -value 2>/dev/null | tr -d '"[:space:]')
-    if [ "$studyType" == "gridIndependence" ]; then
-        names=($(foamDictionary "$dict" -entry meshParameters -value 2>/dev/null | tr -d '();'))
-    else
-        names=($(foamDictionary "$dict" -entry parameters -value 2>/dev/null | tr -d '();'))
+    param_load_dict "$dict"
+    names=("${PD_NAMES[@]}")
+    geo=("${PD_GEO[@]}")
+    studyType=$PD_STUDY
+    if [ "$PD_LEGACY" -eq 1 ]; then
+        param_say warn "$label: 'meshParameters' is the old form; write  parameters (${names[*]});  geoParameters (${geo[*]});"
     fi
-    geo=($(foamDictionary "$dict" -entry geoParameters -value 2>/dev/null | tr -d '();'))
+    declared=$(foamDictionary "$dict" -entry studyType -value 2>/dev/null | tr -d '"[:space:]')
+    if [ -n "$declared" ] && { [ "$declared" == "gridIndependence" ] && [ "$studyType" == "parametricStudy" ] || \
+        { [ "$declared" != "parametricStudy" ] && [ "$declared" != "gridIndependence" ]; }; }; then
+        param_say warn "$label: 'studyType $declared' is not used any more; the study type is derived from geoParameters: $studyType"
+    fi
     meshFile=$(foamDictionary "$dict" -entry meshFile -value 2>/dev/null | tr -d '"')
     meshPath="$dir/$meshFile"
 
@@ -166,7 +171,6 @@ param_check_dir() {
     for name in "${names[@]}"; do
         isGeo=0
         for g in "${geo[@]}"; do [ "$g" == "$name" ] && isGeo=1; done
-        [ "$studyType" == "gridIndependence" ] && isGeo=1
 
         if [ "$isGeo" -eq 1 ]; then
             if [ -z "$meshFile" ] || [ ! -f "$meshPath" ]; then
@@ -442,7 +446,8 @@ run_check() {
             if param_check_dir "$CASE_DIR/tags/$tag" "tag $tag"; then
                 count=$(check_case_count "$dict")
                 total=$((total + count))
-                chk ok "tag $tag: parameters ($(foamDictionary "$dict" -entry parameters -value | tr -d '();' | xargs)) are all changeable; $count case(s)"
+                param_load_dict "$dict"
+                chk ok "tag $tag: $PD_STUDY; parameters (${PD_NAMES[*]}) are all changeable; $count case(s)"
             fi
         done
         [ ${#SUITE_TAGS[@]} -gt 0 ] && chk ok "$total case(s) in total"
@@ -452,7 +457,8 @@ run_check() {
         [ -f "$CASE_DIR/Allrun" ] || chk fail "Allrun missing"
         if param_check_dir "$CASE_DIR" "study"; then
             count=$(check_case_count "$CASE_DIR/system/paramDict")
-            chk ok "parameters are all changeable; $count case(s)"
+            param_load_dict "$CASE_DIR/system/paramDict"
+            chk ok "$PD_STUDY; parameters (${PD_NAMES[*]}) are all changeable; $count case(s)"
         fi
         maxProc=$(foamDictionary "$CASE_DIR/system/paramDict" -entry processors -value 2>/dev/null | tr -d '[:space:]')
         [[ "$maxProc" =~ ^[0-9]+$ ]] || maxProc=1
@@ -550,4 +556,51 @@ run_check() {
         ui_ok "everything needed for a run is in place"
     fi
     return 0
+}
+
+# --------------------------------------------------
+# "Parameter summary": what a run is about to do, before it starts
+#
+#   param_print_summary <dir> <label>
+#
+# Study type, every parameter with where it is changed and its values, and how
+# the number of cases comes about.
+# --------------------------------------------------
+param_print_summary() {
+    local dir=$1 label=$2
+    local dict="$dir/system/paramDict" meshFile n isGeo g vals count=1 factors="" nSets rows
+
+    param_load_dict "$dict"
+    meshFile=$(foamDictionary "$dict" -entry meshFile -value 2>/dev/null | tr -d '"')
+    nSets=$(foamDictionary "$dict" -entry sets -value 2>/dev/null | grep -oE '\([^)]*\)' | wc -l | tr -d ' ')
+
+    printf '  %s%s%s   study: %s%s%s\n' "$UI_BOLD" "$label" "$UI_RESET" "$UI_ACCENT" "$PD_STUDY" "$UI_RESET"
+
+    local table cnt
+    table=$'Parameter\tChanged in\tValues\n'
+    for n in "${PD_NAMES[@]}"; do
+        isGeo=0
+        for g in "${PD_GEO[@]}"; do [ "$g" == "$n" ] && isGeo=1; done
+        vals=$(foamDictionary "$dict" -entry "$n" -value 2>/dev/null | tr -d '();' | xargs)
+        if [ "$isGeo" -eq 1 ]; then
+            table+=$(printf '%s\t.geo (%s)\t%s' "$n" "${meshFile:-?}" "${vals:--}")$'\n'
+        else
+            table+=$(printf '%s\tcalculationScript\t%s' "$n" "${vals:--}")$'\n'
+        fi
+        if [ -n "$vals" ]; then
+            cnt=$(printf '%s\n' $vals | wc -l | tr -d ' ')
+            count=$((count * cnt))
+            factors+="${factors:+ x }$cnt"
+        fi
+    done
+    printf '%s' "$table" | ui_table "14,30,0" | sed 's/^/ /'
+
+    if [ "${nSets:-0}" -gt 0 ]; then
+        printf '  explicit sets: %s case(s) (the value lists above are not combined)\n' "$nSets"
+        rows=$(foamDictionary "$dict" -entry sets -value | grep -oE '\([^)]*\)' | tr -d '()' | head -n 6 | \
+            awk -v names="${PD_NAMES[*]}" 'BEGIN{ n = split(names, nm, " ") } { s = ""; for (i = 1; i <= NF; i++) s = s (i > 1 ? "  " : "") nm[i] "=" $i; print "     " s }')
+        printf '%s\n' "$rows"
+    else
+        printf '  combinations: %s = %s case(s)\n' "$factors" "$count"
+    fi
 }

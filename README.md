@@ -249,7 +249,7 @@ sets
 );
 ```
 
-### Parameters: calculationScript or .geo variables
+### Parameters: calculationScript or .geo variables (and the study type)
 
 Every name in `parameters` is changed in one of two places:
 
@@ -266,6 +266,23 @@ M  (10 20);
 Nx (50 100);
 Ny (100 200);
 ```
+
+The study type needs no `studyType` entry; it follows from `geoParameters`:
+
+| `geoParameters` | Study type (also in the result table) |
+|---|---|
+| none | `parametricStudy` |
+| every parameter | `gridIndependence` |
+| some of them | `gridIndependence+parametricStudy` |
+
+The old `meshParameters (Nx Ny);` form still works (all of them are geo
+parameters) and `-k` suggests the new spelling.  `continueFromPrevious` cannot be
+combined with geoParameters because the mesh changes.
+
+Before a run starts, **Parameter summary** prints for every tag the study type, each
+parameter with where it is changed and its values, and how the case count arises
+(`combinations: 2 x 3 = 6`, or the rows of `sets`); the case table that follows lists
+every combination (`M=1 Nx=50`).
 
 The base `.geo` is never modified; the changed copy is archived with each case.
 `geoParameters` entries must also be in `parameters`.  If a parameter is found in

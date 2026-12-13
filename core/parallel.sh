@@ -112,8 +112,8 @@ validate_core_budget() {
             return 1
         fi
 
-        if [ "$studyType" == "gridIndependence" ]; then
-            ui_error "continueFromPrevious is not supported for gridIndependence"
+        if [ ${#geoParamNames[@]} -gt 0 ]; then
+            ui_error "continueFromPrevious is not supported with geoParameters (the mesh changes between cases)"
             return 1
         fi
 
@@ -429,6 +429,7 @@ run_case() {
         set_dict_entry system/paramDict transport "$runTransport" || true
         set_dict_entry system/paramDict suiteId "$runSuiteId" || true
         set_dict_entry system/paramDict jobId "$runJobId" || true
+        set_dict_entry system/paramDict studyType "$studyType" || true
 
         local -a valArray
         read -r -a valArray <<< "$values"
@@ -440,29 +441,21 @@ run_case() {
 
         local i
 
-        if [ "$studyType" == "parametricStudy" ]; then
-
-            for ((i=0;i<${#paramNames[@]};i++)); do
-                if is_geo_param "${paramNames[$i]}"; then
-                    update_gmsh_parameter "${paramNames[$i]}" "${valArray[$i]}" || exit 1
-                else
-                    replace_param "${paramNames[$i]}" "${valArray[$i]}" || exit 1
-                fi
-            done
-
-        elif [ "$studyType" == "gridIndependence" ]; then
-
-            for ((i=0;i<${#paramNames[@]};i++)); do
+        # calculationScript parameters are replaced there; geoParameters are
+        # changed with sed in the mesh (.geo) file of this workspace.
+        local meshValues=""
+        for ((i=0;i<${#paramNames[@]};i++)); do
+            if is_geo_param "${paramNames[$i]}"; then
                 update_gmsh_parameter "${paramNames[$i]}" "${valArray[$i]}" || exit 1
-            done
+                meshValues+="${meshValues:+ }${paramNames[$i]}=${valArray[$i]}"
+            else
+                replace_param "${paramNames[$i]}" "${valArray[$i]}" || exit 1
+            fi
+        done
 
+        if [ -n "$meshValues" ]; then
             mkdir -p "$CASE_DIR/paramDatabase" || exit 1
-            printf '%s\n' "${valArray[*]}" > "$CASE_DIR/paramDatabase/${caseName}_mesh.txt" || exit 1
-
-        else
-
-            ui_error "Unknown studyType: $studyType"
-            exit 1
+            printf '%s\n' "$meshValues" > "$CASE_DIR/paramDatabase/${caseName}_mesh.txt" || exit 1
         fi
 
         export NP="$processors"

@@ -585,7 +585,8 @@ suite_validate_tags() {
             return 1
         fi
 
-        SUITE_PARAM_LIST[$tag]=$(suite_tag_value "$tag" parameters | tr -d '();')
+        param_load_dict "$CASE_DIR/tags/$tag/system/paramDict"
+        SUITE_PARAM_LIST[$tag]="${PD_NAMES[*]}"
 
         if ! [[ "$processors" =~ ^[0-9]+$ ]] || [ "$processors" -lt 1 ]; then
             ui_error "Tag '$tag' has invalid processors: '$processors'"
@@ -2195,6 +2196,11 @@ suite_run() {
             SUITE_CASE_NODE["${SUITE_Q_TAG[$q]}|${SUITE_Q_CASE[$q]}"]=$(suite_local_node_label)
         done
     fi
+
+    ui_section "Parameter summary"
+    for tag in "${SUITE_TAGS[@]}"; do
+        param_print_summary "$CASE_DIR/tags/$tag" "tag $tag"
+    done
 
     ui_section "Suite plan"
     ui_kv "Tags" "${SUITE_TAGS[*]}"

@@ -1021,6 +1021,11 @@ if [ "$COMMAND" == "run" ] || [ "$COMMAND" == "rerun" ]; then
     }
 fi
 
+if [ "$COMMAND" == "run" ]; then
+    ui_section "Parameter summary"
+    param_print_summary "$CASE_DIR" "study"
+fi
+
 validate_core_budget || exit 1
 
 if ! is_true "$coreScreening"; then
