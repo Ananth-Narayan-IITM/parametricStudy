@@ -2229,9 +2229,9 @@ distributed_recover_partial() {
     fi
 
     if [ "$recovered" -eq 1 ]; then
-        size=$(du -sh "$dest" 2>/dev/null | awk '{print $1}')
-        ui_ok "Recovered $tag/$caseName from $node: tags/$tag/parametricWork/$caseName (${size:-?})"
-        SUITE_RECOVERED+=("$tag/$caseName from $node -> tags/$tag/parametricWork/$caseName (${size:-?})")
+        size=$(fmt_dir_size "$dest")
+        ui_ok "Recovered $tag/$caseName from $node: tags/$tag/parametricWork/$caseName (${size:-?} copied)"
+        SUITE_RECOVERED+=("$tag/$caseName from $node -> tags/$tag/parametricWork/$caseName (${size:-?} copied)")
         return 0
     fi
 

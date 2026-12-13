@@ -786,8 +786,10 @@ suite_generate_tag_cases() {
     local tag=$1
     local start=$2
     local queueFile=$3
+    local dry=${4:-}
     local tagDir="$CASE_DIR/tags/$tag"
     local genLog="$SUITE_ROOT/logs/generate.$tag.log"
+    [ -n "$dry" ] && genLog="$SUITE_ROOT/logs/generate.$tag.dry.log"
 
     mkdir -p "$SUITE_ROOT/logs"
 
@@ -804,6 +806,11 @@ suite_generate_tag_cases() {
         export PARAMETRIC_START_INDEX="$start"
         export PARAMETRIC_TAGGED_CHILD=1
         export PARAMETRIC_TAG="$tag"
+        if [ -n "$dry" ]; then
+            export PARAMETRIC_GEN_DRY=1
+        elif [ -f "$SUITE_ROOT/skip.$tag" ]; then
+            export PARAMETRIC_SKIP_FILE="$SUITE_ROOT/skip.$tag"
+        fi
 
         load_config >"$genLog" 2>&1 || exit 1
         detect_append_index "$MODE" >>"$genLog" 2>&1 || exit 1
@@ -1183,16 +1190,6 @@ suite_finalize_tag() {
 
     failed=$(suite_tag_failed_count "$tag")
 
-    if [ "$failed" -gt 0 ] && [ "${SUITE_SAVE_FAILED_TAGS:-0}" -eq 0 ]; then
-        ui_warn "Tag $tag has $failed failed case(s); database not finalized (-s writes partial results, -r reruns the failed cases)"
-        mapfile -t tagMeta < <(suite_tag_metadata_bullets "$tag")
-        history_log "Tag not finalized" \
-            "Tag: $tag" \
-            "Failed: $failed" \
-            "Reason: failed cases" \
-            "${tagMeta[@]}"
-        return 0
-    fi
 
     (
         cd "$tagDir" || exit 1
@@ -1834,6 +1831,17 @@ suite_merge_tags() {
             return 1
         fi
 
+        # A tag with FAILED rows is written to its database but not merged: the
+        # failed cases must be rerun (-r) first.
+        if [ -f "$tagDir/paramDatabase/paramTable.csv" ]; then
+            local failedRows
+            failedRows=$(awk -F, 'NR==1 { for (i=1;i<=NF;i++) if ($i=="status") s=i; next } s && $s=="FAILED" { n++ } END { print n+0 }' "$tagDir/paramDatabase/paramTable.csv")
+            if [ "${failedRows:-0}" -gt 0 ]; then
+                ui_error "Tag $tag has $failedRows failed case(s); rerun them with  allParametric -r -T $tag  before merging"
+                return 1
+            fi
+        fi
+
         if [ ! -f "$tagDir/paramDatabase/caseMatrix.csv" ] || \
            [ ! -f "$tagDir/paramDatabase/paramTable.csv" ]; then
             if { [ -d "$tagDir/parametricStudy" ] && \
@@ -2125,6 +2133,14 @@ suite_run() {
         fi
     fi
 
+    # Look for cases whose parameter values already exist, and let the user
+    # decide, before anything is backed up, deleted or numbered.
+    suite_resolve_repeats
+    case $? in
+        0) ;;
+        *) suite_unlock; return 1 ;;
+    esac
+
     suite_prepare_main_results
 
     if ! suite_prepare_tags; then
@@ -2156,7 +2172,17 @@ suite_run() {
     done
 
     suite_build_queue
-    [ "$MODE" == "--append" ] && suite_warn_repeats
+    rm -f "$SUITE_ROOT"/skip.*
+
+    if [ ${#SUITE_Q_CASE[@]} -eq 0 ]; then
+        ui_info "Every new case was skipped as a repeat; nothing to run"
+        history_log "Suite run: nothing to run" \
+            "Tags: ${SUITE_TAGS[*]}" \
+            "Every new case repeated existing parameter values and was skipped"
+        suite_unlock
+        trap - EXIT INT TERM
+        return 0
+    fi
 
     history_log "Suite execution" \
         "Tags: ${SUITE_TAGS[*]}" \
@@ -2256,10 +2282,8 @@ suite_run() {
         ui_kv "Cases" "none"
     fi
 
-    SUITE_SAVE_FAILED_TAGS=0
-    if [ "${SAVE_ON_FAILURE:-0}" -eq 1 ]; then
-        SUITE_SAVE_FAILED_TAGS=1
-    fi
+    # A tag with failed cases is still written; the failed cases are marked FAILED.
+    SUITE_SAVE_FAILED_TAGS=1
 
     declare -gA SUITE_TAG_DONE=()
     declare -gA SUITE_TAG_FAILED=()
@@ -2267,7 +2291,7 @@ suite_run() {
     suite_print_case_table
 
     if [ "$DIST_ENABLED" -eq 1 ]; then
-        if ! distributed_run_queue; then
+        if ! distributed_run_queue && [ "${SUITE_INTERRUPTED:-0}" -ne 1 ]; then
             ui_error "Distributed execution failed"
             suiteRc=1
         fi
@@ -2288,18 +2312,6 @@ suite_run() {
 
     local -a failedLines=()
     suite_collect_failures failedLines
-
-    if [ "${SUITE_SAVE_FAILED_TAGS:-0}" -eq 0 ] && [ -t 0 ]; then
-        local totalFailed=0 t
-        for t in "${SUITE_TAGS[@]}"; do
-            [ "${SUITE_TAG_FAILED[$t]:-0}" -gt 0 ] && totalFailed=$((totalFailed + 1))
-        done
-        if [ "$totalFailed" -gt 0 ]; then
-            local answer
-            read -r -p "Some tags have failed cases. Write partial databases for them? [y/N]: " answer
-            case "$answer" in y|Y|yes|YES) SUITE_SAVE_FAILED_TAGS=1 ;; esac
-        fi
-    fi
 
     for tag in "${SUITE_TAGS[@]}"; do
         suite_finalize_tag "$tag" || true
@@ -2959,7 +2971,7 @@ suite_delete_tags_internal() {
     done
     SUITE_DELETED_CASE_COUNT=${#deletedCases[@]}
 
-    if [ ${#dropPositions[@]} -gt 0 ]; then
+    if [ ${#dropPositions[@]} -gt 0 ] && [ "${UNLIST_TAGS:-0}" -eq 1 ]; then
         if ! suite_set_tag_cases "${remaining[@]}"; then
             ui_error "Could not edit tagCases in system/paramDict (expected a line starting with 'tagCases')"
             return 1
@@ -3007,7 +3019,7 @@ suite_delete_tags_internal() {
 suite_delete_tags() {
     local -a requested=("$@")
     local -a valid=() remaining=() known=()
-    local tag t found
+    local tag unlist=${UNLIST_TAGS:-0}
 
     [ ${#requested[@]} -eq 0 ] && {
         ui_error "No tags supplied to --delete-tags"
@@ -3051,14 +3063,19 @@ suite_delete_tags() {
 
     suite_rebuild_case_index
 
-    ui_section "Delete tags"
+    ui_section "Delete the results of tags"
     suite_print_tag_details "${valid[@]}"
     echo
-    ui_kv "Tags to keep" "${remaining[*]:-none}"
-    ui_kv "Tag directories" "$([ "${REMOVE_TAG_DIRS:-0}" -eq 1 ] && echo 'remove (--purge)' || echo 'keep (use --purge to remove them)')"
+    if [ "$unlist" -eq 1 ]; then
+        ui_kv "Tags" "removed from tagCases and tagNodes.conf (--unlist)"
+        ui_kv "Tags to keep" "${remaining[*]:-none}"
+    else
+        ui_kv "Tags" "stay configured in tagCases: they can be run again at once"
+    fi
+    ui_kv "Tag directories" "$([ "${REMOVE_TAG_DIRS:-0}" -eq 1 ] && echo 'remove (--purge)' || echo 'keep')"
     ui_kv "Backup" "none (deleted data cannot be restored)"
-    if [ ${#remaining[@]} -eq 0 ]; then
-        ui_warn "Every tag is being deleted; tagCases becomes empty and the suite has no tags left"
+    if [ "$unlist" -eq 1 ] && [ ${#remaining[@]} -eq 0 ]; then
+        ui_warn "Every tag is being removed; tagCases becomes empty and the suite has no tags left"
     fi
 
     if [ "${DRY_RUN:-0}" -eq 1 ]; then
@@ -3068,7 +3085,7 @@ suite_delete_tags() {
         return 0
     fi
 
-    if ! confirm_delete "Delete these tags and all of their results (no backup is made)?" "${valid[*]}"; then
+    if ! confirm_delete "Delete the results of these tags (no backup is made)?" "${valid[*]}"; then
         suite_unlock
         return 1
     fi
@@ -3080,9 +3097,10 @@ suite_delete_tags() {
         return 1
     fi
 
-    history_log "Tags deleted" \
+    history_log "Tag results deleted" \
         "Tags: ${valid[*]}" \
         "Cases deleted: ${SUITE_DELETED_CASE_COUNT}" \
+        "Tags stay in tagCases: $([ "$unlist" -eq 1 ] && echo 'no (unlisted)' || echo yes)" \
         "Remaining tags: ${remaining[*]:-none}" \
         "Tag directories: $([ "${REMOVE_TAG_DIRS:-0}" -eq 1 ] && echo removed || echo kept)" \
         "Backup: none" \
@@ -3090,9 +3108,10 @@ suite_delete_tags() {
         "Details:" \
         "${SUITE_DELETED_LINES[@]/#/  }"
 
-    ui_ok "Deleted tags: ${valid[*]}"
+    ui_ok "Deleted the results of: ${valid[*]}"
+    [ "$unlist" -eq 0 ] && ui_info "The tags are still in tagCases; run them with  allParametric -d -T <tag>  or  -a -T <tag>"
     [ -n "$SUITE_TAGNODES_NOTE" ] && ui_info "$SUITE_TAGNODES_NOTE"
-    [ ${#remaining[@]} -eq 0 ] && ui_info "tagCases is now empty; add tags to tagCases before the next run"
+    [ "$unlist" -eq 1 ] && [ ${#remaining[@]} -eq 0 ] && ui_info "tagCases is now empty; add tags to tagCases before the next run"
     suite_unlock
     trap - EXIT
     return 0
@@ -3346,282 +3365,6 @@ suite_renumber_tags() {
     return 0
 }
 
-suite_renumber_cases() {
-    local range=$1
-    local oldStart oldEnd start
-    local tag t caseName number line state oldName newName
-    local i found hasKeep isDelete
-    local -a allTags=() allCases=() allNumbers=()
-    local -A seenCase=()
-    local -a keepTags=() keepCases=() keepNumbers=()
-    local -a deleteTags=("${DELETE_TAGS[@]}")
-    local -a remainingTags=()
-    local -a sorted=()
-    local tmpSort
-
-    if [[ ! "$range" =~ ^([0-9]+)-([0-9]+)$ ]]; then
-        ui_error "Invalid range: $range (expected START-END, e.g. 81-100)"
-        return 1
-    fi
-    oldStart=${BASH_REMATCH[1]}
-    oldEnd=${BASH_REMATCH[2]}
-    if [ "$oldStart" -gt "$oldEnd" ]; then
-        ui_error "Invalid range: $range (start must be <= end)"
-        return 1
-    fi
-
-    start=$(suite_renumber_start) || return 1
-
-    suite_load_timezone
-    suite_lock || return 1
-    trap 'suite_unlock' EXIT
-
-    if ! suite_read_tags; then
-        suite_unlock
-        return 1
-    fi
-    if ! suite_validate_tags; then
-        suite_unlock
-        return 1
-    fi
-
-    suite_rebuild_case_index
-
-    while IFS=, read -r tag caseName number; do
-        [ "$tag" == "tag" ] && continue
-        [ -z "$tag" ] && continue
-        [ -z "$caseName" ] && continue
-        suite_tag_in_list "$tag" "${SUITE_TAGS[@]}" || continue
-        [ -n "${seenCase[$caseName]:-}" ] && continue
-        seenCase[$caseName]=1
-        allTags+=("$tag")
-        allCases+=("$caseName")
-        allNumbers+=("$number")
-    done < "$SUITE_ROOT/caseIndex.csv"
-
-    if [ ${#allCases[@]} -eq 0 ]; then
-        ui_error "No cases found in the suite"
-        suite_unlock
-        return 1
-    fi
-
-    # Tags named on the command line must exist; duplicates are ignored.
-    local -a uniqueDelete=()
-    for tag in "${deleteTags[@]}"; do
-        found=0
-        for t in "${SUITE_TAGS[@]}"; do
-            [ "$tag" == "$t" ] && found=1
-        done
-        if [ "$found" -eq 0 ]; then
-            ui_error "Tag not found in tagCases: $tag"
-            ui_info "Tags in tagCases: ${SUITE_TAGS[*]}"
-            suite_unlock
-            return 1
-        fi
-        suite_tag_in_list "$tag" "${uniqueDelete[@]}" || uniqueDelete+=("$tag")
-    done
-    deleteTags=("${uniqueDelete[@]}")
-
-    # Without --delete-tags, tags that have no case inside the range are
-    # dropped; the plan below lists them and the safety question covers it.
-    if [ ${#deleteTags[@]} -eq 0 ]; then
-        for tag in "${SUITE_TAGS[@]}"; do
-            hasKeep=0
-            for ((i=0;i<${#allCases[@]};i++)); do
-                [ "${allTags[$i]}" == "$tag" ] || continue
-                number=${allNumbers[$i]}
-                if [ "$number" -ge "$oldStart" ] && [ "$number" -le "$oldEnd" ]; then
-                    hasKeep=1
-                    break
-                fi
-            done
-            [ "$hasKeep" -eq 0 ] && deleteTags+=("$tag")
-        done
-    fi
-
-    for tag in "${deleteTags[@]}"; do
-        hasKeep=0
-        for ((i=0;i<${#allCases[@]};i++)); do
-            [ "${allTags[$i]}" == "$tag" ] || continue
-            number=${allNumbers[$i]}
-            if [ "$number" -ge "$oldStart" ] && [ "$number" -le "$oldEnd" ]; then
-                hasKeep=1
-                break
-            fi
-        done
-        if [ "$hasKeep" -eq 1 ] && [ "${FORCE:-0}" -ne 1 ]; then
-            ui_error "Tag $tag contains cases inside the keep range $oldStart-$oldEnd"
-            ui_error "Use --force to delete the whole tag anyway, or choose a different range"
-            suite_unlock
-            return 1
-        fi
-    done
-
-    for tag in "${SUITE_TAGS[@]}"; do
-        suite_tag_in_list "$tag" "${deleteTags[@]}" || remainingTags+=("$tag")
-    done
-
-    for tag in "${remainingTags[@]}"; do
-        for ((i=0;i<${#allCases[@]};i++)); do
-            [ "${allTags[$i]}" == "$tag" ] || continue
-            number=${allNumbers[$i]}
-            if [ "$number" -lt "$oldStart" ] || [ "$number" -gt "$oldEnd" ]; then
-                ui_error "Tag $tag contains case ${allCases[$i]} outside the keep range $oldStart-$oldEnd"
-                ui_error "Add the tag to --delete-tags (-t) or choose a range that covers it"
-                suite_unlock
-                return 1
-            fi
-        done
-    done
-
-    for ((i=0;i<${#allCases[@]};i++)); do
-        tag=${allTags[$i]}
-        number=${allNumbers[$i]}
-
-        isDelete=0
-        suite_tag_in_list "$tag" "${deleteTags[@]}" && isDelete=1
-        [ "$isDelete" -eq 1 ] && continue
-
-        if [ "$number" -ge "$oldStart" ] && [ "$number" -le "$oldEnd" ]; then
-            keepTags+=("$tag")
-            keepCases+=("${allCases[$i]}")
-            keepNumbers+=("$number")
-        fi
-    done
-
-    if [ ${#keepCases[@]} -eq 0 ]; then
-        ui_error "No cases found in range $oldStart-$oldEnd after removing the selected tags"
-        suite_unlock
-        return 1
-    fi
-
-    tmpSort=$(mktemp "${TMPDIR:-/tmp}/parametricRenumber.XXXXXX") || {
-        suite_unlock
-        return 1
-    }
-    for ((i=0;i<${#keepCases[@]};i++)); do
-        printf '%s\t%s\t%s\n' "${keepNumbers[$i]}" "${keepTags[$i]}" "${keepCases[$i]}" >> "$tmpSort"
-    done
-    mapfile -t sorted < <(sort -t$'\t' -k1,1n "$tmpSort")
-    rm -f "$tmpSort"
-
-    keepTags=()
-    keepCases=()
-    keepNumbers=()
-    for line in "${sorted[@]}"; do
-        IFS=$'\t' read -r number tag caseName <<< "$line"
-        keepNumbers+=("$number")
-        keepTags+=("$tag")
-        keepCases+=("$caseName")
-    done
-
-    for ((i=1;i<${#keepNumbers[@]};i++)); do
-        if [ "${keepNumbers[$i]}" == "${keepNumbers[$((i-1))]}" ]; then
-            ui_error "Duplicate case number ${keepNumbers[$i]} in the keep range"
-            suite_unlock
-            return 1
-        fi
-    done
-
-    RN_TAG=() RN_OLD=() RN_NEW=()
-    RN_IGNORE_TAGS=("${deleteTags[@]}")
-    for ((i=0;i<${#keepCases[@]};i++)); do
-        RN_TAG+=("${keepTags[$i]}")
-        RN_OLD+=("${keepCases[$i]}")
-        RN_NEW+=("${SUITE_PREFIX}$((start + i))")
-        state=$(suite_case_state "${keepTags[$i]}" "${keepCases[$i]}")
-        case "$state" in
-            RUNNING|QUEUED)
-                ui_error "Case ${keepCases[$i]} is $state; stop the suite before renumbering"
-                suite_unlock
-                return 1
-                ;;
-        esac
-    done
-
-    suite_check_rename_targets || { suite_unlock; return 1; }
-
-    ui_section "Renumber cases"
-    ui_kv "Keep range" "$oldStart-$oldEnd"
-    ui_kv "Tags to delete" "${deleteTags[*]:-none}"
-    ui_kv "Tags to keep" "${remainingTags[*]:-none}"
-    ui_kv "Cases to keep" "${#keepCases[@]}"
-    ui_kv "New range" "$start-$(( start + ${#keepCases[@]} - 1 ))"
-    ui_kv "New next case" "${SUITE_PREFIX}$(( start + ${#keepCases[@]} ))"
-    ui_kv "Backup" "none (the old -> new names are written to parametricHistory.txt)"
-    if [ ${#deleteTags[@]} -gt 0 ]; then
-        echo
-        printf '  Tags that will be deleted:\n'
-        suite_print_tag_details "${deleteTags[@]}"
-    fi
-    suite_print_renumber_plan RN_TAG RN_OLD RN_NEW
-
-    if [ "${DRY_RUN:-0}" -eq 1 ]; then
-        ui_info "Dry run; nothing was changed"
-        suite_unlock
-        trap - EXIT
-        return 0
-    fi
-
-    if [ "$RN_CHANGED" -eq 0 ] && [ ${#deleteTags[@]} -eq 0 ]; then
-        echo
-        ui_ok "Nothing to do: the cases are already numbered $start-$(( start + ${#keepCases[@]} - 1 ))"
-        suite_unlock
-        trap - EXIT
-        return 0
-    fi
-
-    if ! confirm_delete "Delete the listed tags (no backup) and renumber the kept cases?"; then
-        suite_unlock
-        return 1
-    fi
-
-    local deletedInfo=""
-    local -a deletedLines=()
-    local deletedCount=0 tagNodesNote=""
-    if [ ${#deleteTags[@]} -gt 0 ]; then
-        if ! suite_delete_tags_internal "${deleteTags[@]}"; then
-            ui_error "Tag deletion failed; nothing was renumbered"
-            history_log "Tag deletion failed" "Tags: ${deleteTags[*]}"
-            suite_unlock
-            return 1
-        fi
-        deletedLines=("${SUITE_DELETED_LINES[@]}")
-        deletedCount=$SUITE_DELETED_CASE_COUNT
-        tagNodesNote=$SUITE_TAGNODES_NOTE
-    fi
-
-    if ! suite_apply_renames; then
-        ui_error "Renumbering failed; the renames were undone (deleted tags stay deleted)"
-        history_log "Case renumbering failed" \
-            "Keep range: $oldStart-$oldEnd" \
-            "Deleted tags: ${deleteTags[*]:-none}" \
-            "Result: renames rolled back"
-        suite_unlock
-        return 1
-    fi
-
-    suite_refresh_after_edit
-
-    history_log "Cases renumbered" \
-        "Keep range: $oldStart-$oldEnd" \
-        "Start: $start" \
-        "Cases kept: ${#keepCases[@]} (renamed: $RN_CHANGED, unchanged: $RN_SAME)" \
-        "Next case: ${SUITE_PREFIX}$(( start + ${#keepCases[@]} ))" \
-        "Deleted tags: ${deleteTags[*]:-none}" \
-        "Deleted cases: $deletedCount" \
-        "Backup: none" \
-        "${tagNodesNote}" \
-        "Renamed (tag: old -> new):" \
-        "$(suite_renumber_history_lines)" \
-        "$([ ${#deletedLines[@]} -gt 0 ] && printf 'Deleted tag details:\n')" \
-        "$([ ${#deletedLines[@]} -gt 0 ] && printf '  %s\n' "${deletedLines[@]}")"
-
-    ui_ok "Renumbered $RN_CHANGED case(s); next case is ${SUITE_PREFIX}$(( start + ${#keepCases[@]} ))"
-    suite_unlock
-    trap - EXIT
-    return 0
-}
 
 suite_merge_command() {
     local highest
@@ -4122,8 +3865,7 @@ suite_rerun_unfinished() {
     SUITE_LOCAL_NODE="${SUITE_LOCAL_NODE:-$(parametric_node_label)}"
     export SUITE_LOCAL_NODE
 
-    SUITE_SAVE_FAILED_TAGS=0
-    [ "${SAVE_ON_FAILURE:-0}" -eq 1 ] && SUITE_SAVE_FAILED_TAGS=1
+    SUITE_SAVE_FAILED_TAGS=1
 
     declare -gA SUITE_TAG_DONE=()
     declare -gA SUITE_TAG_FAILED=()
@@ -4192,7 +3934,7 @@ suite_rerun_unfinished() {
         suite_print_case_table
 
         if [ "$DIST_ENABLED" -eq 1 ]; then
-            if ! distributed_run_queue; then
+            if ! distributed_run_queue && [ "${SUITE_INTERRUPTED:-0}" -ne 1 ]; then
                 ui_error "Distributed resume failed"
                 rc=1
             fi
@@ -5514,54 +5256,6 @@ suite_kill_orphan() {
     fi
 }
 
-# -a: warn when a new case repeats parameter values that already exist.
-suite_warn_repeats() {
-    local i tag matrix line c vals mtag
-    local -A existing=() isNew=()
-    local -a repeats=() f=()
-
-    for ((i=0;i<${#SUITE_Q_CASE[@]};i++)); do
-        isNew["${SUITE_Q_TAG[$i]}|${SUITE_Q_CASE[$i]}"]=1
-    done
-
-    for tag in "${SUITE_TAGS[@]}"; do
-        for matrix in "$CASE_DIR/tags/$tag/paramDatabase/caseMatrix.csv" "$CASE_DIR/paramDatabase/caseMatrix.csv"; do
-            [ -f "$matrix" ] || continue
-            local withTag=0
-            IFS=, read -r -a f < "$matrix"
-            [ "${f[1]:-}" == "tag" ] && withTag=1
-            while IFS= read -r line; do
-                IFS=, read -r -a f <<< "$line"
-                c=${f[0]}
-                if [ "$withTag" -eq 1 ]; then
-                    mtag=${f[1]}
-                    [ "$mtag" == "$tag" ] || continue
-                    vals="${f[*]:2}"
-                else
-                    vals="${f[*]:1}"
-                fi
-                [ -n "${isNew[$tag|$c]:-}" ] && continue
-                existing["$tag|$vals"]=$c
-            done < <(tail -n +2 "$matrix")
-        done
-    done
-
-    for ((i=0;i<${#SUITE_Q_CASE[@]};i++)); do
-        tag=${SUITE_Q_TAG[$i]}
-        vals=${SUITE_Q_VALUES[$i]}
-        [ -n "${existing[$tag|$vals]:-}" ] && \
-            repeats+=("${SUITE_Q_CASE[$i]} repeats ${existing[$tag|$vals]} ($(suite_case_parameters "$tag" "$vals"))")
-    done
-
-    [ ${#repeats[@]} -eq 0 ] && return 0
-
-    ui_warn "${#repeats[@]} new case(s) repeat parameter values that already exist in the same tag:"
-    for ((i=0;i<${#repeats[@]} && i<8;i++)); do
-        printf '         %s\n' "${repeats[$i]}" >&2
-    done
-    [ ${#repeats[@]} -gt 8 ] && printf '         ... and %d more\n' $((${#repeats[@]} - 8)) >&2
-    ui_warn "Was -a meant to add NEW values?  Edit the value lists in the tag paramDict first, or stop now (Ctrl-C) and delete the new cases with -D."
-}
 
 # -r: the values come from the case matrix.  Say so when they no longer match
 # what the tag's paramDict lists, so an edit of the paramDict is not expected to
@@ -5641,4 +5335,162 @@ suite_case_terminated() {
         "terminated manually"*) return 0 ;;
     esac
     return 1
+}
+
+# --------------------------------------------------
+# Cases that repeat parameter values which already exist
+# --------------------------------------------------
+
+# "name=value" pairs, sorted by name, numbers normalised (10 == 10.0).
+#   suite_value_key "M T" "10 30"
+suite_value_key() {
+    awk -v names="$1" -v vals="$2" 'BEGIN {
+        n = split(names, nm, " "); split(vals, v, " ")
+        for (i = 1; i <= n; i++) {
+            x = v[i]; if (x != "" && x + 0 == x) x = x + 0
+            pair[i] = nm[i] "=" x
+        }
+        for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++)
+            if (pair[j] < pair[i]) { t = pair[i]; pair[i] = pair[j]; pair[j] = t }
+        out = ""; for (i = 1; i <= n; i++) out = out (i > 1 ? " " : "") pair[i]
+        print out
+    }'
+}
+
+# Every case that already exists as "key<TAB>tag<TAB>case".  Tags that this run
+# is about to back up or delete are left out; with -a nothing is left out.
+suite_existing_keys() {
+    local reset="" tag
+    [ "$MODE" != "--append" ] && reset=" ${SUITE_TAGS[*]} "
+
+    local matrix
+    for matrix in "$CASE_DIR"/tags/*/paramDatabase/caseMatrix.csv "$CASE_DIR/paramDatabase/caseMatrix.csv"; do
+        [ -f "$matrix" ] || continue
+        tag=""
+        case "$matrix" in "$CASE_DIR"/tags/*) tag=${matrix#"$CASE_DIR"/tags/}; tag=${tag%%/*} ;; esac
+        [ -n "$tag" ] && case "$reset" in *" $tag "*) continue ;; esac
+        awk -F, -v tagdir="$tag" -v reset="$reset" '
+            function norm(x) { return (x != "" && x + 0 == x) ? x + 0 : x }
+            NR == 1 { hasTag = ($2 == "tag"); first = hasTag ? 3 : 2
+                      for (i = first; i <= NF; i++) names[i] = $i; nf = NF; next }
+            {
+                t = hasTag ? $2 : tagdir
+                if (index(reset, " " t " ") > 0) next
+                n = 0
+                for (i = first; i <= nf; i++) pair[++n] = names[i] "=" norm($i)
+                for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++)
+                    if (pair[j] < pair[i]) { x = pair[i]; pair[i] = pair[j]; pair[j] = x }
+                out = ""; for (i = 1; i <= n; i++) out = out (i > 1 ? " " : "") pair[i]
+                print out "\t" t "\t" $1
+            }' "$matrix"
+    done
+}
+
+# Run tag / comment / note of an existing case, or of a tag when it is new.
+suite_repeat_meta() {
+    local tag=$1 caseName=$2 dict
+    dict="$CASE_DIR/tags/$tag/parametricStudy/$caseName/system/paramDict"
+    [ -f "$dict" ] || dict="$CASE_DIR/parametricStudy/$caseName/system/paramDict"
+    [ -f "$dict" ] || dict="$CASE_DIR/tags/$tag/system/paramDict"
+    printf '        Run tag: %s\n        Comment: %s\n        Note:    %s\n' \
+        "$(suite_dict_simple "$dict" runTag)" "$(suite_dict_simple "$dict" runComment)" \
+        "$(suite_dict_simple "$dict" authorNote)"
+}
+
+# Returns 0 to go on (decisions are written to parametricSuite/skip.<tag>),
+# 1 to abort.
+suite_resolve_repeats() {
+    local tag key etag ecase line caseName values hit i
+    local -A existing=() skipTag=()
+    local -a rTag=() rValues=() rExTag=() rExCase=() rNew=() matches=()
+    local answer choice=""
+    local -a ran=() skipped=()
+
+    while IFS=$'\t' read -r key etag ecase; do
+        existing[$key]+="${existing[$key]:+;}$etag|$ecase"
+    done < <(suite_existing_keys)
+    [ ${#existing[@]} -eq 0 ] && return 0
+
+    local next
+    next=$(( $(suite_highest_number "$SUITE_PREFIX") + 1 ))
+
+    for tag in "${SUITE_TAGS[@]}"; do
+        rm -f "$SUITE_ROOT/queue.$tag.dry"
+        if ! suite_generate_tag_cases "$tag" "$next" "$SUITE_ROOT/queue.$tag.dry" dry; then
+            ui_error "Case generation failed for tag $tag (see $SUITE_ROOT/logs/generate.$tag.dry.log)"
+            return 1
+        fi
+        while IFS=$'\t' read -r caseName values; do
+            [ -n "$caseName" ] || continue
+            key=$(suite_value_key "${SUITE_PARAM_LIST[$tag]:-}" "$values")
+            hit=${existing[$key]:-}
+            [ -n "$hit" ] || continue
+            rTag+=("$tag"); rValues+=("$values")
+            rExTag+=("$hit"); rExCase+=("")
+        done < "$SUITE_ROOT/queue.$tag.dry"
+        rm -f "$SUITE_ROOT/queue.$tag.dry"
+    done
+
+    [ ${#rTag[@]} -eq 0 ] && return 0
+
+    ui_section "Repeated parameter values"
+    printf '  %d new case(s) have exactly the parameter values of an existing case.\n' "${#rTag[@]}"
+
+    if [ ! -t 0 ]; then
+        local m list
+        for ((i=0;i<${#rTag[@]};i++)); do
+            list=""
+            IFS=';' read -r -a matches <<< "${rExTag[$i]}"
+            for m in "${matches[@]}"; do
+                list+="${list:+, }${m%%|*}/${m#*|} ($(suite_case_state "${m%%|*}" "${m#*|}"))"
+            done
+            printf '    tag %s (%s)  =  %s\n' "${rTag[$i]}" \
+                "$(suite_case_parameters "${rTag[$i]}" "${rValues[$i]}")" "$list"
+        done
+        ui_error "Nothing was started: these repeats need a decision and there is no terminal."
+        ui_info "Run again from a terminal to choose per case (run again / skip / abort), or change the"
+        ui_info "values in the tag paramDict so that they are new, or delete the old case first (-D)."
+        return 1
+    fi
+
+    for ((i=0;i<${#rTag[@]};i++)); do
+        if [ -z "$choice" ]; then
+            echo
+            printf '  %sRepeat %d of %d%s\n' "$UI_BOLD" "$((i + 1))" "${#rTag[@]}" "$UI_RESET"
+            printf '    NEW   tag %s   %s\n' "${rTag[$i]}" "$(suite_case_parameters "${rTag[$i]}" "${rValues[$i]}")"
+            suite_repeat_meta "${rTag[$i]}" ""
+            IFS=';' read -r -a matches <<< "${rExTag[$i]}"
+            local shown=0 m
+            for m in "${matches[@]}"; do
+                [ "$shown" -ge 3 ] && break
+                printf '    SAME AS  %s/%s  (%s)\n' "${m%%|*}" "${m#*|}" "$(suite_case_state "${m%%|*}" "${m#*|}")"
+                suite_repeat_meta "${m%%|*}" "${m#*|}"
+                shown=$((shown + 1))
+            done
+            [ ${#matches[@]} -gt 3 ] && printf '    ... and %d more existing case(s) with the same values\n' $((${#matches[@]} - 3))
+            while :; do
+                read -r -p "  [r] run it again in tag ${rTag[$i]}   [s] skip this case   [a] abort everything   (R / S = same for all remaining): " answer
+                case "$answer" in
+                    r|s) break ;;
+                    a|A) ui_info "Aborted; nothing was started"; rm -f "$SUITE_ROOT"/skip.*; return 1 ;;
+                    R|S) choice=$answer; break ;;
+                    *)   echo "  Please answer r, s, a, R or S." ;;
+                esac
+            done
+        else
+            answer=$choice
+        fi
+        case "$answer" in
+            r|R) ran+=("${rTag[$i]}:$(suite_case_parameters "${rTag[$i]}" "${rValues[$i]}")") ;;
+            s|S)
+                printf '%s\n' "${rValues[$i]}" >> "$SUITE_ROOT/skip.${rTag[$i]}"
+                skipped+=("${rTag[$i]}:$(suite_case_parameters "${rTag[$i]}" "${rValues[$i]}")")
+                ;;
+        esac
+    done
+
+    history_log "Repeated parameter values decided" \
+        "Run again: ${ran[*]:-none}" \
+        "Skipped: ${skipped[*]:-none}"
+    return 0
 }

@@ -32,6 +32,14 @@ register_case() {
         CASE_SEEN[$key]=1
     fi
 
+    # Combinations the user chose to skip (repeats of existing cases) get no
+    # number, so the remaining cases are numbered without gaps.
+    if [ -n "${PARAMETRIC_SKIP_FILE:-}" ] && [ -f "$PARAMETRIC_SKIP_FILE" ] && \
+       grep -qxF -- "${current_values[*]}" "$PARAMETRIC_SKIP_FILE"; then
+        ui_info "Skipping (repeat of an existing case, decided by the user): ${current_values[*]}"
+        return
+    fi
+
     ((caseCounter++))
     caseName="${prefix}${caseCounter}"
 
@@ -81,10 +89,13 @@ generate_cases() {
         generate_cartesian 0
     fi
 
-    write_case_matrix || {
-        ui_error "Failed to write paramDatabase/caseMatrix.csv"
-        exit 1
-    }
+    # PARAMETRIC_GEN_DRY: only list the cases (used to look for repeats first)
+    if [ -z "${PARAMETRIC_GEN_DRY:-}" ]; then
+        write_case_matrix || {
+            ui_error "Failed to write paramDatabase/caseMatrix.csv"
+            exit 1
+        }
+    fi
 }
 
 generate_cartesian() {

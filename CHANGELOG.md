@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-13 — Results-only tag deletion, repeat decisions, partial results by default
+
+- `-t` now deletes only the **results** of a tag; the tag stays in `tagCases`,
+  `tagNodes.conf` and on disk, so it can be rerun at once.  `--unlist` also removes
+  it from `tagCases` and `tagNodes.conf`; `--purge` additionally deletes the folder.
+- Removed `-N` / `--renumber` and `-f` / `--force`: use `-t <tags>` then
+  `--renumber-tags <tag> -S 1`.  The old spellings print where to go.
+- Removed `-s` / `--save-on-failure` from the help: partial results are always
+  written (failed cases are `FAILED` rows), nothing is asked at the end of a run, so
+  `-r` can rerun exactly those.  `-s` is still accepted and ignored.  A tag with
+  failed rows is not merged until they are rerun.
+- Cases whose parameter values already exist in any tag are shown with the comments of
+  both cases before anything runs; per case: run again / skip / abort (R / S for all).
+  Without a terminal the run aborts and explains how to proceed.  Replaces the warning.
+- Recovered-file size is printed as `29 MB copied`; no "Distributed execution failed"
+  message after Ctrl-C.
+
 ## 2026-12-13 — Study type derived from geoParameters; parameter summary
 
 - `studyType` is no longer needed: no `geoParameters` = `parametricStudy`; all

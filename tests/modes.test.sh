@@ -1,6 +1,12 @@
 #!/bin/bash
-# Run modes (-b -d -a), tag filter (-T), -s, -R, and plain (untagged) studies.
+# Run modes (-b -d -a), tag filter (-T), -R, and plain (untagged) studies.
 # These start real (fake-solver) runs, so they are marked slow.
+
+# New value lists for one tag so that a later partial run does not repeat the
+# values of the other tags (that case is asked about; see params.test.sh).
+retune() {
+    sed -i "s/^M (.*/M ($2);/" "$W/tags/$1/system/paramDict"
+}
 
 test_slow_suite_modes() {
     new_suite empty
@@ -11,20 +17,24 @@ test_slow_suite_modes() {
     assert_eq "c9 c10 c11 c12" "$(list_archives "$W" gamma)" "gamma c9-c12"
 
     # -a keeps results and continues numbering
+    retune alpha "3 4"
     eng -a -y -T alpha
     assert_rc 0 "$RC" "-a -T alpha"
     assert_eq "c1 c2 c3 c4 c13 c14 c15 c16" "$(list_archives "$W" alpha)" "alpha gained c13-c16"
     assert_eq "c5 c6 c7 c8" "$(list_archives "$W" beta)" "beta untouched by -T alpha"
 
     # -b (default) moves old results into [backupN] folders
+    retune beta "5 6"
     eng -b -y -T beta
     assert_rc 0 "$RC" "-b -T beta"
     assert_exists "$W/tags/beta/[backup1]parametricStudy" "backup folder created"
     assert_eq 4 "$(list_archives "$W" beta | wc -w | tr -d ' ')" "beta has a fresh set"
+    retune beta "7 8"
     eng -y -T beta
     assert_exists "$W/tags/beta/[backup2]parametricStudy" "default mode is --backup (second backup)"
 
     # -d removes results and backups, numbering restarts
+    retune gamma "9 10"
     eng -d -y -T gamma
     assert_rc 0 "$RC" "-d -T gamma"
     assert_eq 4 "$(list_archives "$W" gamma | wc -w | tr -d ' ')" "gamma rerun"
@@ -37,13 +47,17 @@ test_slow_tag_filter_unknown() {
     assert_contains "$OUT" "None of the requested tags" "message"
 }
 
-test_slow_save_on_failure() {
+test_slow_failed_cases_still_write_the_database() {
     new_suite empty
     sed -i 's/^M (.*/M (99 2);/' "$W/tags/beta/system/paramDict"
-    eng -d -y -T beta -s
+    eng -d -y -T beta
     assert_rc 1 "$RC" "run with failures exits 1"
-    assert_exists "$W/tags/beta/paramDatabase/paramTable.csv" "-s writes the partial database"
-    assert_contains "$(cat "$W/tags/beta/paramDatabase/paramTable.csv")" "FAILED" "failed cases are in it"
+    assert_exists "$W/tags/beta/paramDatabase/paramTable.csv" "the database is written without asking and without -s"
+    assert_contains "$(cat "$W/tags/beta/paramDatabase/paramTable.csv")" "FAILED" "failed cases are marked FAILED"
+    assert_contains "$(cat "$W/tags/beta/paramDatabase/paramTable.csv")" "DONE" "finished cases are in it"
+    assert_not_contains "$OUT" "[y/N]" "no question at the end of the run"
+    eng -d -y -T beta -s
+    assert_rc 1 "$RC" "-s from older scripts is accepted and changes nothing"
 }
 
 test_slow_single_study_modes() {
@@ -97,6 +111,7 @@ test_slow_tag_filter_keeps_other_merged_results() {
     assert_rc 0 "$RC" "full run with tagMerge"
     assert_exists "$W/parametricStudy/c12" "everything merged into the main tree"
 
+    retune alpha "7 8"
     eng -d -y -T alpha
     assert_rc 0 "$RC" "-d -T alpha"
     assert_exists "$W/parametricStudy/c5" "beta's merged results survive"
@@ -105,6 +120,7 @@ test_slow_tag_filter_keeps_other_merged_results() {
     assert_missing "$W/parametricStudy/c1" "alpha's old numbers were deleted"
     assert_exists "$W/parametricStudy/c13" "alpha reran with new numbers after the highest case"
 
+    retune beta "5 6"
     eng -b -y -T beta
     assert_rc 0 "$RC" "-b -T beta"
     assert_exists "$W/parametricStudy/c9" "-b -T beta leaves gamma's merged results in place"

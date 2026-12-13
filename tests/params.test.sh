@@ -251,17 +251,83 @@ test_resume_warning_with_sets() {
     assert_not_contains "$OUT" "alpha/c1: " "c1 (1 1) is"
 }
 
-test_slow_append_warns_about_repeated_values() {
+# ---------------- repeated parameter values ----------------
+
+test_repeats_abort_without_a_terminal() {
     new_suite ok
     eng -a -y -T alpha
-    assert_rc 0 "$RC" "-a runs"
-    assert_contains "$OUT" "4 new case(s) repeat parameter values that already exist" "repeat warning"
-    assert_match "$OUT" "c13 repeats c1 \(M=1 T=1\)" "names the repeated case"
-    assert_contains "$OUT" "Was -a meant to add NEW values" "asks the question"
-    # new values: no warning
+    assert_rc 1 "$RC" "-a with values that already exist: nothing starts without a decision"
+    assert_contains "$OUT" "4 new case(s) have exactly the parameter values of an existing case" "count"
+    assert_contains "$OUT" "tag alpha (M=1 T=1)  =  alpha/c1 (DONE), beta/c5 (DONE), gamma/c9 (DONE)" "each repeat is listed with every case it matches"
+    assert_contains "$OUT" "Nothing was started" "clear outcome"
+    assert_contains "$OUT" "Run again from a terminal to choose per case" "how to overcome it"
+    assert_contains "$OUT" "change the" "or change the values"
+    assert_eq "c1 c2 c3 c4" "$(list_archives "$W" alpha)" "nothing was created"
+    assert_eq 4 "$(tail -n +2 "$W/tags/alpha/paramDatabase/caseMatrix.csv" | wc -l | tr -d ' ')" "the case matrix was not extended"
+}
+
+test_repeats_in_another_tag_are_found_too() {
+    # alpha and beta use the same values; running only beta again after deleting
+    # its results still meets alpha's cases
+    new_suite ok
+    eng -t beta -y
+    eng -d -y -T beta
+    assert_rc 1 "$RC" "beta's values exist in alpha and gamma"
+    assert_contains "$OUT" "tag beta (M=1 T=1)  =  alpha/c1 (DONE), gamma/c9 (DONE)" "matched against the other tags"
+    assert_missing "$W/tags/beta/parametricStudy" "nothing was created"
+}
+
+test_new_values_are_not_repeats() {
+    new_suite ok
     sed -i 's/^M (.*/M (3 4);/' "$W/tags/alpha/system/paramDict"
     eng -a -y -T alpha
-    assert_not_contains "$OUT" "repeat parameter values" "new values are not flagged"
+    assert_not_contains "$OUT" "Repeated parameter values" "no section for new values"
+}
+
+test_numbers_are_compared_as_numbers() {
+    new_suite ok
+    sed -i 's/^M (.*/M (1.0 2.00);/' "$W/tags/alpha/system/paramDict"
+    eng -a -y -T alpha
+    assert_rc 1 "$RC" "1.0 equals 1"
+    assert_contains "$OUT" "have exactly the parameter values of an existing case" "found"
+}
+
+test_slow_repeat_decisions_on_a_terminal() {
+    new_suite ok
+    # c1 (M=1 T=1) and c2 (M=1 T=2) repeats: run the first again, skip the rest
+    eng_tty repeat:r,s -a -T alpha
+    assert_rc 0 "$RC" "run finishes"
+    assert_contains "$OUT" "Repeat 1 of 4" "numbered prompts"
+    assert_contains "$OUT" "SAME AS  alpha/c1  (DONE)" "the existing case is named"
+    assert_contains "$OUT" "Comment: comment-alpha" "comments of both cases are shown"
+    assert_contains "$OUT" "[a] abort everything" "the choices"
+    # one case was run again (c13), three skipped: no gaps
+    assert_eq "c1 c2 c3 c4 c13" "$(list_archives "$W" alpha)" "only the case chosen to run again got a number"
+    assert_file_contains "$W/tags/alpha/paramDatabase/caseMatrix.csv" "c13,1,1" "its values"
+    assert_contains "$(history_text)" "Skipped: alpha:M=1 T=2" "decision recorded in the history"
+    assert_contains "$(history_text)" "Run again: alpha:M=1 T=1" "both lists"
+}
+
+test_slow_repeat_skip_all_and_run_all() {
+    new_suite ok
+    eng_tty repeat:S -a -T alpha
+    assert_contains "$OUT" "Every new case was skipped as a repeat; nothing to run" "S = skip all remaining"
+    assert_eq "c1 c2 c3 c4" "$(list_archives "$W" alpha)" "nothing ran"
+    new_suite ok
+    eng_tty repeat:R -a -T alpha
+    assert_rc 0 "$RC" "R = run all remaining"
+    assert_eq "c1 c2 c3 c4 c13 c14 c15 c16" "$(list_archives "$W" alpha)" "all four ran again"
+}
+
+test_repeat_abort_changes_nothing() {
+    new_suite ok
+    local before after
+    before=$(cd "$W" && find . -type f -not -path './parametricSuite/logs/*' -not -name 'parametricHistory.txt' | sort | md5sum)
+    eng_tty repeat:a -a -T alpha
+    assert_rc 1 "$RC" "abort"
+    assert_contains "$OUT" "Aborted; nothing was started" "message"
+    after=$(cd "$W" && find . -type f -not -path './parametricSuite/logs/*' -not -name 'parametricHistory.txt' | sort | md5sum)
+    assert_eq "$before" "$after" "not even a backup or deletion happened before the decision"
 }
 
 test_slow_single_study_geo_parameters() {

@@ -41,13 +41,13 @@ test_help_covers_every_option() {
     help=$("$ENGINE" -h 2>&1)
     for opt in --append --backup --delete --metadata --status --resume --clean \
                --delete-tags --delete-cases --terminate --reason --rerun --case --renumber \
-               --renumber-tags --start --force --purge --merge-tags --tag \
-               --dry-run --yes --save-on-failure --check --export --history --version \
+               --renumber-tags --start --unlist --purge --merge-tags --tag \
+               --dry-run --yes --check --export --history --version \
                --help --completion; do
         assert_contains "$help" -- "$opt" "help mentions $opt"
     done
-    for opt in "-a," "-b," "-d," "-m," "-l," "-r," "-x," "-t," "-D," "-X," "-W," "-R," "-c," "-N," "-S," \
-               "-f," "-M," "-T," "-n," "-y," "-s," "-k," "-e," "-H," "-V," "-h,"; do
+    for opt in "-a," "-b," "-d," "-m," "-l," "-r," "-x," "-t," "-D," "-X," "-W," "-R," "-c," "-S," \
+               "-M," "-T," "-n," "-y," "-k," "-e," "-H," "-V," "-h,"; do
         assert_contains "$help" "$opt" "help lists short $opt"
     done
 }
@@ -59,12 +59,11 @@ test_unknown_and_malformed() {
     expect_error "requires a value" -c
     expect_error "requires a value" -S
     expect_error "requires a value" --start -y
-    expect_error "requires a value" --renumber
 }
 
 test_conflicting_commands() {
     local pair
-    for pair in "-x -m" "-m -l" "-r -x" "-x -t a" "-m -c c1" "-l -M" "-r -R c1" "-D c1 -t a" "-t a --renumber-tags b" "-N 1-5 --renumber-tags b" "-e -m" "-H -m"; do
+    for pair in "-x -m" "-m -l" "-r -x" "-x -t a" "-m -c c1" "-l -M" "-r -R c1" "-D c1 -t a" "-t a --renumber-tags b" "-e -m" "-H -m"; do
         OUT=$("$ENGINE" $pair 2>&1 </dev/null); RC=$?
         assert_rc 1 "$RC" "conflict rejected: $pair"
         assert_contains "$OUT" "Cannot combine" "conflict message: $pair"
@@ -88,28 +87,29 @@ test_missing_lists() {
     expect_error "needs at least one tag" -t
     expect_error "needs at least one tag" --renumber-tags
     expect_error "needs at least one tag" -T
-    expect_error "needs at least one tag" -N 1-5 -t
 }
 
 test_value_validation() {
-    expect_error "Invalid range" -N abc
-    expect_error "Invalid range" -N 5
-    expect_error "Invalid range" -N 1-
-    expect_error "requires a value" -N -5
-    expect_error "start must not exceed end" -N 10-5
     expect_error "positive integer" --renumber-tags a -S 0
     expect_error "positive integer" --renumber-tags a -S abc
     expect_error "requires a value" --renumber-tags a -S -3
-    expect_error "positive integer" -N 1-5 -S 1.5
+    expect_error "positive integer" --renumber-tags a -S 1.5
+}
+
+test_removed_options_explain_the_replacement() {
+    expect_error "was removed" -N 1-5
+    expect_error "--renumber-tags" --renumber 1-5
+    expect_error "was removed" -f
+    expect_error "was removed" --force
 }
 
 test_modifier_misuse() {
-    expect_error "--start only applies" -S 3 -x
+    expect_error "--start only applies to --renumber-tags" -S 3 -x
     expect_error "--start only applies" -S 3
-    expect_error "--force only applies" -f -x
-    expect_error "--force only applies" -t a -f
-    expect_error "--purge only applies" --purge -x
-    expect_error "--purge only applies" --purge -D c1
+    expect_error "only apply to --delete-tags" --unlist -x
+    expect_error "only apply to --delete-tags" --unlist
+    expect_error "only apply to --delete-tags" --purge -x
+    expect_error "only apply to --delete-tags" --purge -D c1
     expect_error "does not apply" -n -m
     expect_error "does not apply" -n -l
     expect_error "does not apply" -n -c c1
@@ -118,9 +118,6 @@ test_modifier_misuse() {
     expect_error "--tag does not apply" -T a -l
     expect_error "name the tags directly" -T a -t b
     expect_error "name the tags directly" -T a --renumber-tags b
-    expect_error "name the tags directly" -T a -N 1-5
-    expect_error "--save-on-failure only applies" -s -x
-    expect_error "--save-on-failure only applies" -s -m
 }
 
 test_positional_mistakes() {
@@ -147,8 +144,8 @@ test_case_dir_after_list_option() {
     new_suite ok
     OUT=$("$ENGINE" -t beta "$W" -n 2>&1 </dev/null); RC=$?
     assert_rc 0 "$RC" "case dir after a list option is recognised"
-    assert_contains "$OUT" "Delete tags" "tag deletion plan shown"
-    assert_contains "$OUT" "Tags to keep         alpha gamma" "beta only"
+    assert_contains "$OUT" "Delete the results of tags" "tag deletion plan shown"
+    assert_contains "$OUT" "stay configured in tagCases" "the tag stays configured"
 }
 
 test_options_any_order_and_bundles() {
@@ -157,7 +154,7 @@ test_options_any_order_and_bundles() {
     for variant in "-t beta -n" "-n -t beta" "-nt beta" "-tn beta" "--dry-run --delete-tags beta" "--delete-tags=beta --dry-run"; do
         OUT=$("$ENGINE" "$W" $variant 2>&1 </dev/null); RC=$?
         assert_rc 0 "$RC" "accepted: $variant"
-        assert_contains "$OUT" "Tags to keep         alpha gamma" "same plan: $variant"
+        assert_contains "$OUT" "stay configured in tagCases" "same plan: $variant"
     done
     assert_eq "alpha beta gamma" "$(tags_in_dict)" "dry runs changed nothing"
 }
@@ -189,8 +186,6 @@ test_legacy_aliases() {
     done
     eng --tags beta -r -n
     assert_rc 0 "$RC" "--tags alias accepted"
-    eng --renumber-cases 1-4 -t beta gamma -n
-    assert_rc 0 "$RC" "--renumber-cases alias accepted"
     eng --delete-tags beta --remove-tag-dirs -n
     assert_rc 0 "$RC" "--remove-tag-dirs alias accepted"
     eng --reset-sequence
@@ -219,7 +214,7 @@ test_double_dash_ends_options() {
     new_suite ok
     OUT=$("$ENGINE" -t beta -n -- "$W" 2>&1 </dev/null); RC=$?
     assert_rc 0 "$RC" "positional after -- becomes the case dir"
-    assert_contains "$OUT" "Delete tags" "plan shown"
+    assert_contains "$OUT" "Delete the results of tags" "plan shown"
 }
 
 test_history_option() {
@@ -262,12 +257,7 @@ test_static_syntax() {
 test_numbers_are_normalised_and_bounded() {
     new_suite ok
     expect_error "below 1000000000" --renumber-tags a -S 99999999999999999999
-    expect_error "too large" -N 1-99999999999999999999
     OUT=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" --renumber-tags beta -S 08 2>&1 </dev/null); RC=$?
     assert_rc 0 "$RC" "-S 08 accepted (not read as octal)"
     assert_contains "$OUT" "start=8" "normalised to 8"
-    OUT=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" -N 081-100 2>&1 </dev/null); RC=$?
-    assert_contains "$OUT" "range=81-100" "range normalised"
-    OUT=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" -N 010-9 2>&1 </dev/null); RC=$?
-    assert_rc 1 "$RC" "010-9 is 10-9 and rejected, not 8-9"
 }

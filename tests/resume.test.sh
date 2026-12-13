@@ -14,10 +14,10 @@ fix_matrix() {
 test_failed_fixture_shape() {
     new_suite failed
     assert_eq "c5 c6 c7 c8" "$(list_archives "$W" beta)" "beta archives exist (failed ones too)"
-    assert_missing "$W/tags/beta/paramDatabase/paramTable.csv" "beta was not finalized"
-    assert_exists "$W/tags/alpha/paramDatabase/paramTable.csv" "alpha was finalized"
-    assert_file_contains "$W/tags/beta/parametricStatus/c5.status" "state=FAILED" "c5 failed"
-    assert_file_contains "$W/tags/beta/parametricStatus/c7.status" "state=DONE" "c7 done"
+    # the failed tag is written like any other, nothing was asked
+    assert_exists "$W/tags/beta/paramDatabase/paramTable.csv" "beta's database was written although two cases failed"
+    assert_match "$(grep '^c5,' "$W/tags/beta/paramDatabase/paramTable.csv")" ",FAILED," "c5 is a FAILED row"
+    assert_match "$(grep '^c7,' "$W/tags/beta/paramDatabase/paramTable.csv")" ",DONE," "c7 is a DONE row"
 }
 
 test_resume_dry_run_classifies() {
@@ -25,15 +25,39 @@ test_resume_dry_run_classifies() {
     eng -r -n
     assert_rc 0 "$RC" "dry run"
     assert_contains "$OUT" "Unfinished cases" "table shown"
-    assert_match "$OUT" "c5 +5 +FAILED +yes +no +yes +rerun" "c5 is rerun"
-    assert_match "$OUT" "c6 +6 +FAILED +yes +no +yes +rerun" "c6 is rerun"
-    assert_match "$OUT" "c7 +7 +DONE +yes +no +yes +finalize" "c7 only needs finalizing"
-    assert_match "$OUT" "c8 +8 +DONE +yes +no +yes +finalize" "c8 only needs finalizing"
+    assert_match "$OUT" "c5 +5 +FAILED +yes +yes +yes +rerun" "c5 is rerun"
+    assert_match "$OUT" "c6 +6 +FAILED +yes +yes +yes +rerun" "c6 is rerun"
+    assert_not_contains "$OUT" "c7 " "finished cases are not listed"
     assert_match "$OUT" "To rerun +2" "two reruns"
-    assert_match "$OUT" "Finalize only +2" "two finalize-only"
+    assert_match "$OUT" "Finalize only +0" "nothing waits for a database"
     assert_contains "$OUT" "Dry run; no cases were rerun" "message"
-    assert_file_contains "$W/tags/beta/parametricStatus/c5.status" "state=FAILED" "dry run changed no status"
+    assert_match "$(grep '^c5,' "$W/tags/beta/paramDatabase/paramTable.csv")" ",FAILED," "dry run changed nothing"
     assert_not_contains "$OUT" "alpha" "finished tags are not listed"
+}
+
+# A run that was stopped (Ctrl-C, power cut) leaves finished cases without a
+# database row: they are finalized, not rerun.
+make_finalize_only() {
+    new_suite ok
+    rm -rf "$W/tags/beta/paramDatabase/paramTable.csv"
+    mkdir -p "$W/tags/beta/parametricStatus"
+    local c
+    for c in c5 c6 c7 c8; do
+        printf 'state=DONE\nstart=1\nend=2\nelapsed=1\nrc=0\nreason=\nnode=n\n' > "$W/tags/beta/parametricStatus/$c.status"
+    done
+}
+
+test_resume_finalizes_finished_cases_without_rerun() {
+    make_finalize_only
+    eng -r -n
+    assert_match "$OUT" "c7 +7 +DONE +yes +no +yes +finalize" "c7 only needs finalizing"
+    assert_match "$OUT" "Finalize only +4" "four finalize-only"
+    eng -r -y
+    assert_rc 0 "$RC" "resume"
+    assert_not_contains "$OUT" "Launching" "no case was started"
+    assert_exists "$W/tags/beta/paramDatabase/paramTable.csv" "the database was written"
+    assert_file_contains "$W/tags/beta/paramDatabase/paramTable.csv" "c8,beta" "all rows present"
+    assert_contains "$(history_top)" "Finalized only: 4" "history"
 }
 
 test_resume_reports_every_case_regression() {
@@ -86,17 +110,10 @@ test_resume_still_failing_returns_error() {
     assert_rc 1 "$RC" "the cases still fail: exit 1"
     assert_contains "$OUT" "Failed beta/c5" "failure reported"
     assert_contains "$OUT" "Failed beta/c6" "second failure reported"
-    assert_contains "$OUT" "database not finalized" "tag not finalized"
+    assert_not_contains "$OUT" "[y/N]" "nothing is asked"
+    assert_match "$(grep '^c5,' "$W/tags/beta/paramDatabase/paramTable.csv")" ",FAILED," "the tag database is written with the FAILED rows"
     assert_contains "$(history_top)" "Resume completed with failures" "history says so"
     assert_contains "$(history_top)" "beta/c5" "history names the failed cases"
-}
-
-test_resume_save_partial() {
-    new_suite failed
-    eng -r -y -s
-    assert_rc 1 "$RC" "exit 1 because two cases fail"
-    assert_exists "$W/tags/beta/paramDatabase/paramTable.csv" "-s writes the partial database"
-    assert_file_contains "$W/tags/beta/paramDatabase/paramTable.csv" "c7,beta" "finished cases are in it"
 }
 
 test_resume_tag_filter() {
@@ -116,7 +133,7 @@ test_resume_needs_confirmation() {
     eng -r
     assert_rc 1 "$RC" "no -y and no terminal"
     assert_contains "$OUT" "needs confirmation" "message"
-    assert_file_contains "$W/tags/beta/parametricStatus/c5.status" "state=FAILED" "nothing changed"
+    assert_match "$(grep '^c5,' "$W/tags/beta/paramDatabase/paramTable.csv")" ",FAILED," "nothing changed"
 }
 
 test_resume_nothing_to_do() {
@@ -146,7 +163,7 @@ test_resume_history() {
     assert_contains "$top" "Resume completed" "title"
     assert_contains "$top" "Command: allParametric" "command recorded"
     assert_contains "$top" "Cases rerun: 2" "rerun count"
-    assert_contains "$top" "Finalized only: 2" "finalize-only count"
+    assert_contains "$top" "Finalized only: 0" "finalize-only count"
     assert_contains "$top" "Tag beta: 4 done, 0 failed" "per-tag result"
     assert_file_contains "$W/parametricHistory.txt" "Resume started" "started entry exists"
     assert_file_contains "$W/parametricHistory.txt" "Cases to rerun (2): beta/c5 beta/c6" "started entry lists the cases"

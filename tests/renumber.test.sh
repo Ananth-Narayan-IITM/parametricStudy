@@ -1,5 +1,5 @@
 #!/bin/bash
-# Renumbering: --renumber-tags and --renumber (-N A-B [-t tags]).
+# Renumbering: --renumber-tags (with -t to drop the old results first).
 # No backups are made; the history records every old -> new name.
 
 count_backups() {
@@ -174,117 +174,42 @@ test_renumber_rollback_on_failure() {
     assert_contains "$(history_top)" "Case renumbering failed" "failure is recorded"
 }
 
-# ---------------- --renumber (-N A-B) ----------------
+# ---------------- the two-step replacement of the removed -N ----------------
 
-test_renumber_range_auto_deletes_tags_without_cases() {
+test_old_range_option_is_gone_with_a_pointer() {
     new_suite ok
-    eng -N 5-12 -n
-    assert_rc 0 "$RC" "plan"
-    assert_contains "$OUT" "Tags to delete       alpha" "alpha has nothing in 5-12: planned for deletion"
-    assert_contains "$OUT" "New range            1-8" "eight cases keep"
-    assert_contains "$OUT" "c5               c1" "c5 becomes c1"
-    assert_contains "$OUT" "c12              c8" "c12 becomes c8"
     eng -N 5-12 -y
-    assert_rc 0 "$RC" "applied"
-    assert_eq "beta gamma" "$(tags_in_dict)" "alpha left tagCases"
-    assert_eq "c1 c2 c3 c4" "$(archives beta)" "beta renumbered"
-    assert_eq "c5 c6 c7 c8" "$(archives gamma)" "gamma renumbered"
-    assert_missing "$W/tags/alpha/parametricStudy" "alpha results deleted"
-    assert_eq 0 "$(count_backups)" "no backup"
+    assert_rc 1 "$RC" "-N was removed"
+    assert_contains "$OUT" "was removed" "message"
+    assert_contains "$OUT" "--renumber-tags" "points to the replacement"
+    eng -f -y
+    assert_rc 1 "$RC" "-f was removed"
+}
+
+test_drop_old_results_then_close_the_gap() {
+    new_suite ok
+    eng -t alpha -y
+    assert_rc 0 "$RC" "1: delete the old results (the tag stays configured)"
+    assert_eq "alpha beta gamma" "$(tags_in_dict)" "alpha is still in tagCases"
+    eng --renumber-tags beta gamma -S 1 -y
+    assert_rc 0 "$RC" "2: renumber what is left from 1"
+    assert_eq "c1 c2 c3 c4" "$(archives beta)" "beta c5-c8 -> c1-c4"
+    assert_eq "c5 c6 c7 c8" "$(archives gamma)" "gamma c9-c12 -> c5-c8"
     local top
     top=$(history_top)
-    assert_contains "$top" "Cases renumbered" "history title"
-    assert_contains "$top" "Deleted tags: alpha" "deleted tags"
-    assert_contains "$top" "beta: c5 -> c1" "mapping recorded"
-    assert_contains "$top" "gamma: c12 -> c8" "mapping recorded (last)"
-    assert_contains "$top" "Comment: comment-alpha" "deleted tag's comment kept in the history"
+    assert_contains "$top" "beta: c5 -> c1" "the history has the mapping"
+    assert_contains "$top" "gamma: c12 -> c8" "to the last case"
+    eng -l
+    assert_contains "$OUT" "Next case            c9" "numbering continues after the last case"
 }
 
-test_renumber_range_with_explicit_delete_tags() {
+test_renumber_after_delete_with_overlap() {
     new_suite ok
-    eng -N 1-8 -t gamma -y
-    assert_rc 0 "$RC" "keep 1-8, delete gamma"
-    assert_eq "alpha beta" "$(tags_in_dict)" "gamma removed"
-    assert_eq "c1 c2 c3 c4" "$(archives alpha)" "alpha unchanged"
-    assert_eq "c5 c6 c7 c8" "$(archives beta)" "beta unchanged"
-    assert_contains "$OUT" "Renumbered 0 case(s)" "no renames needed"
-    eng -t beta -N 1-4 -y
-    assert_rc 0 "$RC" "-t before -N works too"
-}
-
-test_renumber_range_start_offset() {
-    new_suite ok
-    eng -N 1-8 -t gamma -S 10 -y
-    assert_rc 0 "$RC" "start 10"
-    assert_eq "c10 c11 c12 c13" "$(archives alpha)" "alpha shifted"
-    assert_eq "c14 c15 c16 c17" "$(archives beta)" "beta shifted"
-    assert_file_contains "$W/parametricSuite/sequence" "nextCase=18" "next case"
-}
-
-test_renumber_range_start_overlaps_kept_cases() {
-    # keep c1..c8 starting at 3: c1->c3 collides with the still-present c3.
-    new_suite ok
-    eng -N 1-8 -t gamma -S 3 -y
-    assert_rc 0 "$RC" "overlap handled by the two-phase rename"
-    assert_eq "c3 c4 c5 c6 c7 c8 c9 c10" "$(archives alpha) $(archives beta)" "all eight cases renamed 3..10"
-    assert_file_contains "$W/tags/alpha/paramDatabase/paramTable.csv" "c3,alpha" "first alpha row"
-    assert_file_contains "$W/tags/beta/paramDatabase/paramTable.csv" "c10,beta" "last beta row"
-}
-
-test_renumber_range_errors() {
-    new_suite ok
-    eng -N 5-12 -t beta -y
-    assert_rc 1 "$RC" "deleting a tag with cases in the range needs --force"
-    assert_contains "$OUT" "inside the keep range" "message"
-    assert_contains "$OUT" "--force" "hint"
-    assert_eq "alpha beta gamma" "$(tags_in_dict)" "nothing deleted"
-
-    # range 3-6 cuts through alpha (c1-c4) and beta (c5-c8): both would keep
-    # only some of their cases
-    eng -N 3-6 -t gamma -y
-    assert_rc 1 "$RC" "a remaining tag with cases outside the range is refused"
-    assert_contains "$OUT" "outside the keep range" "message"
-    assert_eq "alpha beta gamma" "$(tags_in_dict)" "nothing deleted"
-
-    eng -N 90-99 -y
-    assert_rc 1 "$RC" "range with no cases"
-    assert_contains "$OUT" "No cases found in range" "message"
-
-    eng -N 5-12 -t nosuch -y
-    assert_rc 1 "$RC" "unknown tag"
-    assert_contains "$OUT" "Tag not found in tagCases" "message"
-}
-
-test_renumber_range_force() {
-    new_suite ok
-    # beta (c5-c8) lies inside the range: deleting it needs --force
-    eng -N 1-12 -t beta -y
-    assert_rc 1 "$RC" "refused without --force"
-    eng -N 1-12 -t beta -f -y
-    assert_rc 0 "$RC" "--force deletes beta even though it has cases in the range"
-    assert_eq "alpha gamma" "$(tags_in_dict)" "beta removed"
-    assert_eq "c1 c2 c3 c4" "$(archives alpha)" "alpha unchanged"
-    assert_eq "c5 c6 c7 c8" "$(archives gamma)" "gamma closes the gap (c9-c12 -> c5-c8)"
-}
-
-test_renumber_range_tag_nodes_file() {
-    new_suite ok
-    printf '# tagCases: (alpha beta gamma)\n# line 1 -> alpha\nn1\n# line 2 -> beta\nn2\n# line 3 -> gamma\nn3\n' > "$W/system/tagNodes.conf"
-    eng -N 5-12 -y
-    assert_rc 0 "$RC" "alpha dropped"
-    assert_file_lacks "$W/system/tagNodes.conf" "n1" "alpha's node line removed"
-    assert_file_contains "$W/system/tagNodes.conf" "n2" "beta kept"
-    assert_file_contains "$W/system/tagNodes.conf" "# line 1 -> beta" "positions renumbered"
-}
-
-test_renumber_range_dry_run() {
-    new_suite ok
-    local before after
-    before=$(cd "$W" && find . | sort | md5sum)
-    eng -N 5-12 -n
-    after=$(cd "$W" && find . | sort | md5sum)
-    assert_eq "$before" "$after" "dry run changes nothing"
-    assert_contains "$OUT" "Dry run; nothing was changed" "dry run message"
+    eng -t alpha -y
+    eng --renumber-tags beta gamma -S 3 -y
+    assert_rc 0 "$RC" "the new range overlaps the old numbers: two-phase rename"
+    assert_eq "c3 c4 c5 c6" "$(archives beta)" "beta"
+    assert_eq "c7 c8 c9 c10" "$(archives gamma)" "gamma"
 }
 
 test_renumber_merged_results() {

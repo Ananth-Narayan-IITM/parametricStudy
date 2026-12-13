@@ -64,18 +64,6 @@ test_power_cut_during_renumber_phase_one()           { renumber_cut_after 2; }
 test_power_cut_during_renumber_phase_two()           { renumber_cut_after 5; }
 test_power_cut_during_renumber_last_step()           { renumber_cut_after 7; }
 
-test_power_cut_during_range_renumber() {
-    new_suite ok
-    ( PARAMETRIC_TEST_CRASH_AFTER=3 "$ENGINE" "$W" -N 5-12 -t alpha -y >/dev/null 2>&1 </dev/null ) 2>/dev/null
-    assert_rc 137 "$?" "killed"
-    eng -r -n
-    assert_contains "$OUT" "rolled back" "repaired"
-    # the tag deletion already happened (it cannot be undone); the case names
-    # of the kept cases are back to c5..c12
-    assert_eq "c5 c6 c7 c8" "$(list_archives "$W" beta)" "beta names restored"
-    assert_eq "c9 c10 c11 c12" "$(list_archives "$W" gamma)" "gamma names restored"
-}
-
 # ---------------- master power cut ----------------
 
 master_power_cut() {
@@ -181,15 +169,17 @@ test_slow_slave_power_cut_then_resume() {
 
     assert_rc 1 "$rc" "the run ends with failures"
     assert_contains "$OUT" "node unreachable" "the lost node is reported"
-    assert_match "$(cat "$W"/tags/alpha/parametricStatus/*.status)" "reason=node unreachable" "its cases are FAILED: node unreachable"
-    assert_match "$(cat "$W"/tags/alpha/parametricStatus/*.status)" "state=DONE" "the cases on the healthy node finished"
+    local table
+    table=$(cat "$W/tags/alpha/paramDatabase/paramTable.csv")
+    assert_match "$table" ",FAILED,node unreachable," "its cases are FAILED rows: node unreachable"
+    assert_match "$table" ",DONE," "the cases on the healthy node are DONE rows"
     assert_match "$OUT" "Completed alpha/c[0-9]+ .* on nodeB" "node B kept working"
 
     # node A comes back (empty disk); resume reruns only what was lost
     rm -f "$T_ROOT/down"
     eng -r -n
     assert_match "$OUT" "FAILED .*rerun" "lost cases are rerun"
-    assert_match "$OUT" "DONE .*finalize" "finished cases are only finalized"
+    assert_not_contains "$OUT" "finalize" "finished cases are already in the database"
     eng -r -y -T alpha
     assert_rc 0 "$RC" "resume completes"
     assert_eq 4 "$(list_archives "$W" alpha | wc -w | tr -d ' ')" "all four cases archived"

@@ -7,8 +7,8 @@
 # after the command line is parsed and validated, so hundreds of combinations
 # run in a few seconds without touching any study.
 
-COMMANDS=("" "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "-N 5-12" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1")
-MODIFIERS=("-a" "-b" "-d" "-n" "-y" "-s" "-f" "--purge" "-T alpha" "-S 3" "-W why")
+COMMANDS=("" "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1")
+MODIFIERS=("-a" "-b" "-d" "-n" "-y" "-s" "--unlist" "--purge" "-T alpha" "-S 3" "-W why")
 
 cmd_kind() {
     case "$1" in
@@ -20,7 +20,6 @@ cmd_kind() {
         "-c c1")                  echo case ;;
         "-D c1")                  echo delcases ;;
         "-t beta")                echo deltags ;;
-        "-N 5-12")                echo renumber ;;
         "--renumber-tags beta")   echo rentags ;;
         "-M")                     echo merge ;;
         "-x")                     echo clean ;;
@@ -36,12 +35,11 @@ expected_valid() {
     case "$mod" in
         -a|-b|-d)  [ "$kind" == run ] ;;
         -y)        return 0 ;;
-        -n)        case "$kind" in delcases|deltags|renumber|rentags|rerun|resume|clean|terminate) return 0 ;; *) return 1 ;; esac ;;
-        -s)        case "$kind" in run|rerun|resume) return 0 ;; *) return 1 ;; esac ;;
-        -f)        [ "$kind" == renumber ] ;;
-        --purge)   case "$kind" in deltags|renumber) return 0 ;; *) return 1 ;; esac ;;
+        -n)        case "$kind" in delcases|deltags|rentags|rerun|resume|clean|terminate) return 0 ;; *) return 1 ;; esac ;;
+        -s)        return 0 ;;     # accepted and ignored: partial results are always written
+        --unlist|--purge) [ "$kind" == deltags ] ;;
         "-T alpha") case "$kind" in run|clean|resume|merge|check) return 0 ;; *) return 1 ;; esac ;;
-        "-S 3")    case "$kind" in renumber|rentags) return 0 ;; *) return 1 ;; esac ;;
+        "-S 3")    [ "$kind" == rentags ] ;;
         "-W why")  [ "$kind" == terminate ] ;;
     esac
 }
@@ -73,8 +71,8 @@ test_every_command_with_every_modifier() {
 test_every_pair_of_commands() {
     new_suite ok
     local a b ka kb bad=0 n=0 skip
-    for a in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "-N 5-12" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1"; do
-        for b in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "-N 5-12" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1"; do
+    for a in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1"; do
+        for b in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1"; do
             ka=$(cmd_kind "$a"); kb=$(cmd_kind "$b")
             # shellcheck disable=SC2086
             parse_only $a $b
@@ -82,8 +80,6 @@ test_every_pair_of_commands() {
             if [ "$a" == "$b" ]; then
                 # the same command twice is harmless
                 [ "$RC" -eq 0 ] || { t_fail "[$a] twice rejected" "$OUT"; bad=$((bad + 1)); }
-            elif { [ "$ka" == renumber ] && [ "$kb" == deltags ]; } || { [ "$ka" == deltags ] && [ "$kb" == renumber ]; }; then
-                [ "$RC" -eq 0 ] || { t_fail "[$a] + [$b] must combine" "$OUT"; bad=$((bad + 1)); }
             else
                 [ "$RC" -eq 1 ] || { t_fail "[$a] + [$b] must be rejected" "$OUT"; bad=$((bad + 1)); }
             fi
@@ -109,18 +105,15 @@ test_run_modes_are_mutually_exclusive() {
 
 test_what_each_combination_means() {
     new_suite ok
-    parse_only -N 5-12 -t alpha -S 2 -f --purge -n
-    assert_rc 0 "$RC" "renumber + delete tags + every modifier"
-    assert_contains "$OUT" "command=renumber-cases" "command"
-    assert_contains "$OUT" "delete-tags=alpha" "tag list"
-    assert_contains "$OUT" "range=5-12" "range"
-    assert_contains "$OUT" "start=2" "start"
-    assert_contains "$OUT" "force=1" "force"
+    parse_only -t alpha beta --unlist -n
+    assert_rc 0 "$RC" "-t with --unlist"
+    assert_contains "$OUT" "command=delete-tags" "command"
+    assert_contains "$OUT" "delete-tags=alpha beta" "tag list"
+    assert_contains "$OUT" "unlist=1" "unlist"
+    assert_contains "$OUT" "purge=0" "no purge"
+    parse_only -t alpha --purge
     assert_contains "$OUT" "purge=1" "purge"
-    assert_contains "$OUT" "dry=1" "dry run"
-    parse_only -t alpha -N 5-12
-    assert_contains "$OUT" "command=renumber-cases" "-t first then -N is the same command"
-    assert_contains "$OUT" "delete-tags=alpha" "tag list kept"
+    assert_contains "$OUT" "unlist=1" "--purge implies --unlist"
     parse_only -T alpha beta -d -y
     assert_contains "$OUT" "mode=--delete" "run mode"
     assert_contains "$OUT" "tags=alpha beta" "tag filter"
@@ -128,6 +121,8 @@ test_what_each_combination_means() {
     assert_contains "$OUT" "cases=c1 c2" "case list"
     parse_only -D c1 beta/c6 -n
     assert_contains "$OUT" "cases=c1 beta/c6" "delete-case list"
+    parse_only -s
+    assert_rc 0 "$RC" "-s is accepted and ignored"
 }
 
 test_flags_do_not_end_a_list() {
@@ -146,8 +141,6 @@ test_a_value_never_looks_like_an_option() {
     new_suite ok
     parse_only -c -x
     assert_rc 1 "$RC" "-c followed by an option has no value"
-    parse_only -N -x
-    assert_rc 1 "$RC" "-N followed by an option has no value"
     parse_only -S -y
     assert_rc 1 "$RC" "-S followed by an option has no value"
 }

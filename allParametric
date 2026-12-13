@@ -41,14 +41,12 @@ DELETE_TAGS=()
 RENUMBER_TAGS=()
 TERMINATE_CASES=()
 TERMINATE_REASON=""
-RENUMBER_RANGE=""
 RENUMBER_START=""
 HISTORY_COUNT=""
-FORCE=0
 REMOVE_TAG_DIRS=0
+UNLIST_TAGS=0
 DRY_RUN=0
 CLEAN_YES=0
-SAVE_ON_FAILURE=0
 SEEN_OPTS=" "
 
 usage() {
@@ -75,7 +73,6 @@ Run modes (what happens to earlier results; default is --backup)
   -d, --delete            Delete earlier results first
   -a, --append            Keep earlier results and add new case numbers
   -T, --tag T...          Run, clean, or resume only these tags
-  -s, --save-on-failure   Write partial results after a failure without asking
 
 Cases
   -c, --case NAME         Show one case; follows the log while it runs
@@ -85,12 +82,12 @@ Cases
   -W, --reason "text"     Why (asked for when left out); stored with the case and in the history
 
 Tags and numbering
-  -t, --delete-tags T...  Delete tags (a tag may be the last one)
-  -N, --renumber A-B      Keep cases A..B, drop the other tags, close the gaps
+  -t, --delete-tags T...  Delete the RESULTS of tags (cases, tables); the tags stay
+                          configured, so they can be run again at once
+      --unlist            With -t: also remove the tags from tagCases and tagNodes.conf
+      --purge             With -t: --unlist and delete the tag folder too
       --renumber-tags T...  Renumber the cases of the given tags in order
-  -S, --start N           First number for renumbering (default 1)
-  -f, --force             With --renumber: delete a tag even if it holds kept cases
-      --purge             With --delete-tags: also remove the tag directory
+  -S, --start N           First number for --renumber-tags (default 1)
   -M, --merge-tags        Copy tag results into the main result tree
 
 Safety
@@ -106,11 +103,21 @@ Setup and help
       --completion        Print the bash completion script
 
 Combinations that make sense
-  -N A-B -t T...          renumber and delete tags in one step
   -r -T T... -n           preview a resume for some tags
   -d -T T...              rerun only some tags from scratch
+  -t T... then --renumber-tags U... -S 1     drop old results, close the gaps
   Not allowed: two commands together (-x -m), run modes with commands
   (-a -x), -d with -a, or a modifier that the command does not use (-S -x).
+
+Repeated parameter values
+  When a run would create a case whose parameter values already exist in
+  another case (any tag), you are shown both cases with their run tag, comment
+  and note and choose per case: run it again, skip it, or abort.  Without a
+  terminal the run aborts before anything starts and lists the repeats.
+
+Failed cases
+  A tag with failed cases is still written to its database (failed cases are
+  marked FAILED), so -r can rerun exactly those cases.
 
 Examples
   allParametric -k                                check everything before a long run
@@ -122,9 +129,10 @@ Examples
   allParametric -R c12 c15                        rerun two cases
   allParametric -X c12 -W "not converging"        stop a running case, keep its files
   allParametric -t coarse fine -n                 preview a tag deletion
-  allParametric -t fine -y                        delete a tag (no backup is made)
-  allParametric -N 81-100 -t coarse -S 1 -n       preview compaction of 81..100
-  allParametric --renumber-tags fine -S 10 -y     renumber one tag from 10
+  allParametric -t fine -y                        delete results of a tag (no backup is made)
+  allParametric -t coarse -y                      delete coarse's results, keep the tag
+  allParametric -t coarse --unlist -y             ... and remove it from tagCases
+  allParametric --renumber-tags fine -S 1 -y      renumber one tag from 1
   allParametric -x -y                             clean everything
 
 Safety and history
@@ -302,22 +310,12 @@ parse_args() {
                 ;;
             --delete-tags|-t)
                 seen_opt delete-tags
-                if [ "$COMMAND" == "renumber-cases" ]; then
-                    : # modifier of --renumber
-                else
-                    set_command delete-tags "$arg" || return 1
-                fi
+                set_command delete-tags "$arg" || return 1
                 curList=DELETE_TAGS
                 ;;
             --renumber|--renumber-cases|-N)
-                if [ "$COMMAND" == "delete-tags" ] && [ "$COMMAND_OPT" != "" ]; then
-                    COMMAND=""; COMMAND_OPT=""   # --delete-tags A --renumber X
-                fi
-                set_command renumber-cases "$arg" || return 1
-                takeValue || return 1
-                RENUMBER_RANGE=$value
-                seen_opt renumber
-                curList=""
+                die "$arg was removed.  Delete the old results with  -t <tags>  and then close the gaps with  --renumber-tags <tag> -S 1"
+                return 1
                 ;;
             --renumber-tags)
                 set_command renumber-tags "$arg" || return 1
@@ -381,10 +379,14 @@ parse_args() {
                 curList=""
                 ;;
             --force|-f)
-                FORCE=1; seen_opt force
+                die "$arg was removed together with --renumber (-N); use -t <tags> and --renumber-tags"
+                return 1
+                ;;
+            --unlist)
+                UNLIST_TAGS=1; seen_opt unlist
                 ;;
             --purge|--remove-tag-dirs)
-                REMOVE_TAG_DIRS=1; seen_opt purge
+                REMOVE_TAG_DIRS=1; UNLIST_TAGS=1; seen_opt purge
                 ;;
             --dry-run|-n)
                 DRY_RUN=1; seen_opt dry-run
@@ -393,7 +395,8 @@ parse_args() {
                 CLEAN_YES=1
                 ;;
             --save-on-failure|-s)
-                SAVE_ON_FAILURE=1; seen_opt save
+                # accepted so old scripts keep working: partial results are
+                # always written now
                 ;;
 
             -*)
@@ -449,7 +452,6 @@ positional() {
 validate_args() {
     local cmd=$COMMAND shown=${COMMAND_OPT:---run}
 
-    [ "$cmd" == "renumber-cases" ] && [ ${#DELETE_TAGS[@]} -gt 0 ] && shown="--renumber with --delete-tags"
 
     # Run modes only make sense for a run.
     if [ -n "$MODE" ] && [ "$cmd" != "run" ]; then
@@ -495,27 +497,6 @@ validate_args() {
                 return 1
             fi
             ;;
-        renumber-cases)
-            if has_opt delete-tags && [ ${#DELETE_TAGS[@]} -eq 0 ]; then
-                die "--delete-tags needs at least one tag"
-                return 1
-            fi
-            if [[ ! "$RENUMBER_RANGE" =~ ^[0-9]+-[0-9]+$ ]]; then
-                die "Invalid range '$RENUMBER_RANGE' for $COMMAND_OPT (expected START-END, e.g. 81-100)"
-                return 1
-            fi
-            local rangeFrom=${RENUMBER_RANGE%-*} rangeTo=${RENUMBER_RANGE#*-}
-            if [ "${#rangeFrom}" -gt 9 ] || [ "${#rangeTo}" -gt 9 ]; then
-                die "Invalid range '$RENUMBER_RANGE': numbers are too large"
-                return 1
-            fi
-            # 10# keeps leading zeros (081) from being read as octal
-            RENUMBER_RANGE="$((10#${RENUMBER_RANGE%-*}))-$((10#${RENUMBER_RANGE#*-}))"
-            if [ "${RENUMBER_RANGE%-*}" -gt "${RENUMBER_RANGE#*-}" ]; then
-                die "Invalid range '$RENUMBER_RANGE': start must not exceed end"
-                return 1
-            fi
-            ;;
     esac
 
     if has_opt tag && [ ${#TAG_FILTER[@]} -eq 0 ]; then
@@ -525,8 +506,8 @@ validate_args() {
 
     if has_opt start; then
         case "$cmd" in
-            renumber-cases|renumber-tags) ;;
-            *) die "--start only applies to --renumber or --renumber-tags"; return 1 ;;
+            renumber-tags) ;;
+            *) die "--start only applies to --renumber-tags"; return 1 ;;
         esac
         if ! [[ "$RENUMBER_START" =~ ^[0-9]+$ ]] || [ "${#RENUMBER_START}" -gt 9 ] || \
            [ "$((10#$RENUMBER_START))" -lt 1 ]; then
@@ -541,27 +522,17 @@ validate_args() {
         return 1
     fi
 
-    if [ "$FORCE" -eq 1 ] && [ "$cmd" != "renumber-cases" ]; then
-        die "--force only applies to --renumber with --delete-tags"
-        return 1
-    fi
-
-    if [ "$REMOVE_TAG_DIRS" -eq 1 ]; then
-        case "$cmd" in
-            delete-tags|renumber-cases) ;;
-            *) die "--purge only applies to --delete-tags"; return 1 ;;
-        esac
-    fi
-
-    if [ "$cmd" == "renumber-cases" ] && has_opt delete-tags && [ ${#DELETE_TAGS[@]} -eq 0 ]; then
-        die "--delete-tags needs at least one tag"
-        return 1
+    if has_opt unlist || has_opt purge; then
+        if [ "$cmd" != "delete-tags" ]; then
+            die "--unlist and --purge only apply to --delete-tags (-t)"
+            return 1
+        fi
     fi
 
     if has_opt tag; then
         case "$cmd" in
             run|clean|rerun-unfinished|merge-tags|check) ;;
-            delete-tags|renumber-cases|renumber-tags)
+            delete-tags|renumber-tags)
                 die "--tag does not apply to $shown; name the tags directly (e.g. -t coarse fine)"
                 return 1
                 ;;
@@ -574,15 +545,8 @@ validate_args() {
 
     if [ "$DRY_RUN" -eq 1 ]; then
         case "$cmd" in
-            delete-cases|delete-tags|renumber-cases|renumber-tags|rerun|rerun-unfinished|clean|terminate) ;;
+            delete-cases|delete-tags|renumber-tags|rerun|rerun-unfinished|clean|terminate) ;;
             *) die "--dry-run does not apply to $shown"; return 1 ;;
-        esac
-    fi
-
-    if has_opt save; then
-        case "$cmd" in
-            run|rerun|rerun-unfinished) ;;
-            *) die "--save-on-failure only applies to a run, --rerun, or --resume"; return 1 ;;
         esac
     fi
 
@@ -708,7 +672,7 @@ fi
 
 # Test hook: report how the command line was understood and stop.
 if [ -n "${PARAMETRIC_PARSE_ONLY:-}" ]; then
-    echo "PARSE_OK command=$COMMAND mode=${MODE:-none} tags=${TAG_FILTER[*]:-} delete-tags=${DELETE_TAGS[*]:-} cases=${RERUN_CASES[*]:-}${DELETE_CASES[*]:-} range=$RENUMBER_RANGE start=$RENUMBER_START dry=$DRY_RUN yes=$CLEAN_YES force=$FORCE purge=$REMOVE_TAG_DIRS"
+    echo "PARSE_OK command=$COMMAND mode=${MODE:-none} tags=${TAG_FILTER[*]:-} delete-tags=${DELETE_TAGS[*]:-} cases=${RERUN_CASES[*]:-}${DELETE_CASES[*]:-} start=$RENUMBER_START dry=$DRY_RUN yes=$CLEAN_YES unlist=$UNLIST_TAGS purge=$REMOVE_TAG_DIRS"
     exit 0
 fi
 
@@ -806,8 +770,6 @@ source "$PARAMETRIC_CORE_DIR/distributed.sh"
 
 handle_failed_run() {
 
-    local answer=n
-
     if ! has_failed_cases; then
         ui_error "Run failed before any case status was recorded."
         return 1
@@ -823,29 +785,15 @@ handle_failed_run() {
 
     ui_kv "Work directory" "$PARAMETRIC_WORK_DIR"
 
-    if [ "${SAVE_ON_FAILURE:-0}" -eq 1 ]; then
-        answer=y
-    elif [ -t 0 ]; then
-        read -r -p "Write results to paramDatabase and clean temporary files? [y/N]: " answer
+    # The results of the cases that did finish are always written, the failed
+    # ones are marked FAILED, so -r reruns exactly those.
+    if finalize_database; then
+        rm -f "$SCRIPT_BACKUP"
+        ui_ok "Results written to paramDatabase (failed cases are marked FAILED)"
+        ui_info "Failed cases keep their workspace in $PARAMETRIC_WORK_DIR; rerun them with -r"
+    else
+        ui_error "Could not write the results; work directory kept"
     fi
-
-    case "$answer" in
-        y|Y|yes|YES)
-            if finalize_database; then
-                rm -rf "$PARAMETRIC_WORK_DIR"
-                rm -f "$SCRIPT_BACKUP"
-                ui_ok "Partial results written to paramDatabase"
-            else
-                ui_error "Could not write partial results; work directory kept"
-            fi
-            ;;
-        *)
-            ui_info "Work directories kept for debugging: $PARAMETRIC_WORK_DIR"
-            if [ "${SAVE_ON_FAILURE:-0}" -eq 0 ]; then
-                ui_info "Use --save-on-failure to write partial results automatically."
-            fi
-            ;;
-    esac
 }
 
 ui_banner "OpenFOAM Parametric Engine" "Parallel parametric case scheduler"
@@ -957,9 +905,6 @@ if [ "$TAGGED_SUITE" -eq 1 ]; then
         delete-tags)
             suite_delete_tags "${DELETE_TAGS[@]}" || exit 1
             ;;
-        renumber-cases)
-            suite_renumber_cases "$RENUMBER_RANGE" || exit 1
-            ;;
         renumber-tags)
             suite_renumber_tags "${RENUMBER_TAGS[@]}" || exit 1
             ;;
@@ -975,7 +920,7 @@ if [ "$TAGGED_SUITE" -eq 1 ]; then
 fi
 
 case "$COMMAND" in
-    delete-tags|renumber-cases|renumber-tags)
+    delete-tags|renumber-tags)
         ui_error "${COMMAND_OPT:-$COMMAND} requires a tagged suite (tag true; in system/paramDict)"
         exit 1
         ;;

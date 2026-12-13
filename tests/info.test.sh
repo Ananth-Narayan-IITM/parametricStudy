@@ -146,7 +146,7 @@ test_history_newest_first_and_bounded() {
     eng -t gamma -y
     eng -t beta -y
     local order
-    order=$(grep -n '^Tags deleted' "$W/parametricHistory.txt" | cut -d: -f1 | head -2 | tr '\n' ' ')
+    order=$(grep -n '^Tag results deleted' "$W/parametricHistory.txt" | cut -d: -f1 | head -2 | tr '\n' ' ')
     local first second
     first=${order%% *}; second=${order#* }; second=${second% }
     assert_match "$first" '^[0-9]+$' "two entries"
@@ -187,7 +187,7 @@ EOF
     eng -t gamma -y
     assert_missing "$W/parametricHistory.md" "markdown history converted"
     assert_file_contains "$W/parametricHistory.txt" "Old entry" "old entries kept"
-    assert_file_contains "$W/parametricHistory.txt" "Tags deleted" "new entries added"
+    assert_file_contains "$W/parametricHistory.txt" "Tag results deleted" "new entries added"
 }
 
 # ---------------- colours and layout ----------------

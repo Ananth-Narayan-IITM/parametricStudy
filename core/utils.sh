@@ -573,3 +573,15 @@ set_core_count() {
         export NP="$core"
     fi
 }
+
+# Size of a folder as "29 MB" (KB below 1 MB, GB with one decimal from 1 GB).
+fmt_dir_size() {
+    local kb
+    kb=$(du -sk "$1" 2>/dev/null | awk '{print $1}')
+    [[ "$kb" =~ ^[0-9]+$ ]] || { printf '?'; return 0; }
+    awk -v k="$kb" 'BEGIN {
+        if (k < 1024) printf "%d KB", k
+        else if (k < 1048576) printf "%d MB", k / 1024 + 0.5
+        else printf "%.1f GB", k / 1048576
+    }'
+}

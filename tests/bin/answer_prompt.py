@@ -56,6 +56,14 @@ while time.time() < deadline:
                    'empty': '', 'text': 'banana', 'upper': code.swapcase(),
                    'spaced': ' | '.join(code), 'short': code[:-1]}.get(mode, '')
             os.write(fd, (ans + '\n').encode())
+        elif buf.endswith('(R / S = same for all remaining): '):
+            # repeated parameter values: mode "repeat:<answers>" gives one answer
+            # per prompt, e.g. repeat:s,r,a ; the last answer is reused
+            seq = mode.split(':', 1)[1].split(',') if mode.startswith('repeat:') else ['a']
+            n = buf.count('(R / S = same for all remaining): ')
+            ans = seq[min(n - 1, len(seq) - 1)]
+            os.write(fd, (ans + '\n').encode())
+            buf += '#'
         elif buf.endswith('Enter alone cancels): ') and 'r' not in answered:
             answered.add('r')
             ans = {'empty': ''}.get(mode, 'residuals are diverging')

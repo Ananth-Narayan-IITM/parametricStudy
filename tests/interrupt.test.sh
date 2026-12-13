@@ -130,8 +130,9 @@ test_slow_run_failure_exit_code_and_message() {
     eng -d -y -T beta
     assert_rc 1 "$RC" "failing cases give exit status 1"
     assert_contains "$OUT" "Failed beta/c1" "failure message"
-    assert_contains "$OUT" "database not finalized" "partial results are not written silently"
-    assert_contains "$OUT" "-s writes partial results" "the message suggests -s"
+    assert_exists "$W/tags/beta/paramDatabase/paramTable.csv" "the database is written although cases failed"
+    assert_match "$(grep '^c1,' "$W/tags/beta/paramDatabase/paramTable.csv")" ",FAILED," "failed cases are FAILED rows"
+    assert_not_contains "$OUT" "[y/N]" "nothing is asked"
     assert_contains "$(history_top)" "Suite run completed with failures" "history says so"
     assert_contains "$(history_top)" "Failed cases:" "history lists the failed cases"
     assert_contains "$(history_top)" "beta/c1" "history names the failed case"

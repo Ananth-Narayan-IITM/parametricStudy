@@ -47,9 +47,9 @@ _allParametric() {
         -a --append -b --backup -d --delete
         -m --metadata -l --status -r --resume -x --clean
         -t --delete-tags -D --delete-cases -X --terminate -W --reason -R --rerun -c --case
-        -N --renumber --renumber-tags -S --start -f --force --purge
+        --renumber-tags -S --start --unlist --purge
         -M --merge-tags -T --tag
-        -n --dry-run -y --yes -s --save-on-failure
+        -n --dry-run -y --yes
         -k --check -e --export -H --history -V --version -h --help --completion"
 
     COMPREPLY=()
@@ -80,7 +80,7 @@ _allParametric() {
         -c|--case|-R|--rerun|-D|--delete-cases|-X|--terminate)
             COMPREPLY=($(compgen -W "$(_allParametric_cases "$dir")" -- "$cur"))
             ;;
-        -S|--start|-N|--renumber|--renumber-cases|-H|--history|-W|--reason)
+        -S|--start|-H|--history|-W|--reason)
             COMPREPLY=()
             return 0
             ;;

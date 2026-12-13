@@ -10,7 +10,7 @@ test_safety_question_right_answer_deletes() {
     assert_contains "$OUT" "Safety check: what is" "the question is asked"
     assert_contains "$OUT" "no backup is made" "the prompt says there is no backup"
     assert_missing "$W/tags/beta/parametricStudy" "beta deleted"
-    assert_eq "alpha gamma" "$(tags_in_dict)" "tagCases updated"
+    assert_eq "alpha beta gamma" "$(tags_in_dict)" "tagCases is unchanged: the tag stays configured"
 }
 
 test_safety_question_wrong_answer_cancels() {
@@ -66,11 +66,11 @@ test_resume_confirmation_prompt() {
     eng_tty no -r
     assert_rc 1 "$RC" "n cancels the resume"
     assert_contains "$OUT" "Cancelled" "message"
-    assert_file_contains "$W/tags/beta/parametricStatus/c5.status" "state=FAILED" "nothing changed"
+    assert_match "$(grep '^c5,' "$W/tags/beta/paramDatabase/paramTable.csv")" ",FAILED," "nothing changed"
     sed -i 's/^c5,99,/c5,1,/; s/^c6,99,/c6,1,/' "$W/tags/beta/paramDatabase/caseMatrix.csv"
     eng_tty yes -r
     assert_rc 0 "$RC" "y runs the resume"
-    assert_contains "$OUT" "Rerun 2 case(s) and finalize 2" "the prompt states what will happen"
+    assert_contains "$OUT" "Rerun 2 case(s) and finalize 0" "the prompt states what will happen"
     assert_exists "$W/tags/beta/paramDatabase/paramTable.csv" "finalized"
 }
 
