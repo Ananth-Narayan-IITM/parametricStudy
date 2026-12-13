@@ -2,13 +2,15 @@
 # --------------------------------------------------
 # allParametric test runner
 #
-#   tests/run_tests.sh [-v] [-q] [-k pattern] [file ...]
+#   tests/run_tests.sh [-v] [-q] [-j N] [-k pattern] [file ...]
 #
 #   -v          print every passed assertion
 #   -q          quick: skip the slow tests that start real scheduler runs
+#   -j N        run N tests in parallel (default 1; 'auto' = number of CPUs)
 #   -k pattern  run only tests whose name contains pattern
 #   file ...    run only these test files (default: tests/*.test.sh)
 #
+# Parallel: tests/run_tests.sh -j auto  (about 2 minutes instead of 16).
 # Each tests/<name>.test.sh defines functions called test_*.  Every test runs
 # in its own temporary directory.  The fake solver needs no MPI or SSH.
 # Exit status is 0 only when every assertion passed.
@@ -21,13 +23,17 @@ T_VERBOSE=0
 T_QUICK=0
 PATTERN=""
 FILES=()
+JOBS=1
+ONE_FN=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
         -v) T_VERBOSE=1 ;;
         -q) T_QUICK=1 ;;
         -k) shift; PATTERN=$1 ;;
-        -h|--help) sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -j) shift; JOBS=$1; [ "$JOBS" == auto ] && JOBS=$(nproc) ;;
+        --one) shift; ONE_FN=$1 ;;
+        -h|--help) sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) FILES+=("$1") ;;
     esac
     shift
@@ -44,6 +50,44 @@ fi
 cache_dir >/dev/null
 total_start=$(date +%s)
 
+# ---- parallel mode: one child process per test, fixtures built once up front
+if [ "$JOBS" -gt 1 ] && [ -z "$ONE_FN" ]; then
+    golden_ok >/dev/null; golden_failed >/dev/null; golden_single >/dev/null
+    OUTDIR=$(mktemp -d "${TMPDIR:-/tmp}/allParametricRun.XXXXXX")
+    : > "$OUTDIR/jobs"
+    for file in "${FILES[@]}"; do
+        [ -f "$file" ] || { echo "no such test file: $file" >&2; exit 2; }
+        for fn in $(grep -o '^test_[A-Za-z0-9_]*' "$file" | sort -u); do
+            [ -n "$PATTERN" ] && [[ "$fn" != *"$PATTERN"* ]] && continue
+            [ "$T_QUICK" -eq 1 ] && [[ "$fn" == test_slow_* ]] && continue
+            echo "$file $fn" >> "$OUTDIR/jobs"
+        done
+    done
+    n=0
+    while read -r file fn; do
+        n=$((n + 1)); printf '%s %s %05d\n' "$file" "$fn" "$n"
+    done < "$OUTDIR/jobs" > "$OUTDIR/jobs.n"
+    export OUTDIR HERE
+    # slow tests first so that the longest ones do not end up last
+    sort -k2,2 "$OUTDIR/jobs.n" | awk '{print ($2 ~ /^test_slow_/ ? "0 " : "1 ") $0}' | sort -s -k1,1 | cut -d' ' -f2- |
+        xargs -P "$JOBS" -L 1 bash -c '"$HERE/run_tests.sh" $([ "$T_VERBOSE" = 1 ] && echo -v) --one "$1" "$0" > "$OUTDIR/$2.out" 2>&1; echo $? > "$OUTDIR/$2.rc"' 
+    pass=0 fail=0 failed=()
+    while read -r file fn num; do
+        name=$(basename "$file" .test.sh)
+        [ "$name" != "${last:-}" ] && { echo "== $name"; last=$name; }
+        grep -E '^  (ok|FAIL) |^    ' "$OUTDIR/$num.out"
+        [ "$(cat "$OUTDIR/$num.rc")" -ne 0 ] && failed+=("$name/$fn")
+        read -r p f < <(grep -o 'RESULT [0-9]* [0-9]*' "$OUTDIR/$num.out" | tail -1 | cut -d' ' -f2,3)
+        pass=$((pass + ${p:-0})); fail=$((fail + ${f:-1}))
+    done < <(sort -k3,3 "$OUTDIR/jobs.n" | awk '{print $1, $2, $3}')
+    rm -rf "$OUTDIR"
+    echo
+    echo "Elapsed: $(( $(date +%s) - total_start ))s (parallel -j $JOBS)"
+    printf '\nallParametric tests: %d passed, %d failed\n' "$pass" "$fail"
+    if [ ${#failed[@]} -gt 0 ]; then printf 'Failures:\n'; printf '  - %s\n' "${failed[@]}"; exit 1; fi
+    exit 0
+fi
+
 for file in "${FILES[@]}"; do
     [ -f "$file" ] || { echo "no such test file: $file" >&2; exit 2; }
     name=$(basename "$file" .test.sh)
@@ -56,6 +100,7 @@ for file in "${FILES[@]}"; do
 
     for fn in $(declare -F | awk '{print $3}' | grep '^test_' | sort); do
         [ -n "$PATTERN" ] && [[ "$fn" != *"$PATTERN"* ]] && continue
+        [ -n "$ONE_FN" ] && [ "$fn" != "$ONE_FN" ] && continue
         if [ "$T_QUICK" -eq 1 ] && [[ "$fn" == test_slow_* ]]; then
             continue
         fi
@@ -77,5 +122,6 @@ done
 
 echo
 echo "Elapsed: $(( $(date +%s) - total_start ))s"
+echo "RESULT $T_PASS $T_FAIL"
 T_SUITE_NAME="allParametric tests"
 t_summary
