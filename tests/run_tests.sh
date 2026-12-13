@@ -67,19 +67,32 @@ if [ "$JOBS" -gt 1 ] && [ -z "$ONE_FN" ]; then
     while read -r file fn; do
         n=$((n + 1)); printf '%s %s %05d\n' "$file" "$fn" "$n"
     done < "$OUTDIR/jobs" > "$OUTDIR/jobs.n"
-    export OUTDIR HERE
+    export OUTDIR HERE JOBS_TOTAL=$n
+    echo "Running $n tests, $JOBS at a time ..."
     # slow tests first so that the longest ones do not end up last
-    sort -k2,2 "$OUTDIR/jobs.n" | awk '{print ($2 ~ /^test_slow_/ ? "0 " : "1 ") $0}' | sort -s -k1,1 | cut -d' ' -f2- |
-        xargs -P "$JOBS" -L 1 bash -c '"$HERE/run_tests.sh" $([ "$T_VERBOSE" = 1 ] && echo -v) --one "$1" "$0" > "$OUTDIR/$2.out" 2>&1; echo $? > "$OUTDIR/$2.rc"' 
+    awk '{print ($2 ~ /^test_slow_/ ? "0 " : "1 ") $0}' "$OUTDIR/jobs.n" | sort -s -k1,1 | cut -d' ' -f2- |
+        xargs -P "$JOBS" -L 1 bash -c '
+            "$HERE/run_tests.sh" $([ "$T_VERBOSE" = 1 ] && echo -v) --one "$1" "$0" > "$OUTDIR/$2.out" 2>&1
+            rc=$?
+            echo $rc > "$OUTDIR/$2.rc"
+            name=$(basename "$0" .test.sh)
+            {
+                flock 9
+                done=$(ls "$OUTDIR"/*.rc | wc -l)
+                if [ $rc -eq 0 ]; then
+                    printf "[%d/%d] ok    %s/%s\n" "$done" "$JOBS_TOTAL" "$name" "$1"
+                else
+                    printf "[%d/%d] FAIL  %s/%s\n" "$done" "$JOBS_TOTAL" "$name" "$1"
+                    grep -E "^    |^         \|" "$OUTDIR/$2.out" | head -30
+                fi
+            } 9>"$OUTDIR/lock"'
     pass=0 fail=0 failed=()
     while read -r file fn num; do
         name=$(basename "$file" .test.sh)
-        [ "$name" != "${last:-}" ] && { echo "== $name"; last=$name; }
-        grep -E '^  (ok|FAIL) |^    ' "$OUTDIR/$num.out"
         [ "$(cat "$OUTDIR/$num.rc")" -ne 0 ] && failed+=("$name/$fn")
         read -r p f < <(grep -o 'RESULT [0-9]* [0-9]*' "$OUTDIR/$num.out" | tail -1 | cut -d' ' -f2,3)
         pass=$((pass + ${p:-0})); fail=$((fail + ${f:-1}))
-    done < <(sort -k3,3 "$OUTDIR/jobs.n" | awk '{print $1, $2, $3}')
+    done < <(awk '{print $1, $2, $3}' "$OUTDIR/jobs.n")
     rm -rf "$OUTDIR"
     echo
     echo "Elapsed: $(( $(date +%s) - total_start ))s (parallel -j $JOBS)"
