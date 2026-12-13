@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-13 — Fixes found by testing local + taylor, host and container mode
+
+- `-k` no longer asks the local node of a container study for docker and the
+  image: it is the master container itself and is checked for OpenFOAM only.
+- Inside a container the engine now uses `umask 0002`, so everything it creates
+  (results, recovered files, suite folders) stays writable for the host user of
+  the shared group; before, folders were mode 755 and could not be deleted from
+  the host without root.
+- Worker containers kept after a failure (`containerKeepOnFailure`) are
+  remembered in `parametricSuite/kept.suites`; the next run of the same case
+  directory (`-r`) removes them and their temp folder when it finishes cleanly,
+  instead of treating them as another suite's.
+- `tests/run_tests.sh -j N` runs the tests in parallel (full suite about 2 min).
+
 ## 2026-12-13 — Results-only tag deletion, repeat decisions, partial results by default
 
 - `-t` now deletes only the **results** of a tag; the tag stays in `tagCases`,

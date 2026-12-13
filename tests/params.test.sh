@@ -212,6 +212,31 @@ test_check_container_runtime_items() {
     assert_contains "$OUT" "node fakenode: docker" "docker is checked for the container runtime"
 }
 
+test_check_container_local_node_is_the_master_container() {
+    # the local node of a container study runs inside the master container: it
+    # must not be asked for docker or the image (found on a real run)
+    new_suite empty
+    make_distributed ssh
+    printf 'workerRuntime container;\ncontainerImage no-such-image:0;\n' >> "$W/system/paramDict"
+    printf 'local local 0 auto auto\nfakenode ssh 1 auto auto\n' > "$W/system/nodes.conf"
+    eng -k
+    assert_not_contains "$OUT" "node local: docker" "no docker check for the local node"
+    assert_not_contains "$OUT" "node local: image" "no image check for the local node"
+    assert_contains "$OUT" "node fakenode: docker" "remote nodes are still checked"
+}
+
+test_slow_files_stay_group_writable_inside_a_container() {
+    # In a container the engine runs as the container user; what it creates must
+    # stay writable for the host user of the shared group (found on a real run).
+    new_suite empty
+    (umask 022; container=docker "$ENGINE" "$W" -d -y -T alpha </dev/null >/dev/null 2>&1)
+    local mode
+    mode=$(stat -c %a "$W/tags/alpha/parametricStudy")
+    assert_match "$mode" "^[0-7][67][0-7]$" "result folder is group-writable (mode $mode)"
+    mode=$(stat -c %a "$W/parametricSuite")
+    assert_match "$mode" "^[0-7][67][0-7]$" "suite folder is group-writable (mode $mode)"
+}
+
 test_check_unknown_keys_warn_before_a_run() {
     new_suite empty
     sed -i 's/^availableCores .*/availableCoress auto;/' "$W/system/paramDict"

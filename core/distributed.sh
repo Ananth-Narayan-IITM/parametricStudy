@@ -1854,6 +1854,9 @@ distributed_run_queue() {
             distributed_cleanup_remote all
         else
             ui_warn "Keeping worker containers after failure for debugging"
+            # A later run of this case directory (-r) owns these containers and
+            # removes them once it finishes cleanly.
+            printf '%s\n' "$DIST_SUITE_ID" >> "$SUITE_ROOT/kept.suites" 2>/dev/null || true
             for node in "${DIST_RANK_ORDER[@]}"; do
                 [ "${DIST_NODE_TRANSPORT[$node]}" == "ssh" ] || continue
                 [ -n "${DIST_NODE_CONTAINER[$node]:-}" ] && \
@@ -1883,7 +1886,22 @@ distributed_foreign_workers() {
     names=$(distributed_running_worker_names "$node")
     [ -n "$names" ] || return 0
     [ -n "${DIST_SUITE_ID:-}" ] || return 0
-    printf '%s\n' "$names" | grep -v -- "-${DIST_SUITE_ID}-" || true
+    local own kept
+    own=$(distributed_own_suites)
+    for kept in $own; do
+        names=$(printf '%s\n' "$names" | grep -v -- "-${kept}-" || true)
+    done
+    printf '%s\n' "$names" | grep -v '^$' || true
+}
+
+# Suite ids that belong to this case directory: the current suite and the ones
+# whose worker containers were kept after a failure.
+distributed_own_suites() {
+    local ids="${DIST_SUITE_ID:-}"
+    if [ -f "$SUITE_ROOT/kept.suites" ]; then
+        ids="$ids $(tr '\n' ' ' < "$SUITE_ROOT/kept.suites")"
+    fi
+    printf '%s' "$ids"
 }
 
 distributed_force_rm() {
@@ -2001,13 +2019,18 @@ distributed_cleanup_remote() {
             fi
 
             if [ "$DIST_RUNTIME" == "container" ]; then
-                local filter="name=$DIST_CONTAINER_PREFIX-"
+                local filter="name=$DIST_CONTAINER_PREFIX-" ownId
                 if [ -n "$foreign" ]; then
-                    # Other suites are running here; only remove our own.
-                    filter="name=$DIST_CONTAINER_PREFIX-$DIST_SUITE_ID-"
+                    # Other suites are running here; only remove our own
+                    # (the current suite and ones kept after a failure).
+                    filter=""
+                    for ownId in $(distributed_own_suites); do
+                        filter="$filter --filter name=$DIST_CONTAINER_PREFIX-$ownId-"
+                    done
+                    filter=${filter# --filter }
                 fi
                 if ! ids=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                    "docker ps -aq --filter '$filter'" </dev/null 2>&1); then
+                    "docker ps -aq --filter $filter" </dev/null 2>&1); then
                     ui_warn "Node $name: container lookup failed: $ids"
                 else
                     # Docker prints one ID per line.  Collapse them onto a
@@ -2021,7 +2044,7 @@ distributed_cleanup_remote() {
                             ui_warn "Node $name: container cleanup failed: $output"
                         fi
                         ids=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$name" \
-                            "docker ps -aq --filter '$filter'" </dev/null 2>/dev/null || true)
+                            "docker ps -aq --filter $filter" </dev/null 2>/dev/null || true)
                         ids=$(printf '%s' "$ids" | tr -d '[:space:]')
                         if [ -n "$ids" ]; then
                             ui_warn "Node $name: worker containers still present after cleanup"
@@ -2055,6 +2078,9 @@ distributed_cleanup_remote() {
             done
         fi
     done 3< "$file"
+
+    [ "$scope" == "all" ] && rm -f "$SUITE_ROOT/kept.suites" 2>/dev/null
+    return 0
 }
 
 # --------------------------------------------------

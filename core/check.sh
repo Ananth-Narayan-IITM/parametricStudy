@@ -536,7 +536,17 @@ run_check() {
                     continue
                 fi
                 nNodes=$((nNodes + 1))
-                check_node "$name" "$transport" "$cores" "$temp" "${envScript:-none}" "$runtime" "$image" "$maxProc" </dev/null
+                # The local node of a container study is the master container
+                # itself: it needs OpenFOAM (from the container environment
+                # script), not docker or the image.
+                if [ "$runtime" == "container" ] && [ "$transport" == "local" ]; then
+                    local localEnv=${envScript:-none}
+                    [ "$localEnv" == none ] && localEnv=${DIST_CONTAINER_ENV_SCRIPT:-none}
+                    [ -f "$localEnv" ] || localEnv=none
+                    check_node "$name" "$transport" "$cores" "$temp" "$localEnv" "openfoam" "" "$maxProc" </dev/null
+                else
+                    check_node "$name" "$transport" "$cores" "$temp" "${envScript:-none}" "$runtime" "$image" "$maxProc" </dev/null
+                fi
             done < "$file"
             [ "$nNodes" -eq 0 ] && chk fail "no nodes configured in $file"
         fi

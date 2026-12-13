@@ -748,6 +748,13 @@ fi
 
 source "$PARAMETRIC_CORE_DIR/ui.sh"
 source "$PARAMETRIC_CORE_DIR/config.sh"
+
+# Inside a container the files belong to the container user.  Everything the
+# engine creates must stay group-writable, otherwise the host user (who shares
+# the group) cannot delete or rerun it afterwards.
+if [ "$ALLPARAMETRIC_SOURCED" -eq 0 ] && is_container_environment && [ "$(umask)" = "0022" ]; then
+    umask 0002
+fi
 source "$PARAMETRIC_CORE_DIR/utils.sh"
 source "$PARAMETRIC_CORE_DIR/mesh.sh"
 source "$PARAMETRIC_CORE_DIR/physics.sh"
