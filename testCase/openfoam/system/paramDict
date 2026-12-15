@@ -124,6 +124,9 @@ smokeFailFast       true;       // true : when EVERY smoke case fails, start not
                                 // false: carry on anyway
 minSamples          5;          // finished cases per tag before estimates are used (integer >= 1)
 timingHalfLife      90;         // days after which an old run counts half as much
+terminateWait       120;        // allParametric -X creates the file ABORT in the working folder of the
+                                // case; the controlDict must make OpenFOAM write and stop when it
+                                // appears.  -X waits this many seconds for the solver to end.
 // Your own ranking of the nodes: system/nodeSpeed.conf (one line per node: name factor).
 // Measure them with  allParametric --calibrate  (the same case on every node).
 

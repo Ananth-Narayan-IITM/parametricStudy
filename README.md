@@ -326,6 +326,13 @@ cases with their run tag, comment and note, and choose:
   with `-D`, or run from a terminal and decide).
 - The decisions are recorded in `parametricHistory.txt`.
 
+### Start, end and duration of a run
+
+The suite plan (and the resume plan) shows the **start time**; the suite summary
+shows **start time, end time and duration**.  The same three values (`Started`,
+`Finished`, `Elapsed`) are written to the history entry of every finished,
+failed or interrupted run in `parametricHistory.txt`.  Times use `logTimeZone`.
+
 ### 7.0 Checking before a run (`-k`)
 
 `allParametric -k` (`--check`) prints one report and changes nothing; exit status
@@ -360,8 +367,15 @@ allParametric -X c12                            # on a terminal: asks for the re
 
 - The reason is **required**: it is asked for when `-W` is missing, Enter alone
   cancels, and without a terminal `-W` must be given.
-- Only the solver of that case is stopped (on the node where it runs, also inside a
-  container); the suite goes on with all other cases.
+- The solver is **not killed**.  The engine creates an empty file `ABORT` in the
+  working folder of the case (on the node where it runs, also inside a container),
+  and the `controlDict` of the case makes OpenFOAM write its data and stop when that
+  file appears; a kill can lose the data of the current write time.  `-X` waits up to
+  `terminateWait` seconds (default 120) for the solver to end.  If it is still
+  writing, nothing is killed: `ABORT` stays, the case is recorded as terminated when
+  the solver ends, and a message says so (a solver that never stops does not watch
+  the file `ABORT` in its `controlDict`).  In OpenFOAM the `abort` function object does
+  this, e.g. `type abort; file "$FOAM_CASE/ABORT"; action writeNow;` in `functions`.  The suite goes on with all other cases.
 - The case counts as **finished (state `DONE`)** with the note `terminated manually
   by <user>: <reason>`, not as a failure, so the tag is finalized normally and `-r`
   does not rerun it.
@@ -369,7 +383,7 @@ allParametric -X c12                            # on a terminal: asks for the re
   `tags/<tag>/parametricStudy/<case>/` on the master.  A parallel case is
   reconstructed (`reconstructPar -latestTime`); if that is not possible the
   `processor*` folders are archived instead.  The archive holds `TERMINATED.txt`
-  (who, when, reason).
+  (who, when, reason, how the solver stopped).
 - The reason is stored in the case status, the result table (`reason` column),
   `parametricHistory.txt`, and shown by `-c` (`State DONE (terminated manually)`),
   `-l` (`1 terminated manually`), `-m` (case groups: `DONE 4 (1 term)`) and in the
@@ -648,6 +662,7 @@ records the same.
 | `smokeFailFast` | `true` | stop everything when every smoke case fails |
 | `minSamples` | `5` | finished cases per tag before estimates are used |
 | `timingHalfLife` | `90` | days after which an old run counts half as much |
+| `terminateWait` | `120` | seconds `-X` waits for the solver to stop after `ABORT` |
 
 Peak memory is sampled on the node every few seconds (advisory); it is used to keep
 a case away from a node that is too small, and is shown by `--calibrate`.

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-16 — Times in the suite plan and summary; -X uses the file ABORT
+
+- The suite plan and the resume plan show the **start time**; the summary shows start
+  time, end time and duration.  `Started`, `Finished` and `Elapsed` are written to the
+  history entry of every completed, failed or interrupted run.
+- `-X/--terminate` no longer sends a signal.  It creates the empty file `ABORT` in the
+  working folder of the case; the controlDict of the case makes OpenFOAM write its
+  data and stop (a kill lost the data of the current write time).  It waits up to
+  `terminateWait` seconds (default 120) and never kills; a solver that is still
+  writing is recorded as terminated when it ends.  `TERMINATED.txt` says that the
+  solver stopped through the file ABORT.
+
 ## 2026-12-15 — Scheduling by history, node ranking, smoke test
 
 - The engine records how long every finished case took (`paramTimings/`, kept by
