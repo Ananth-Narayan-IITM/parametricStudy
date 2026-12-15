@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-16 — --stop-node / --start-node
+
+- `--stop-node N...` takes nodes away from a RUNNING suite: nothing new is started
+  there and the scheduler plans the waiting cases without them; the running cases
+  finish.  `--terminate` stops those cases at once and counts them FAILED (`-r` runs
+  them again).  `--start-node N...` gives the nodes back.  A comment is asked for
+  (or `-W`) and written to the history.  The state exists only for the running
+  suite; the next run uses `system/nodes.conf`.
+- `--terminate` next to `--stop-node` is a modifier; alone it is still `-X`.
+
 ## 2026-12-16 — Hardening after tests on a second real node (cavitation)
 
 - A failed launch on a node is repeated up to three times before the node is given

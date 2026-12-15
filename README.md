@@ -362,6 +362,37 @@ already exist (see *Repeated parameter values*), and `-r` warns when a case to r
 holds values that the tag's `paramDict` no longer lists (resume uses the stored
 `caseMatrix.csv`).
 
+### Taking a node away from a running suite (`--stop-node`, `--start-node`)
+
+Somebody needs one of the nodes while your suite runs on ten.  From any terminal on
+the master:
+
+```bash
+allParametric --stop-node n3 -W "colleague runs a test on n3"   # nothing new goes to n3
+allParametric --stop-node n3 n4 --terminate                     # ... and stop its cases now
+allParametric --start-node n3                                   # n3 may be used again
+```
+
+- **Only for the suite that is running.**  The state is `parametricSuite/stopped.nodes`
+  and is removed when the run ends; the next run starts with every node of
+  `system/nodes.conf` (edit that file to change the nodes for good).  Without a
+  running suite both commands refuse and say so.
+- **The scheduler plans again** within a second: the cases that are still waiting
+  are placed on the remaining nodes, with the usual order and node choice.
+  `--start-node` puts the node back into the plan.  `-l` shows the stopped nodes.
+- **Cases already running on the node** finish (the node drains).  With
+  `--terminate` they are stopped at once (the process tree is killed; ABORT is not
+  used because the node is needed now) and counted as **FAILED** with the reason
+  `stopped: node n3 was taken away by <user>: <comment>`.  Their files are pulled
+  back as for any failed case, and `allParametric -r` runs them again later.  Use
+  `-X` for a single case that should finish properly through `ABORT`.
+- **A comment is required**: it is asked for on a terminal (Enter alone cancels) or
+  given with `-W`.  It is written to `parametricHistory.txt` together with the
+  nodes, the cases that were running there and, with `--terminate`, the cases that
+  were stopped.  `--start-node` may also take `-W`.
+- If every node is stopped the suite waits (and says so) until a node is started;
+  the cases do not fail.  `-n` shows what would happen.
+
 ### Terminating one case on purpose (`-X`)
 
 When the log of a running case shows that it will not converge, stop just that case
@@ -3621,7 +3652,10 @@ after a list.
 | `-c NAME` | `--case` | Show one case; follows the live log while running |
 | `-D C...` | `--delete-cases` | Delete cases, logs and database rows |
 | `-X C...` | `--terminate` | Stop running case(s) on purpose; keeps the files, counts as finished |
-| `-W text` | `--reason` | Why (with `-X`; asked for when missing) |
+| `-W text` | `--reason` | Why (with `-X`, `--stop-node`, `--start-node`; asked for when missing) |
+|  | `--stop-node N...` | Running suite only: nothing new goes to these nodes (asks for a comment) |
+|  | `--terminate` | With `--stop-node`: stop the cases running there at once (FAILED); alone it is `-X` |
+|  | `--start-node N...` | Give stopped nodes back to the running suite |
 | `-t T...` | `--delete-tags` | Delete the results of tags (they stay configured) |
 |  | `--unlist` | With `-t`: also remove the tags from `tagCases` and `tagNodes.conf` |
 |  | `--renumber-tags T...` | Renumber the cases of tags, in the order given |
@@ -3679,6 +3713,8 @@ Removed or renamed (old spellings keep working unless noted):
 | `-M` | | `-T`, `-y` |
 | `-x` | | `-T`, `-n`, `-y` |
 | `-k` | | `-T`, `-y` |
+| `--stop-node N...` | at least one node | `--terminate`, `-W`, `-n`, `-y` |
+| `--start-node N...` | at least one node | `-W`, `-n`, `-y` |
 | `-P` | | `-T`, `--schedule`, `-y` |
 | `-C` | | `--calibrate-case`, `-T`, `-n`, `-y` |
 | `--show-timings` | | `-y` only (read-only) |
