@@ -105,6 +105,23 @@ For container workers:
 `testMultiNode` replaces the real solver with a short node-reporting run, so it
 does not test the production solver itself.
 
+## Scheduling by history
+
+Both examples record how long each finished case took (`paramTimings/`).  From the
+second run on, the longest cases start first and every case goes to the node where
+it finishes earliest; the two cheapest cases run first as a smoke test.
+
+```bash
+allParametric -P                 # plan: which case runs where and when (starts nothing)
+allParametric --calibrate -n     # which case would be run on every node
+allParametric --calibrate        # rank the nodes (the same case on each, twice)
+allParametric --show-timings     # what was learned, the node ranking and its source
+```
+
+`system/nodeSpeed.conf` (commented in both examples) is where you rank the nodes
+yourself; it always wins over the calibration.  `scheduling fifo` in `paramDict`
+gives the old first-come order.  Details: README section 5.1.
+
 ## Every setting in one place
 
 `testCase/openfoam/system/paramDict` lists **every** key the engine reads, with
@@ -117,9 +134,8 @@ Copy it and delete what you do not need.  The tag files
 ```bash
 allParametric -m                    # settings, tag comments, case groups (read-only)
 allParametric -l                    # status table, next case number
-allParametric -t coarse -n          # preview deleting a tag (no backup is ever made)
-allParametric -t coarse -y
-allParametric -N 81-100 -t coarse -n   # keep cases 81-100, renumber from 1
+allParametric -t coarse -n          # preview deleting the results of a tag (no backup is ever made)
+allParametric -t coarse -y             # delete coarse's results (the tag stays configured)
 allParametric --renumber-tags fine -S 10 -n
 allParametric -H 5                  # the five newest history entries
 ```

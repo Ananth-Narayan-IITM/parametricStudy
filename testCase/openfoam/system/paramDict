@@ -34,8 +34,10 @@ FoamFile
 // Command line quick reference (allParametric -h for everything):
 //   -m  metadata        -r  resume unfinished   -t  delete tags
 //   -l  status          -R  rerun cases         -D  delete cases
-//   -N  renumber        -x  clean               -n  dry run   -y  yes
+//   -x  clean           --renumber-tags         -n  dry run   -y  yes
 //   -k  check everything (parameters, nodes, disk) before a long run
+//   -P  plan: which case runs where and when      -C  calibrate: rank the nodes
+//   --show-timings  what the scheduler has learned
 //
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
@@ -104,6 +106,26 @@ continueFromPrevious false;     // true = run the cases one after another and st
 storeAllTime        no;         // yes = reconstruct and archive EVERY written time
                                 // directory (transient studies); no = latest time only
 logTimeZone         Asia/Kolkata;  // zone of every printed time: UTC, Europe/London, ...
+
+// Scheduling by history (README 5.1).  The engine remembers how long finished
+// cases took (folder paramTimings/) and, once a tag has minSamples finished
+// cases, starts the longest cases first, each on the node where it finishes
+// earliest.  Without history the cases start in queue order.
+scheduling          auto;       // auto         : history when there is enough, else queue order
+                                // fifo         : always queue order (the behaviour of older versions)
+                                // longestFirst : history, longest estimated case first
+                                // shortestFirst: history, shortest first (early results)
+smokeCases          2;          // the cheapest cases start first on different nodes to test
+                                // the setup; 0 = no smoke test (never used by -r)
+smokeWait           120;        // the other cases start when ONE smoke case has finished fine,
+                                // or after this many seconds
+smokeFailFast       true;       // true : when EVERY smoke case fails, start nothing else (the rest
+                                //        is marked FAILED; fix the cause, then -r)
+                                // false: carry on anyway
+minSamples          5;          // finished cases per tag before estimates are used (integer >= 1)
+timingHalfLife      90;         // days after which an old run counts half as much
+// Your own ranking of the nodes: system/nodeSpeed.conf (one line per node: name factor).
+// Measure them with  allParametric --calibrate  (the same case on every node).
 
 // ==========================================================================
 // 6. DISTRIBUTED LOAD GUARD

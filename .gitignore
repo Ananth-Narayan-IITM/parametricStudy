@@ -13,6 +13,7 @@ testCase/*/dynamicCode/
 testCase/*/calculationScript.backup
 testCase/*/\[backup*\]*/
 testCase/*/parametricSuite/
+testCase/*/paramTimings/
 testCase/*/tags/*/paramDatabase/
 testCase/*/tags/*/parametricStudy/
 testCase/*/tags/*/parametricLogs/

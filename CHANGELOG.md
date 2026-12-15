@@ -1,5 +1,33 @@
 # Changelog
 
+## 2026-12-15 — Scheduling by history, node ranking, smoke test
+
+- The engine records how long every finished case took (`paramTimings/`, kept by
+  `-d`, `-t`, `-x`; earlier tag tables are imported at the first run).  With at
+  least 5 finished cases per tag it estimates new cases from their parameters and
+  starts the longest first, each on the node where it finishes earliest, with the
+  ranks of a node reserved for the whole run (backfilling).  Without history the
+  order is unchanged.  `scheduling fifo` / `--schedule fifo` switches it off.
+- Smoke test: the 2 cheapest cases start first on different nodes; the rest follows
+  when one of them has finished fine, or after 120 s.  If every smoke case fails nothing else is started;
+  the rest is marked FAILED and `-r` runs it after the fix.
+- New: `-P/--plan` (what would run where and when; read-only), `-C/--calibrate`
+  (same case on every node, no time limit, ranks the nodes),
+  `--calibrate-case`, `--show-timings`, `--forget-timings`, `--schedule`.
+- `system/nodeSpeed.conf` is your own node ranking and always wins; checked by `-k`.
+- New keys: `scheduling`, `smokeCases`, `smokeWait`, `smokeFailFast`, `minSamples`,
+  `timingHalfLife`.
+- A planned run ends with the utilization of each node and the estimate error; the
+  history entry records them.  Peak memory per case is sampled on the nodes.
+- Fixed (single-machine runs): a run with tags of different rank counts could stop
+  with "No local capacity" when a case with more ranks was waiting for a case with
+  fewer ranks to end.  The scheduler now looks once more before giving up, and cases
+  that really cannot start are marked FAILED ("not started: no local capacity") so
+  `-r` runs them.
+- `--plan` creates no folders on the nodes (it skips the writable-folder check).
+- `tests/run_tests.sh -j auto` uses half of the CPUs (more made timing tests flaky).
+- Version 2.2.0.
+
 ## 2026-12-13 — Fixes found by testing local + taylor, host and container mode
 
 - `-k` no longer asks the local node of a container study for docker and the

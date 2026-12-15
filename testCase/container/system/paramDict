@@ -47,6 +47,10 @@ storeAllTime        no;
 logTimeZone         Asia/Kolkata;
 
 // DISTRIBUTED LOAD GUARD
+scheduling          auto;       // see testCase/openfoam/system/paramDict and README 5.1
+smokeCases          2;
+smokeWait           120;
+
 nodeLoadGuard       true;
 nodeLoadMargin      0;
 nodeLoadInterval    5;

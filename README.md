@@ -52,7 +52,12 @@ parametricStudy/
 │   ├── parallel.sh                 # parallel case scheduler
 │   ├── coreScreening.sh            # core-scaling study
 │   ├── suite.sh                    # tagged study controller
-│   └── distributed.sh              # node discovery, SSH workers, pulls
+│   ├── distributed.sh              # node discovery, SSH workers, pulls
+│   ├── timings.sh                  # history of finished cases, node speeds
+│   ├── schedule.sh                 # smoke test, order, node choice (both schedulers)
+│   ├── schedcmd.sh                 # --plan, --show-timings, --calibrate
+│   ├── estimate.awk                # wall-clock estimate of a new case
+│   └── plan.awk                    # which case runs where and when
 ├── testCase/
 │   ├── README.md                   # guide to the two examples
 │   ├── openfoam/                   # OpenFOAM host example
@@ -512,6 +517,140 @@ The scheduler:
 On success, `parametricWork`, `parametricLogs`, and `parametricStatus` are removed.
 On failure, the failed workspace is preserved and the worker log is copied into the
 archived case directory.
+
+### 5.1 Scheduling by history
+
+The engine remembers how long every finished case took and uses that to decide
+**which case starts next and on which node**.  Nothing has to be configured:
+
+- **Without history** (a new study, fewer than 5 finished cases per tag) the cases
+  start in queue order, exactly as before.  The run is recorded for the next one.
+- **With history** the longest cases start first and every case goes to the node
+  where it would *finish* earliest.  The nodes finish together instead of one node
+  working alone at the end.
+- `scheduling fifo` (paramDict) or `--schedule fifo` switches it off for a run.
+
+It applies to tagged suites, on one machine and on several nodes, and to `-r`.
+A single untagged study keeps its own scheduler.
+
+**What is remembered.**  `paramTimings/` in the case directory (kept by `-d`, `-t`
+and `-x`):
+
+| File | Content |
+|---|---|
+| `observations.csv` | One row per finished case: tag, node, ranks, wall seconds, cells, peak memory, parameters, status |
+| `model.csv` | What was learned from estimate errors: a penalty per tag and a speed multiplier per node |
+| `nodeSpeed.csv` | Speed of each node from `--calibrate` |
+| `calibration.csv` | The raw calibration measurements |
+
+At the first run the tag tables of earlier runs are imported, so an existing study
+has history from day one.  Failed and manually terminated cases are recorded but
+never used for estimates.
+
+**The estimate.**  Every finished case is turned into *work*: wall time x ranks x
+speed of its node (seconds on one rank of a speed-1.0 node).  A new case is
+estimated from the finished cases of its tag:
+
+1. its nearest neighbours in parameter space (inverse distance, newer runs weigh
+   more; the half-life is `timingHalfLife`, 90 days), scaled by the number of cells
+   when the mesh size is known; or
+2. a regression of `log(work)` on the parameters (the log for parameters that span
+   a factor of 2 or more), which also extrapolates beyond the values seen.
+
+Whichever of the two predicted the finished cases better when each was left out is
+used.  The time on a node is `work x penalty / (ranks x node speed)`.  The penalty
+is learned: after every case `penalty <- penalty x exp(0.2 x ln(actual / estimated))`
+(limited to 0.6 .. 1.6).  The same error moves the speed multiplier of the node a
+little, unless you pinned that node.  If the history explains the times poorly the
+estimate is flagged *low* confidence and is not used for decisions.
+
+**The order and the node.**  Every time a case ends the planner recomputes:
+
+1. the **smoke cases** first (below);
+2. the other cases **longest first** (`--schedule shortestFirst` reverses this);
+3. each case goes to the node with the **earliest finish time**: the time it would
+   wait for free ranks plus its run time there.  A heavy case therefore takes a fast
+   node, and it *waits* for a fast node that is busy rather than starting on a slow
+   one - unless the slow node finishes it sooner.  A node whose run would end after
+   the end of the whole plan never wins this comparison, so it is simply not used
+   for that case;
+4. every placement reserves its ranks (and memory) for the whole run, so smaller
+   cases fill gaps only if they do not delay a reserved case (backfilling);
+5. `tagNodes.conf` stays a rule: a tag runs on its nodes, and overflows to others only
+   with `tagAffinityFallback true` and only when that finishes it sooner.
+
+A case that no node can take (more ranks than cores, more memory than any node
+has) is announced once and then started by the plain order when a node is free.
+On shared nodes the planner counts only the CPUs that other people leave free
+(the same measurement as `nodeLoadGuard`), so it does not plan more ranks on a busy
+node than the load guard would start.
+
+**Smoke test.**  Before the long cases, the `smokeCases` (default 2) cheapest cases
+start first, on different nodes.  They are real cases of the study, so nothing is
+wasted.  The rest waits until **one** of them has finished fine, which proves that the
+setup works (a slow smoke case on a slow node does not hold the others back), or until
+`smokeWait` seconds (default 120) have passed.  Wrong paths, a missing solver or a
+broken node therefore show up within minutes.  If *every* smoke case fails
+(`smokeFailFast true`) nothing else is started: the remaining cases are marked
+`FAILED` ("not started: the smoke test failed") and `allParametric -r` runs them after
+the cause is fixed.  A resume (`-r`) has no smoke test.  `smokeCases 0` switches it
+off.
+
+**Calibrating the nodes** (`--calibrate`, `-C`; never automatic).  The same case runs
+on every node, twice, all nodes at the same time, with no time limit: the nodes
+are ranked by wall time (fastest = 1.0), peak memory is recorded, and the ranking is
+used from then on.
+
+```bash
+allParametric --calibrate -n                    # which case, which nodes
+allParametric --calibrate                       # the cheapest finished case of the first tag
+allParametric --calibrate --calibrate-case fine/c12   # a case that takes minutes
+```
+
+The benchmark runs in private copies below `paramTimings/calibration.run/`, so it
+never touches the results of the study.  Run it when none of your studies is using
+the nodes: it cleans the temporary folder of every node, like any run.  Use a case
+that takes at least a few minutes: below 20 s the ranking is not reliable and a
+warning says so.  Ctrl-C stops the calibration and changes nothing.
+
+**Your own ranking always wins.**  `system/nodeSpeed.conf`:
+
+```text
+# node    speed (1.0 = reference, bigger = faster)
+node4     1.00
+node5     0.55      # old CPU, shared with others
+```
+
+Order of precedence: your file, then the calibration (times a small learned
+multiplier, at most +-40 %), then what was learned from history, then 1.0.  A node in
+your file is never changed by learning.  `-k` checks the file; `--show-timings`
+shows the effective speed of every node and where it came from.
+
+**Looking at it.**
+
+```bash
+allParametric -P                  # --plan: order, node, start and end of every case; starts nothing
+allParametric --show-timings      # history, accuracy per tag, node ranking
+allParametric --forget-timings [tag ...]   # clear the history (asks for confirmation)
+```
+
+`--plan` works while a run is going on.  During a planned run every launch line
+shows the estimate (`est 12m00s`, `~` = no history for that case), and the end of
+the run prints a table with the utilization of each node (busy rank-seconds / safe
+ranks x wall time) and the median estimate error.  The history entry of the run
+records the same.
+
+| Key (main paramDict) | Default | Meaning |
+|---|---|---|
+| `scheduling` | `auto` | `auto` (history when there is enough), `fifo`, `longestFirst`, `shortestFirst` |
+| `smokeCases` | `2` | cheapest cases started first; `0` = none |
+| `smokeWait` | `120` | seconds to wait for them before the rest starts |
+| `smokeFailFast` | `true` | stop everything when every smoke case fails |
+| `minSamples` | `5` | finished cases per tag before estimates are used |
+| `timingHalfLife` | `90` | days after which an old run counts half as much |
+
+Peak memory is sampled on the node every few seconds (advisory); it is used to keep
+a case away from a node that is too small, and is shown by `--calibrate`.
 
 ---
 
@@ -3478,6 +3617,12 @@ after a list.
 | `-h` | `--help` | Help |
 |  | `--completion` | Print the bash completion script |
 | `-k` | `--check` | Report problems before a run (parameters, keys, nodes, disk); changes nothing |
+| `-P` | `--plan` | Which case would run where and when; starts nothing, works during a run |
+| `-C` | `--calibrate` | Run the same case on every node and rank their speed (never automatic) |
+|  | `--calibrate-case C` | Benchmark for `--calibrate`: `tag/case` of a finished case |
+|  | `--schedule MODE` | `auto` (default), `fifo`, `longestFirst`, `shortestFirst` for this run |
+|  | `--show-timings` | History, estimate accuracy per tag, effective node ranking |
+|  | `--forget-timings [T...]` | Clear the timing history (of some tags, or all) |
 
 Removed or renamed (old spellings keep working unless noted):
 
@@ -3510,6 +3655,11 @@ Removed or renamed (old spellings keep working unless noted):
 | `-M` | | `-T`, `-y` |
 | `-x` | | `-T`, `-n`, `-y` |
 | `-k` | | `-T`, `-y` |
+| `-P` | | `-T`, `--schedule`, `-y` |
+| `-C` | | `--calibrate-case`, `-T`, `-n`, `-y` |
+| `--show-timings` | | `-y` only (read-only) |
+| `--forget-timings [T...]` | | `-n`, `-y` |
+| run, `-r` | | also `--schedule` |
 | `-e` `--completion` | | none |
 
 Anything else is rejected before any file is read: two commands (`-x -m`), a run
@@ -3647,6 +3797,7 @@ allParametric /path/to/case -x -y
 | `nodeLoadGuard`, `nodeLoadMargin`, `nodeLoadInterval` | Runtime CPU admission control |
 | `tagNodesFile`, `tagAffinityFallback` | Positional tag placement and overflow |
 | `storeAllTime` | `yes` reconstructs and archives every written time |
+| `scheduling`, `smokeCases`, `smokeWait`, `smokeFailFast`, `minSamples`, `timingHalfLife` | History-driven scheduling ([5.1](#51-scheduling-by-history)) |
 | `workerRuntime`, `container*` | Container worker execution |
 
 Detailed descriptions are in
