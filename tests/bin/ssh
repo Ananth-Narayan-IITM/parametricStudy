@@ -18,6 +18,17 @@ done
 if [ -n "${FAKE_SSH_DOWN_FILE:-}" ] && [ -f "$FAKE_SSH_DOWN_FILE" ] && grep -qx "$host" "$FAKE_SSH_DOWN_FILE"; then
     echo "ssh: connect to host $host port 22: No route to host" >&2; exit 255
 fi
+# FAKE_SSH_FAIL_COUNT_FILE holds a number N: the next N calls whose command contains
+# FAKE_SSH_FAIL_PATTERN fail (a network hiccup)
+if [ -n "${FAKE_SSH_FAIL_COUNT_FILE:-}" ] && [ -f "$FAKE_SSH_FAIL_COUNT_FILE" ] && \
+   [[ "$*" == *"${FAKE_SSH_FAIL_PATTERN:-__never__}"* ]]; then
+    left=$(cat "$FAKE_SSH_FAIL_COUNT_FILE" 2>/dev/null)
+    if [[ "$left" =~ ^[0-9]+$ ]] && [ "$left" -gt 0 ]; then
+        echo $((left - 1)) > "$FAKE_SSH_FAIL_COUNT_FILE"
+        echo "ssh: connect to host $host port 22: Connection reset by peer" >&2
+        exit 255
+    fi
+fi
 if [ $# -eq 0 ]; then exec bash -l; fi
 # a real ssh never hands the caller's open files (the suite lock) to the remote side
 exec 9>&-

@@ -1194,7 +1194,7 @@ suite_run_queue() {
             for ((i=0;i<total;i++)); do
                 [ "${pending[$i]:-0}" -eq 1 ] || continue
                 PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/${SUITE_Q_TAG[$i]}/parametricStatus" \
-                    status_set "${SUITE_Q_CASE[$i]}" FAILED "$(date +%s)" "$(date +%s)" 0 1 \
+                    status_set "${SUITE_Q_CASE[$i]}" FAILED "$(date +%s)" "$(date +%s)" 0 125 \
                     "not started: no local capacity (safe ranks: $localSafe)" "-"
                 pending[$i]=0
             done

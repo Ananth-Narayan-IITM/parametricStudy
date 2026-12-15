@@ -350,17 +350,18 @@ timings_node_speeds() {
             while ((getline line < OVF) > 0) {
                 sub(/#.*/, "", line)
                 m = split(line, f, " ")
-                if (m >= 2 && f[2] + 0 > 0 && f[2] ~ /^[0-9.eE+-]+$/) ovr[f[1]] = f[2] + 0
+                # a plain number between 0.001 and 1000 (anything else is ignored; -k reports it)
+                if (m == 2 && f[2] ~ /^([0-9]+\.?[0-9]*|\.[0-9]+)$/ && f[2] + 0 >= 0.001 && f[2] + 0 <= 1000) ovr[f[1]] = f[2] + 0
             }
             close(OVF)
             while ((getline line < CALF) > 0) {
                 m = split(line, f, ",")
-                if (m >= 2 && f[2] + 0 > 0 && f[1] != "node") cal[f[1]] = f[2] + 0
+                if (m >= 2 && f[1] != "node" && f[1] != "" && f[2] ~ /^[0-9.]+$/ && f[2] + 0 >= 0.001 && f[2] + 0 <= 1000) cal[f[1]] = f[2] + 0
             }
             close(CALF)
             while ((getline line < MODF) > 0) {
                 m = split(line, f, ",")
-                if (m >= 3 && f[1] == "speed") mult[f[2]] = f[3] + 0
+                if (m >= 3 && f[1] == "speed" && f[3] ~ /^[0-9.]+$/ && f[3] + 0 > 0) mult[f[2]] = f[3] + 0
             }
             close(MODF)
             for (i = 1; i <= n; i++) {

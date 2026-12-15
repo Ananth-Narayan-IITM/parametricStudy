@@ -641,9 +641,9 @@ check_scheduling() {
             read -r name factor msg <<< "$line"
             [ -n "${name:-}" ] || continue
             n=$((n + 1))
-            if [ -z "${factor:-}" ] || [ -n "${msg:-}" ] || ! [[ "$factor" =~ ^[0-9]*\.?[0-9]+$ ]] || \
-               ! awk -v f="$factor" 'BEGIN { exit !(f > 0) }'; then
-                chk fail "system/nodeSpeed.conf: bad line '$line' (expected: name factor, factor > 0)"
+            if [ -z "${factor:-}" ] || [ -n "${msg:-}" ] || ! [[ "$factor" =~ ^([0-9]+\.?[0-9]*|\.[0-9]+)$ ]] || \
+               ! awk -v f="$factor" 'BEGIN { exit !(f >= 0.001 && f <= 1000) }'; then
+                chk fail "system/nodeSpeed.conf: bad line '$line' (expected: name factor, a number from 0.001 to 1000)"
                 continue
             fi
             known=0

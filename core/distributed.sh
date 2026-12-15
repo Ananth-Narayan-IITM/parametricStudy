@@ -1105,6 +1105,32 @@ distributed_job_root() {
     fi
 }
 
+# One failed ssh/scp must not put a node out of the study for good: try the launch
+# up to three times (the node has to answer again within a few seconds).  A job
+# that was in fact started is never started twice.
+distributed_launch_with_retry() {
+    local node=$1 tag=$2 caseName=$3 values=$4 jobId=$5
+    local attempt=1 max=3 jobRoot delay
+
+    while :; do
+        distributed_launch_case "$node" "$tag" "$caseName" "$values" "$jobId" && return 0
+        [ "$attempt" -ge "$max" ] && return 1
+        [ "${SUITE_INTERRUPTED:-0}" -eq 1 ] && return 1
+
+        if [ "${DIST_NODE_TRANSPORT[$node]}" == "ssh" ]; then
+            jobRoot=$(distributed_job_root "$node" "$tag" "$jobId")
+            if distributed_ssh "$node" "test -s '$jobRoot/job.pid'" </dev/null >/dev/null 2>&1; then
+                JOB_ROOT=$jobRoot
+                return 0
+            fi
+        fi
+        delay=$((attempt * 2))
+        ui_info "Launching $tag/$caseName on $node did not work (attempt $attempt of $max); trying again in ${delay}s"
+        sleep "$delay" 9>&-
+        attempt=$((attempt + 1))
+    done
+}
+
 distributed_launch_case() {
     local node=$1
     local tag=$2
@@ -1706,7 +1732,7 @@ distributed_run_queue() {
             overflow=""
             [ "${DIST_PICKED_OVERFLOW:-0}" -eq 1 ] && overflow=" (overflow)"
 
-            if distributed_launch_case "$node" "$tag" "$caseName" "$values" "$jobId"; then
+            if distributed_launch_with_retry "$node" "$tag" "$caseName" "$values" "$jobId"; then
                 DIST_ACTIVE[$jobId]=1
                 DIST_JOB_NODE[$jobId]=$node
                 DIST_JOB_TAG[$jobId]=$tag

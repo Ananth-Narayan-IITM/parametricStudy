@@ -1135,3 +1135,143 @@ test_slow_calibrate_reports_a_node_that_fails() {
     assert_not_contains "$(cat "$W/paramTimings/nodeSpeed.csv")" "nodeB" "the failed one is not"
     assert_rc 0 "$rc" "partial success is not an error"
 }
+
+# ---------------------------------------------------------------- robustness
+
+test_fuzz_estimator_and_planner_hold_their_invariants() {
+    # 150 random instances: the planner never overcommits a node, places a case once,
+    # keeps to the allowed nodes; the estimator answers every query with a finite
+    # number; with two awks installed they give identical answers
+    local second=""
+    command -v gawk >/dev/null 2>&1 && command -v mawk >/dev/null 2>&1 && second=gawk
+    local out
+    out=$(python3 "$TESTS_DIR/bin/fuzz_sched.py" "$CORE" 7 150 "$(command -v mawk || command -v awk)" $second 2>&1 | tail -3)
+    assert_match "$out" "^OK 150$" "150 random instances ($out)"
+}
+
+test_damaged_history_files_do_not_stop_anything() {
+    sched_suite "1 2 4 8"
+    hist_add "$W" alpha nodeA 1 "M=1;T=1:10" "M=2;T=1:20" "M=3;T=1:30" "M=4;T=1:40" "M=5;T=1:50" "M=6;T=1:60"
+    printf 'garbage line\n\n,,,,,\n123,alpha,c9\n12345,alpha,c1,fakeFoam,nodeA,1,,abc,,,DONE,,2.1,M=1;T=1\r\n' >> "$W/paramTimings/observations.csv"
+    printf 'kind,name,value\nrho,alpha,abc\nspeed,nodeA,-5\nbias,alpha,\nrho,alpha\n' > "$W/paramTimings/model.csv"
+    printf 'node,speed\nnodeA,abc\nnodeB,0\n,\n' > "$W/paramTimings/nodeSpeed.csv"
+    eng -P
+    assert_rc 0 "$RC" "--plan with damaged files"
+    assert_contains "$OUT" "4 of 4 estimated" "the good rows are still used"
+    assert_contains "$OUT" "nodeA 1.0000 (default)" "a damaged speed is ignored"
+    eng --show-timings
+    assert_rc 0 "$RC" "--show-timings with damaged files"
+    echo 'smokeCases 0;' >> "$W/system/paramDict"
+    eng -d -y
+    assert_rc 0 "$RC" "a run with damaged files"
+    assert_eq "4" "$(count_archives "$W" alpha)" "all cases ran"
+}
+
+test_node_speed_values_outside_the_range_are_ignored() {
+    sched_suite "1 2 4 8"
+    hist_add "$W" alpha nodeA 1 "M=1;T=1:10" "M=2;T=1:20" "M=3;T=1:30" "M=4;T=1:40" "M=5;T=1:50" "M=6;T=1:60"
+    printf 'nodeA 1e400\nnodeB 0.0001\n' > "$W/system/nodeSpeed.conf"
+    eng -P
+    assert_rc 0 "$RC" "plan"
+    assert_contains "$OUT" "nodeA 1.0000 (default), nodeB 1.0000 (default)" "impossible factors are not used"
+    eng -k
+    assert_contains "$OUT" "bad line 'nodeA 1e400'" "-k names the first"
+    assert_contains "$OUT" "bad line 'nodeB 0.0001'" "and the second"
+    printf 'nodeA 1000\nnodeB 0.001\n' > "$W/system/nodeSpeed.conf"
+    eng -P
+    assert_contains "$OUT" "nodeA 1000.0000 (you), nodeB 0.0010 (you)" "the limits themselves are fine"
+}
+
+test_slow_unwritable_history_does_not_stop_a_run() {
+    sched_suite "1 2 4"
+    hist_add "$W" alpha nodeA 1 "M=1;T=1:2" "M=2;T=1:4" "M=3;T=1:6" "M=4;T=1:8" "M=5;T=1:10" "M=6;T=1:12"
+    echo 'smokeCases 0;' >> "$W/system/paramDict"
+    chmod a-w "$W/paramTimings" "$W"/paramTimings/*
+    eng -d -y
+    local rc=$RC
+    chmod -R u+w "$W/paramTimings"
+    assert_rc 0 "$rc" "the study runs although the history cannot be written"
+    assert_eq "3" "$(count_archives "$W" alpha)" "all cases finished"
+}
+
+test_history_with_only_failures_gives_no_estimates() {
+    sched_suite "1 2 4"
+    local now i
+    now=$(date +%s)
+    mkdir -p "$W/paramTimings"
+    echo "epoch,tag,case,solver,node,ranks,cells,wall,peakKB,load,status,est,engine,params" > "$W/paramTimings/observations.csv"
+    for i in 1 2 3 4 5 6 7; do echo "$((now - i)),alpha,h$i,fakeFoam,nodeA,1,,30,,,FAILED,,2.1,M=$i;T=1" >> "$W/paramTimings/observations.csv"; done
+    : > "$W/paramTimings/.seeded"
+    eng -P
+    assert_contains "$OUT" "first come, first served" "failed cases teach nothing"
+    eng --show-timings
+    assert_contains "$OUT" "7 failed" "and are counted as failed"
+}
+
+test_parameters_with_odd_values_are_recorded_and_estimated() {
+    # negative numbers, exponents, words and zero as parameter values
+    new_suite empty
+    sed -i 's/^tagCases .*/tagCases (alpha);/' "$W/system/paramDict"
+    sed -i "s/^M (.*/M (-1 0 2.5e-3 100);/; s/^T (.*/T (1);/" "$W/tags/alpha/system/paramDict"
+    eng -d -y
+    assert_rc 0 "$RC" "run with odd values"
+    assert_match "$(cat "$W/paramTimings/observations.csv")" "M=-1;T=1" "negative value recorded"
+    assert_match "$(cat "$W/paramTimings/observations.csv")" "M=0.0025;T=1" "a small value recorded (the engine writes 2.5e-3 as 0.0025)"
+    eng -P
+    assert_rc 0 "$RC" "plan after odd values"
+}
+
+test_slow_a_broken_planner_never_stops_the_study() {
+    # a copy of the engine whose plan.awk (and then estimate.awk) is unusable
+    sched_suite "1 2 4 8"
+    hist_add "$W" alpha nodeA 1 "M=1;T=1:2" "M=2;T=1:4" "M=3;T=1:6" "M=4;T=1:8" "M=5;T=1:10" "M=6;T=1:12"
+    echo 'smokeCases 0;' >> "$W/system/paramDict"
+    local e="$T_ROOT/engine"
+    mkdir -p "$e"
+    cp -a "$(dirname "$ENGINE")/allParametric" "$(dirname "$ENGINE")/core" "$e/"
+    echo 'this is { not awk' > "$e/core/plan.awk"
+    OUT=$("$e/allParametric" "$W" -d -y 2>&1 </dev/null); RC=$?
+    assert_rc 0 "$RC" "the run finishes"
+    assert_contains "$OUT" "could not plan" "and says what happened"
+    assert_eq "4" "$(count_archives "$W" alpha)" "all cases ran in queue order"
+    echo 'this is { not awk' > "$e/core/estimate.awk"
+    OUT=$("$e/allParametric" "$W" -d -y 2>&1 </dev/null); RC=$?
+    assert_rc 0 "$RC" "with a broken estimator too"
+    assert_contains "$OUT" "first come, first served" "plain order"
+    assert_eq "4" "$(count_archives "$W" alpha)" "all cases ran"
+}
+
+test_slow_one_failed_launch_does_not_take_the_node_out() {
+    # a single hiccup on the way to a node: the launch is repeated, the node stays
+    sched_suite "1 2 4"
+    echo 'smokeCases 0;' >> "$W/system/paramDict"
+    echo 1 > "$T_ROOT/failcount"
+    export FAKE_SSH_FAIL_COUNT_FILE="$T_ROOT/failcount" FAKE_SSH_FAIL_PATTERN="cp -a"
+    eng -d -y
+    unset FAKE_SSH_FAIL_COUNT_FILE FAKE_SSH_FAIL_PATTERN
+    assert_rc 0 "$RC" "the run finishes"
+    assert_contains "$OUT" "did not work (attempt 1 of 3); trying again" "the user sees the repeat"
+    assert_not_contains "$OUT" "failed to accept" "the node was not given up"
+    assert_eq "3" "$(count_archives "$W" alpha)" "all cases ran"
+}
+
+test_slow_a_node_that_keeps_failing_is_given_up_after_three_tries() {
+    sched_suite "1 2 4"
+    echo 'smokeCases 0;' >> "$W/system/paramDict"
+    printf 'nodeA ssh 1 2 %s/A\n' "$REMOTE_ROOT" > "$W/system/nodes.conf"
+    echo 99 > "$T_ROOT/failcount"
+    export FAKE_SSH_FAIL_COUNT_FILE="$T_ROOT/failcount" FAKE_SSH_FAIL_PATTERN="cp -a"
+    eng -d -y
+    unset FAKE_SSH_FAIL_COUNT_FILE FAKE_SSH_FAIL_PATTERN
+    assert_rc 1 "$RC" "nothing can run"
+    assert_contains "$OUT" "attempt 2 of 3" "tried three times"
+    assert_contains "$OUT" "Node nodeA failed to accept" "then the node is given up"
+}
+
+test_slow_random_scenarios_end_correctly() {
+    # whole random suites (tags, ranks, nodes, history, smoke, failures, resume);
+    # tests/bin/soak_sched.sh runs many more of them by hand
+    local out
+    out=$(bash "$TESTS_DIR/bin/soak_sched.sh" 4 5 2>&1 | tail -3)
+    assert_match "$out" "SOAK OK \(4 scenarios, seed 5\)" "four random scenarios: $(printf '%s' "$out" | tail -1)"
+}

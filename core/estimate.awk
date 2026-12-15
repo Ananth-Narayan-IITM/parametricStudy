@@ -435,6 +435,7 @@ END {
             if (work > 0) {
                 r = (t in rho && rho[t] > 0) ? rho[t] : 1
                 ref = work * r / (qRanks[q] > 0 ? qRanks[q] : 1)
+                if (ref < 0.001) ref = 0.001
                 if (used >= 10 && err < 0.25) conf = "high"
                 else if (err < 0.6) conf = "medium"
                 else conf = "low"

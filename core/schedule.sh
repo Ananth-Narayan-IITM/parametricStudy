@@ -623,7 +623,12 @@ sched_pick_next() {
     fi
 
     if [ "$SCHED_PLAN_DIRTY" -eq 1 ] || [ $(( $(date +%s) - SCHED_PLAN_AT )) -ge 20 ]; then
-        sched_run_plan "$pendName" || return 1
+        if ! sched_run_plan "$pendName"; then
+            # never let the planner stop a study: carry on in queue order
+            ui_warn "The scheduler could not plan (awk failed); the rest runs in queue order"
+            SCHED_ACTIVE=0
+            return 1
+        fi
     fi
 
     elapsedMs=$(( $(sched_now_ms) - SCHED_PLAN_T0_MS ))
@@ -684,7 +689,7 @@ sched_fail_pending() {
     for ((i=0;i<${#SUITE_Q_TAG[@]};i++)); do
         [ "${PEND[$i]:-0}" -eq 1 ] || continue
         PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/${SUITE_Q_TAG[$i]}/parametricStatus" \
-            status_set "${SUITE_Q_CASE[$i]}" FAILED "$(date +%s)" "$(date +%s)" 0 1 "$reason" "-"
+            status_set "${SUITE_Q_CASE[$i]}" FAILED "$(date +%s)" "$(date +%s)" 0 125 "$reason" "-"
         SUITE_CASE_NODE["${SUITE_Q_TAG[$i]}|${SUITE_Q_CASE[$i]}"]="-"
         PEND[$i]=0
     done
@@ -754,7 +759,7 @@ sched_report() {
     SCHED_RESULT_TEXT=""
     while IFS=$'\t' read -r a b c; do
         case "$a" in
-            WALL) ui_kv "Wall time" "$(sched_fmt "$b")"; SCHED_RESULT_TEXT+="Wall time: $(sched_fmt "$b")"$'\n' ;;
+            WALL) ui_kv "Cases ran for" "$(sched_fmt "$b")  (first start to last end)"; SCHED_RESULT_TEXT+="Cases ran for: $(sched_fmt "$b") (first start to last end)"$'\n' ;;
             ACC)  ui_kv "Estimate error" "median $c% over $b case(s)"; SCHED_RESULT_TEXT+="Estimate error: median $c% over $b case(s)"$'\n' ;;
             *)    printf '%s\n' "$a"
                   case "$a" in *"all nodes"*) SCHED_RESULT_TEXT+="Node utilization (all nodes): ${a##* }"$'\n' ;; esac ;;

@@ -142,6 +142,7 @@ rc_description() {
         0)   printf 'success' ;;
         1)   printf 'command or solver reported failure' ;;
         2)   printf 'shell usage error or missing input' ;;
+        125) printf 'not started' ;;
         126) printf 'command found but not executable' ;;
         127) printf 'command not found (module/PATH issue)' ;;
         130) printf 'interrupted by Ctrl-C' ;;
