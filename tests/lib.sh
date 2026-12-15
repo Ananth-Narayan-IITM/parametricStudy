@@ -86,6 +86,11 @@ assert_rc() {
     if [ "$1" -eq "$2" ]; then t_ok "$3"; else t_fail "$3 (expected exit $1, got $2)"; fi
 }
 
+# like assert_rc, but shows the end of $OUT when it fails
+assert_rc_out() {
+    if [ "$1" -eq "$2" ]; then t_ok "$3"; else t_fail "$3 (expected exit $1, got $2)" "$(printf '%s' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | tail -n 40)"; fi
+}
+
 assert_file_contains() {
     if [ -f "$1" ] && grep -qF -- "$2" "$1"; then
         t_ok "${3:-$1 contains '$2'}"

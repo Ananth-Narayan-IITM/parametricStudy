@@ -526,6 +526,11 @@ run_case() {
         if [ -f "$workDir/runFailure" ]; then
             reason=$(cat "$workDir/runFailure")
         fi
+        # taken away with --stop-node --terminate: the note says who and why
+        if [ -f "${PARAMETRIC_STATUS_DIR:-parametricStatus}/${caseName}.nodestop" ]; then
+            reason=$(head -n1 "${PARAMETRIC_STATUS_DIR:-parametricStatus}/${caseName}.nodestop")
+            rm -f "${PARAMETRIC_STATUS_DIR:-parametricStatus}/${caseName}.nodestop"
+        fi
         [ -z "$reason" ] && reason="unknown failure (exit $rc)"
         mark_case_finished "$caseName" "$rc" "$reason"
         ui_error "[FAIL] $caseName (workspace kept: $workDir)"

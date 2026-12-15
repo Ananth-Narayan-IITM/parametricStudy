@@ -40,6 +40,9 @@ DELETE_CASES=()
 DELETE_TAGS=()
 RENUMBER_TAGS=()
 TERMINATE_CASES=()
+STOP_NODES=()
+START_NODES=()
+STOP_TERMINATE=0
 TERMINATE_REASON=""
 RENUMBER_START=""
 HISTORY_COUNT=""
@@ -94,6 +97,12 @@ Tags and numbering
   -S, --start N           First number for --renumber-tags (default 1)
   -M, --merge-tags        Copy tag results into the main result tree
 
+Taking a node away from a RUNNING suite (somebody else needs it; the next run uses nodes.conf)
+      --stop-node N...    No new case goes to these nodes; running cases there finish; asks for a comment
+                          that is written to the history (-W gives it); the scheduler plans without them
+      --terminate         With --stop-node: stop the cases running there at once; they become FAILED
+      --start-node N...   Give the nodes back; the scheduler plans with them again
+
 Scheduling (cases are placed by what earlier runs took; see README)
   -P, --plan              Show which case would run where and when; starts nothing
   -C, --calibrate         Run the same case on every node and rank their speed (off unless asked)
@@ -147,6 +156,9 @@ Examples
   allParametric -t coarse --unlist -y             ... and remove it from tagCases
   allParametric --renumber-tags fine -S 1 -y      renumber one tag from 1
   allParametric -x -y                             clean everything
+  allParametric --stop-node n3 -W "needed"        nobody new on n3 for the running suite
+  allParametric --stop-node n3 --terminate        ... and stop its cases now (FAILED)
+  allParametric --start-node n3                   give n3 back
   allParametric -P                                plan: which case runs where, estimated end
   allParametric -C                                measure the speed of every node
 
@@ -360,9 +372,21 @@ parse_args() {
                     i=$((i + 1))
                 fi
                 ;;
-            --terminate|-X)
+            --terminate)
+                # a command by itself (-X), or the modifier of --stop-node: decided in validate_args
+                seen_opt terminate-long; curList=TERMINATE_CASES
+                ;;
+            -X)
                 set_command terminate "$arg" || return 1
                 seen_opt terminate; curList=TERMINATE_CASES
+                ;;
+            --stop-node)
+                set_command stop-node "$arg" || return 1
+                seen_opt stop-node; curList=STOP_NODES
+                ;;
+            --start-node)
+                set_command start-node "$arg" || return 1
+                seen_opt start-node; curList=START_NODES
                 ;;
             --reason|-W)
                 takeValue || return 1
@@ -477,6 +501,8 @@ positional() {
         TERMINATE_CASES) TERMINATE_CASES+=("$word") ;;
         TAG_FILTER)     TAG_FILTER+=("$word") ;;
         FORGET_TAGS)    FORGET_TAGS+=("$word") ;;
+        STOP_NODES)     STOP_NODES+=("$word") ;;
+        START_NODES)    START_NODES+=("$word") ;;
         *)
             if [ -n "$CASE_DIR" ]; then
                 if [ "$COMMAND" == "rerun-unfinished" ]; then
@@ -498,7 +524,28 @@ positional() {
 
 # Reject combinations that cannot do what the user probably expects.
 validate_args() {
-    local cmd=$COMMAND shown=${COMMAND_OPT:---run}
+    local cmd shown
+
+    # --terminate alone is the command -X; next to --stop-node it is a modifier
+    if has_opt terminate-long; then
+        if [ "$COMMAND" == "stop-node" ]; then
+            if [ ${#TERMINATE_CASES[@]} -gt 0 ]; then
+                die "--terminate next to --stop-node takes no case names (got '${TERMINATE_CASES[*]}')"
+                return 1
+            fi
+            STOP_TERMINATE=1
+        elif [ "$COMMAND" == "terminate" ]; then
+            :
+        elif [ -z "$COMMAND_OPT" ]; then
+            COMMAND=terminate; COMMAND_OPT=--terminate
+            seen_opt terminate
+        else
+            die "Cannot combine --terminate with $COMMAND_OPT (it works with --stop-node, or alone like -X)"
+            return 1
+        fi
+    fi
+    cmd=$COMMAND
+    shown=${COMMAND_OPT:---run}
 
 
     # Run modes only make sense for a run.
@@ -524,6 +571,18 @@ validate_args() {
         terminate)
             if [ ${#TERMINATE_CASES[@]} -eq 0 ]; then
                 die "$COMMAND_OPT needs at least one running case (e.g. -X c12 -W \"not converging\")"
+                return 1
+            fi
+            ;;
+        stop-node)
+            if [ ${#STOP_NODES[@]} -eq 0 ]; then
+                die "--stop-node needs at least one node name (see system/nodes.conf)"
+                return 1
+            fi
+            ;;
+        start-node)
+            if [ ${#START_NODES[@]} -eq 0 ]; then
+                die "--start-node needs at least one node name"
                 return 1
             fi
             ;;
@@ -565,9 +624,11 @@ validate_args() {
         RENUMBER_START=$((10#$RENUMBER_START))
     fi
 
-    if has_opt reason && [ "$cmd" != "terminate" ]; then
-        die "--reason only applies to --terminate (-X)"
-        return 1
+    if has_opt reason; then
+        case "$cmd" in
+            terminate|stop-node|start-node) ;;
+            *) die "--reason only applies to --terminate (-X), --stop-node and --start-node"; return 1 ;;
+        esac
     fi
 
     if has_opt unlist || has_opt purge; then
@@ -604,7 +665,7 @@ validate_args() {
 
     if [ "$DRY_RUN" -eq 1 ]; then
         case "$cmd" in
-            delete-cases|delete-tags|renumber-tags|rerun|rerun-unfinished|clean|terminate|calibrate|forget-timings) ;;
+            delete-cases|delete-tags|renumber-tags|rerun|rerun-unfinished|clean|terminate|calibrate|forget-timings|stop-node|start-node) ;;
             *) die "--dry-run does not apply to $shown"; return 1 ;;
         esac
     fi
@@ -731,7 +792,7 @@ fi
 
 # Test hook: report how the command line was understood and stop.
 if [ -n "${PARAMETRIC_PARSE_ONLY:-}" ]; then
-    echo "PARSE_OK command=$COMMAND mode=${MODE:-none} tags=${TAG_FILTER[*]:-} delete-tags=${DELETE_TAGS[*]:-} cases=${RERUN_CASES[*]:-}${DELETE_CASES[*]:-} start=$RENUMBER_START dry=$DRY_RUN yes=$CLEAN_YES unlist=$UNLIST_TAGS purge=$REMOVE_TAG_DIRS schedule=$SCHEDULE_OPT calibrate-case=$CALIBRATE_CASE forget=${FORGET_TAGS[*]:-}"
+    echo "PARSE_OK command=$COMMAND mode=${MODE:-none} tags=${TAG_FILTER[*]:-} delete-tags=${DELETE_TAGS[*]:-} cases=${RERUN_CASES[*]:-}${DELETE_CASES[*]:-} start=$RENUMBER_START dry=$DRY_RUN yes=$CLEAN_YES unlist=$UNLIST_TAGS purge=$REMOVE_TAG_DIRS schedule=$SCHEDULE_OPT calibrate-case=$CALIBRATE_CASE forget=${FORGET_TAGS[*]:-} stop-node=${STOP_NODES[*]:-} start-node=${START_NODES[*]:-} stop-terminate=$STOP_TERMINATE"
     exit 0
 fi
 
@@ -836,6 +897,7 @@ source "$PARAMETRIC_CORE_DIR/distributed.sh"
 source "$PARAMETRIC_CORE_DIR/timings.sh"
 source "$PARAMETRIC_CORE_DIR/schedule.sh"
 source "$PARAMETRIC_CORE_DIR/schedcmd.sh"
+source "$PARAMETRIC_CORE_DIR/nodestop.sh"
 
 handle_failed_run() {
 
@@ -944,7 +1006,7 @@ if [ "$COMMAND" == "suite-status" ]; then
 fi
 
 case "$COMMAND" in
-    plan|calibrate|show-timings|forget-timings)
+    plan|calibrate|show-timings|forget-timings|stop-node|start-node)
         if [ "$TAGGED_SUITE" -eq 0 ]; then
             ui_error "${COMMAND_OPT:-$COMMAND} needs a tagged suite (tag true; in system/paramDict)"
             exit 1
@@ -953,6 +1015,14 @@ case "$COMMAND" in
 esac
 if [ "$COMMAND" == "plan" ]; then
     sched_plan_command
+    exit $?
+fi
+if [ "$COMMAND" == "stop-node" ]; then
+    nodestop_stop_command
+    exit $?
+fi
+if [ "$COMMAND" == "start-node" ]; then
+    nodestop_start_command
     exit $?
 fi
 if [ "$COMMAND" == "calibrate" ]; then

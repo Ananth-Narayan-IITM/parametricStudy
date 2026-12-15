@@ -49,7 +49,7 @@ _allParametric() {
         -t --delete-tags -D --delete-cases -X --terminate -W --reason -R --rerun -c --case
         --renumber-tags -S --start --unlist --purge
         -M --merge-tags -T --tag
-        -P --plan -C --calibrate --calibrate-case --schedule --show-timings --forget-timings
+        --stop-node --start-node -P --plan -C --calibrate --calibrate-case --schedule --show-timings --forget-timings
         -n --dry-run -y --yes
         -k --check -e --export -H --history -V --version -h --help --completion"
 
@@ -80,6 +80,10 @@ _allParametric() {
             ;;
         -c|--case|-R|--rerun|-D|--delete-cases|-X|--terminate)
             COMPREPLY=($(compgen -W "$(_allParametric_cases "$dir")" -- "$cur"))
+            ;;
+        --stop-node|--start-node)
+            COMPREPLY=($(compgen -W "$(awk '{ sub(/#.*/, ""); if ($1 != "") print $1 }' "$dir/system/nodes.conf" 2>/dev/null)" -- "$cur"))
+            return 0
             ;;
         --schedule)
             COMPREPLY=($(compgen -W "auto fifo longestFirst shortestFirst" -- "$cur"))

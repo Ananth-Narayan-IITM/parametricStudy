@@ -447,6 +447,7 @@ sched_write_plan_input() {
                 safe=$SCHED_CAP
                 cores=${DIST_NODE_CORES[$node]:-$safe}
                 online=${DIST_NODE_ONLINE[$node]:-0}
+                [ "${DIST_NODE_STOPPED[$node]:-0}" -eq 1 ] && online=0
             else
                 safe=${SUITE_LOCAL_SAFE_RANKS:-${SUITE_AVAILABLE_CORES:-1}}
                 cores=${SUITE_AVAILABLE_CORES:-$safe}

@@ -575,10 +575,10 @@ test_node_speeds_learned_multiplier_is_bounded_on_a_calibrated_node() {
 test_forget_timings() {
     new_suite ok
     eng --forget-timings alpha -n
-    assert_rc 0 "$RC" "dry run"
+    assert_rc_out 0 "$RC" "dry run"
     assert_contains "$OUT" "Observations" "shows what would go"
     eng --forget-timings alpha -y
-    assert_rc 0 "$RC" "forget one tag"
+    assert_rc_out 0 "$RC" "forget one tag"
     assert_eq "0" "$(awk -F, 'NR > 1 && $2 == "alpha" { c++ } END { print c + 0 }' "$W/paramTimings/observations.csv")" "alpha rows are gone"
     assert_eq "8" "$(awk -F, 'NR > 1 { c++ } END { print c + 0 }' "$W/paramTimings/observations.csv")" "the other tags stay"
     assert_contains "$(history_top)" "Timing history forgotten" "recorded in the history"
@@ -588,13 +588,13 @@ test_forget_timings() {
     assert_eq "1" "$(awk -F, 'NR > 1 { c++ } END { print c + 0 }' "$W/paramTimings/observations.csv")" "old tables are not imported again: only the new rerun is recorded"
     eng --forget-timings -y
     eng --forget-timings -y
-    assert_rc 0 "$RC" "nothing to forget is not an error"
+    assert_rc_out 0 "$RC" "nothing to forget is not an error"
 }
 
 test_forget_timings_needs_confirmation() {
     new_suite ok
     eng --forget-timings
-    assert_rc 1 "$RC" "without a terminal and without -y nothing is deleted"
+    assert_rc_out 1 "$RC" "without a terminal and without -y nothing is deleted"
     assert_exists "$W/paramTimings/observations.csv" "the history is still there"
 }
 
@@ -649,7 +649,7 @@ test_cli_completion_knows_the_new_options() {
 test_plan_without_history_is_first_come_first_served() {
     sched_suite "1 2 4 8"
     eng -P
-    assert_rc 0 "$RC" "--plan works without any history"
+    assert_rc_out 0 "$RC" "--plan works without any history"
     assert_contains "$OUT" "first come, first served" "says what will happen"
     assert_contains "$OUT" "Parameters" "lists the cases"
     assert_missing "$W/parametricStudy" "nothing was started"
@@ -660,7 +660,7 @@ test_plan_with_history_orders_and_places_the_cases() {
     sched_suite "1 2 4 8"
     hist_add "$W" alpha nodeA 1 "M=1;T=1:10" "M=2;T=1:20" "M=3;T=1:30" "M=4;T=1:40" "M=5;T=1:50" "M=6;T=1:60"
     eng -P
-    assert_rc 0 "$RC" "plan"
+    assert_rc_out 0 "$RC" "plan"
     assert_contains "$OUT" "longest estimated case first" "mode named"
     assert_contains "$OUT" "smoke test" "smoke cases marked"
     # c4 is M=8: the longest, third in order after the two smoke cases
@@ -691,7 +691,7 @@ test_plan_respects_tagnodes_conf() {
     echo 'tagAffinityFallback false;' >> "$W/system/paramDict"
     echo 'smokeCases 0;' >> "$W/system/paramDict"
     eng -P
-    assert_rc 0 "$RC" "plan with a strict tag/node rule"
+    assert_rc_out 0 "$RC" "plan with a strict tag/node rule"
     local nodes
     nodes=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$2 == "alpha" && $3 ~ /^c[0-9]+$/ { print $7 }' | sort -u | tr '\n' ' ')
     assert_eq "nodeB " "$nodes" "every case stays on the node of its tag"
@@ -707,7 +707,7 @@ test_plan_creates_no_folders_on_the_nodes() {
     hist_add "$W" alpha nodeA 1 "M=1;T=1:10" "M=2;T=1:20" "M=3;T=1:30" "M=4;T=1:40" "M=5;T=1:50" "M=6;T=1:60"
     rm -rf "$REMOTE_ROOT"
     eng -P
-    assert_rc 0 "$RC" "plan"
+    assert_rc_out 0 "$RC" "plan"
     assert_missing "$REMOTE_ROOT/A" "no temp root was created on nodeA"
     assert_missing "$REMOTE_ROOT/B" "nor on nodeB"
     assert_missing "$W/parametricSuite/jobs" "nor the local job folder"
@@ -717,7 +717,7 @@ test_plan_tag_filter() {
     new_suite ok
     sed -i 's/^tagCases .*/tagCases (alpha beta);/' "$W/system/paramDict"
     eng -P -T alpha
-    assert_rc 0 "$RC" "plan for one tag"
+    assert_rc_out 0 "$RC" "plan for one tag"
     assert_contains "$OUT" "Cases                4" "only the four cases of alpha"
 }
 
@@ -730,7 +730,7 @@ test_plan_does_not_need_the_lock_and_changes_nothing() {
     local holder=$!
     sleep 1
     eng -P
-    assert_rc 0 "$RC" "plan works while the suite is locked"
+    assert_rc_out 0 "$RC" "plan works while the suite is locked"
     wait "$holder" 2>/dev/null
     assert_missing "$W/parametricSuite/queue.csv" "the queue file of a run is not written"
     assert_missing "$W/tags/alpha/paramDatabase" "no database appears"
@@ -740,14 +740,14 @@ test_plan_without_a_tagged_suite_is_refused() {
     new_suite empty
     sed -i 's/^tag .*/tag false;/' "$W/system/paramDict"
     eng -P
-    assert_rc 1 "$RC" "single studies have no plan"
+    assert_rc_out 1 "$RC" "single studies have no plan"
     assert_contains "$OUT" "needs a tagged suite" "clear message"
 }
 
 test_show_timings_without_history() {
     new_suite empty
     eng --show-timings
-    assert_rc 0 "$RC" "works"
+    assert_rc_out 0 "$RC" "works"
     assert_contains "$OUT" "No timings recorded yet" "says so"
 }
 
@@ -757,7 +757,7 @@ test_show_timings_lists_tags_and_nodes() {
     hist_add "$W" beta nodeA 1 "M=1;T=1:10" "M=2;T=1:20"
     printf 'nodeB 0.5\n' > "$W/system/nodeSpeed.conf"
     eng --show-timings
-    assert_rc 0 "$RC" "show-timings"
+    assert_rc_out 0 "$RC" "show-timings"
     assert_match "$OUT" "alpha +6 .*ready" "alpha has enough history"
     assert_match "$OUT" "beta +2 .*needs 3 more" "beta needs 3 more finished cases"
     assert_match "$OUT" "nodeB +0.5000 +you" "your ranking is shown with its source"
@@ -769,7 +769,7 @@ test_check_reports_scheduling() {
     printf 'nodeA 0\nnodeB abc\nnodeX 1.0\nnodeA 1 2\n' > "$W/system/nodeSpeed.conf"
     echo 'smokeCases -1;' >> "$W/system/paramDict"
     eng -k
-    assert_rc 1 "$RC" "bad lines are errors"
+    assert_rc_out 1 "$RC" "bad lines are errors"
     assert_contains "$OUT" "smokeCases must be" "bad smokeCases"
     assert_contains "$OUT" "bad line 'nodeA 0'" "a speed of 0"
     assert_contains "$OUT" "bad line 'nodeB abc'" "a word instead of a number"
@@ -801,7 +801,7 @@ test_unknown_scheduling_key_is_suggested() {
 test_slow_cold_start_is_first_come_first_served() {
     sched_suite "1 2 4"
     eng -d -y
-    assert_rc 0 "$RC" "a run without history works"
+    assert_rc_out 0 "$RC" "a run without history works"
     assert_eq "c1 c2 c3" "$(launch_order "$OUT")" "cases start in queue order"
     assert_contains "$OUT" "first come, first served" "the user is told why"
     assert_not_contains "$OUT" "Smoke test" "no smoke test without history"
@@ -813,7 +813,7 @@ test_slow_history_changes_the_order_and_is_reported() {
     sched_suite "1 2 4 8 3 6"
     hist_add "$W" alpha nodeA 1 "M=1;T=1:2" "M=2;T=1:4" "M=3;T=1:6" "M=4;T=1:8" "M=5;T=1:10" "M=6;T=1:12" "M=7;T=1:14" "M=8;T=1:16"
     eng -d -y
-    assert_rc 0 "$RC" "run"
+    assert_rc_out 0 "$RC" "run"
     local order
     order=$(launch_order "$OUT")
     assert_match "$order" "^c1 c2 c4 " "the two cheapest first, then the longest (M=8)"
@@ -832,7 +832,7 @@ test_slow_schedule_fifo_restores_the_plain_order() {
     sched_suite "1 2 4 8 3 6"
     hist_add "$W" alpha nodeA 1 "M=1;T=1:2" "M=2;T=1:4" "M=3;T=1:6" "M=4;T=1:8" "M=5;T=1:10" "M=6;T=1:12"
     eng -d -y --schedule fifo
-    assert_rc 0 "$RC" "run"
+    assert_rc_out 0 "$RC" "run"
     assert_eq "c1 c2 c3 c4 c5 c6" "$(launch_order "$OUT")" "queue order, whatever the history says"
     assert_not_contains "$OUT" "Smoke test" "no smoke test"
     assert_not_contains "$OUT" "Scheduling" "no scheduling section"
@@ -849,7 +849,7 @@ test_slow_shortest_first() {
     hist_add "$W" alpha nodeA 1 "M=1;T=1:2" "M=2;T=1:4" "M=3;T=1:6" "M=4;T=1:8" "M=5;T=1:10" "M=6;T=1:12" "M=7;T=1:14" "M=8;T=1:16"
     echo 'smokeCases 0;' >> "$W/system/paramDict"
     eng -d -y --schedule shortestFirst
-    assert_rc 0 "$RC" "run"
+    assert_rc_out 0 "$RC" "run"
     assert_match "$(launch_order "$OUT")" "^c2 c4 c6 " "M=1, 2, 3 start first"
 }
 
@@ -860,7 +860,7 @@ test_slow_the_others_wait_for_the_first_good_smoke_case_only() {
     sed -i 's/^s=\$(( M \* 1 ))/s=$(( M * 1 )); [ "$M" == 2 ] \&\& s=6/' "$W/tags/alpha/Allrun"
     hist_add "$W" alpha nodeA 1 "M=1;T=1:2" "M=2;T=1:4" "M=3;T=1:6" "M=4;T=1:8" "M=5;T=1:10" "M=6;T=1:12"
     eng -d -y
-    assert_rc 0 "$RC" "run"
+    assert_rc_out 0 "$RC" "run"
     local clean before after
     clean=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g')
     before=$(printf '%s\n' "$clean" | awk '/Completed alpha\/c1/ { exit } /Launching alpha\/c[34]/ { n++ } END { print n + 0 }')
@@ -877,7 +877,7 @@ test_slow_smoke_failure_stops_everything_else() {
     hist_add "$W" alpha nodeA 1 "M=99;T=1:1" "M=98;T=1:2" "M=3;T=1:30" "M=4;T=1:40" "M=5;T=1:50" "M=6;T=1:60" "M=8;T=1:80"
     sed -i 's/\[ "\$M" == "99" \]/[ "$M" == "99" ] || [ "$M" == "98" ]/' "$W/tags/alpha/Allrun"
     eng -d -y
-    assert_rc 1 "$RC" "the run fails"
+    assert_rc_out 1 "$RC" "the run fails"
     assert_contains "$OUT" "Smoke test failed" "the reason is stated first"
     assert_contains "$OUT" "allParametric -r" "and what to do"
     assert_eq "c1 c2" "$(launch_order "$OUT")" "only the two smoke cases were started"
@@ -924,7 +924,7 @@ test_slow_node_speed_decides_the_node() {
     printf 'nodeA 1.0\nnodeB 0.1\n' > "$W/system/nodeSpeed.conf"
     echo 'smokeCases 0;' >> "$W/system/paramDict"
     eng -d -y
-    assert_rc 0 "$RC" "run"
+    assert_rc_out 0 "$RC" "run"
     local m6nodes
     m6nodes=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'Launching alpha/c[12] ' | grep -o 'on node[AB]' | sort -u | tr '\n' ' ')
     assert_eq "on nodeA " "$m6nodes" "both long cases (M=6 and M=5) ran on the fast node"
@@ -935,7 +935,7 @@ test_slow_smoke_cases_use_different_nodes_even_when_one_has_room() {
     printf 'nodeA ssh 1 8 %s/A\nnodeB ssh 2 8 %s/B\n' "$REMOTE_ROOT" "$REMOTE_ROOT" > "$W/system/nodes.conf"
     hist_add "$W" alpha nodeA 1 "M=1;T=1:2" "M=2;T=1:4" "M=3;T=1:6" "M=4;T=1:8" "M=5;T=1:10" "M=6;T=1:12"
     eng -d -y
-    assert_rc 0 "$RC" "run"
+    assert_rc_out 0 "$RC" "run"
     assert_match "$OUT" "Launching alpha/c1 on nodeA" "the cheapest case goes to the first node"
     assert_match "$OUT" "Launching alpha/c2 on nodeB" "the second smoke case does not join it although nodeA has room"
 }
@@ -950,7 +950,7 @@ test_slow_resume_uses_the_same_scheduler() {
     sed -i 's/^state=.*/state=FAILED/' "$W/tags/alpha/parametricStatus/c2.status" "$W/tags/alpha/parametricStatus/c4.status"
     rm -rf "$W/tags/alpha/parametricStudy/c2" "$W/tags/alpha/parametricStudy/c4"
     eng -r -y
-    assert_rc 0 "$RC" "resume"
+    assert_rc_out 0 "$RC" "resume"
     assert_eq "c4 c2" "$(launch_order "$OUT")" "the longer of the two reruns starts first"
 }
 
@@ -960,7 +960,7 @@ test_slow_strict_tag_node_rule_holds_in_a_live_run() {
     printf 'nodeB\n' > "$W/system/tagNodes.conf"
     printf 'tagNodesFile system/tagNodes.conf;\ntagAffinityFallback false;\nsmokeCases 0;\n' >> "$W/system/paramDict"
     eng -d -y
-    assert_rc 0 "$RC" "run"
+    assert_rc_out 0 "$RC" "run"
     assert_not_contains "$OUT" "on nodeA" "nothing ran on the node the tag may not use"
     assert_eq "4" "$(count_archives "$W" alpha)" "all cases ran on nodeB"
 }
@@ -981,7 +981,7 @@ test_slow_local_scheduler_orders_too() {
     hist_add "$W" alpha local 1 "M=1;T=1:2" "M=2;T=1:4" "M=3;T=1:6" "M=4;T=1:8" "M=5;T=1:10" "M=6;T=1:12"
     echo 'smokeCases 0;' >> "$W/system/paramDict"
     eng -d -y
-    assert_rc 0 "$RC" "run on one machine"
+    assert_rc_out 0 "$RC" "run on one machine"
     assert_eq "c4 c3 c2 c1" "$(launch_order "$OUT")" "longest first on a single machine too"
     assert_contains "$OUT" "Scheduling result" "result table"
 }
@@ -995,7 +995,7 @@ test_slow_local_scheduler_mixed_rank_tags_do_not_stall() {
     export FAKE_SLEEP=1
     eng -d -y
     unset FAKE_SLEEP
-    assert_rc 0 "$RC" "every case ran"
+    assert_rc_out 0 "$RC" "every case ran"
     assert_not_contains "$OUT" "No local capacity" "no false capacity error"
     assert_eq "4" "$(count_archives "$W" alpha)" "alpha finished"
     assert_eq "4" "$(count_archives "$W" beta)" "beta finished"
@@ -1016,7 +1016,7 @@ mkdir -p 1; echo "M=$M" > 1/result
 EOT
     hist_add "$W" alpha local 1 "M=1;T=1:1" "M=2;T=1:2" "M=3;T=1:3" "M=4;T=1:4" "M=5;T=1:5" "M=6;T=1:6"
     eng -d -y
-    assert_rc 0 "$RC" "run on one machine with a smoke test"
+    assert_rc_out 0 "$RC" "run on one machine with a smoke test"
     assert_contains "$OUT" "Smoke test: starting alpha/c1, alpha/c2 first" "smoke test announced"
     assert_not_contains "$OUT" "No local capacity" "the cases waiting for the smoke test are not given up"
     assert_eq "5" "$(count_archives "$W" alpha)" "all five cases ran"
@@ -1041,7 +1041,7 @@ test_slow_failed_case_is_not_learned_from() {
 test_calibrate_needs_distributed() {
     new_suite empty
     eng -C
-    assert_rc 1 "$RC" "one machine: nothing to compare"
+    assert_rc_out 1 "$RC" "one machine: nothing to compare"
     assert_contains "$OUT" "runs on one machine" "clear message"
 }
 
@@ -1049,7 +1049,7 @@ test_calibrate_dry_run_changes_nothing() {
     sched_suite "3"
     hist_add "$W" alpha nodeA 1 "M=3;T=1:10"
     eng -C -n
-    assert_rc 0 "$RC" "dry run"
+    assert_rc_out 0 "$RC" "dry run"
     assert_contains "$OUT" "the cheapest finished case of tag alpha" "benchmark named"
     assert_contains "$OUT" "M=3 T=1" "with its values"
     assert_contains "$OUT" "nodeA nodeB" "and the nodes"
@@ -1059,7 +1059,7 @@ test_calibrate_dry_run_changes_nothing() {
 test_calibrate_unknown_case_is_refused() {
     sched_suite "3"
     eng -C --calibrate-case alpha/c77
-    assert_rc 1 "$RC" "a case that does not exist"
+    assert_rc_out 1 "$RC" "a case that does not exist"
     assert_contains "$OUT" "was not found in the case matrix" "message"
 }
 
@@ -1067,7 +1067,7 @@ test_slow_calibrate_ranks_the_nodes() {
     sched_suite "3" 4
     hist_add "$W" alpha nodeA 1 "M=3;T=1:10"
     eng -C
-    assert_rc 0 "$RC" "calibration runs"
+    assert_rc_out 0 "$RC" "calibration runs"
     assert_contains "$OUT" "Node ranking" "prints the ranking"
     assert_file_contains "$W/paramTimings/nodeSpeed.csv" "nodeA,1.0000" "the fastest node is 1.0"
     local sb
@@ -1091,7 +1091,7 @@ test_slow_calibrate_uses_a_named_case() {
     mkdir -p "$W/tags/alpha/paramDatabase"
     printf 'caseName,M,T\nc7,2,1\n' > "$W/tags/alpha/paramDatabase/caseMatrix.csv"
     eng -C --calibrate-case alpha/c7
-    assert_rc 0 "$RC" "calibration with a named case"
+    assert_rc_out 0 "$RC" "calibration with a named case"
     assert_contains "$OUT" "the case you named" "chosen as"
     assert_contains "$OUT" "M=2 T=1" "with the values of c7"
     assert_file_contains "$W/paramTimings/nodeSpeed.csv" "nodeA,1.0000" "ranked"
@@ -1103,10 +1103,10 @@ test_calibrate_case_from_the_merged_matrix() {
     mkdir -p "$W/paramDatabase"
     printf 'caseName,tag,M,T\nc7,alpha,2,1\nc8,beta,3,1\n' > "$W/paramDatabase/caseMatrix.csv"
     eng -C -n --calibrate-case alpha/c7
-    assert_rc 0 "$RC" "found in the merged matrix"
+    assert_rc_out 0 "$RC" "found in the merged matrix"
     assert_contains "$OUT" "M=2 T=1" "with the values of c7"
     eng -C -n --calibrate-case c7
-    assert_rc 0 "$RC" "a bare case name is found too"
+    assert_rc_out 0 "$RC" "a bare case name is found too"
 }
 
 test_calibrate_case_that_the_paramdict_no_longer_makes() {
@@ -1114,11 +1114,11 @@ test_calibrate_case_that_the_paramdict_no_longer_makes() {
     mkdir -p "$W/tags/alpha/paramDatabase"
     printf 'caseName,M,T\nc7,2,1\n' > "$W/tags/alpha/paramDatabase/caseMatrix.csv"
     eng -C --calibrate-case alpha/c7
-    assert_rc 1 "$RC" "refused"
+    assert_rc_out 1 "$RC" "refused"
     assert_contains "$OUT" "are not produced by the current paramDict" "says why"
     hist_add "$W" alpha nodeA 1 "M=9;T=1:10"
     eng -C -n
-    assert_rc 0 "$RC" "a stale cheapest case falls back to the first case"
+    assert_rc_out 0 "$RC" "a stale cheapest case falls back to the first case"
     assert_contains "$OUT" "is not in the current parameter lists" "with a warning"
     assert_contains "$OUT" "the first case of tag alpha" "and says what it uses"
 }
@@ -1156,14 +1156,14 @@ test_damaged_history_files_do_not_stop_anything() {
     printf 'kind,name,value\nrho,alpha,abc\nspeed,nodeA,-5\nbias,alpha,\nrho,alpha\n' > "$W/paramTimings/model.csv"
     printf 'node,speed\nnodeA,abc\nnodeB,0\n,\n' > "$W/paramTimings/nodeSpeed.csv"
     eng -P
-    assert_rc 0 "$RC" "--plan with damaged files"
+    assert_rc_out 0 "$RC" "--plan with damaged files"
     assert_contains "$OUT" "4 of 4 estimated" "the good rows are still used"
     assert_contains "$OUT" "nodeA 1.0000 (default)" "a damaged speed is ignored"
     eng --show-timings
-    assert_rc 0 "$RC" "--show-timings with damaged files"
+    assert_rc_out 0 "$RC" "--show-timings with damaged files"
     echo 'smokeCases 0;' >> "$W/system/paramDict"
     eng -d -y
-    assert_rc 0 "$RC" "a run with damaged files"
+    assert_rc_out 0 "$RC" "a run with damaged files"
     assert_eq "4" "$(count_archives "$W" alpha)" "all cases ran"
 }
 
@@ -1172,7 +1172,7 @@ test_node_speed_values_outside_the_range_are_ignored() {
     hist_add "$W" alpha nodeA 1 "M=1;T=1:10" "M=2;T=1:20" "M=3;T=1:30" "M=4;T=1:40" "M=5;T=1:50" "M=6;T=1:60"
     printf 'nodeA 1e400\nnodeB 0.0001\n' > "$W/system/nodeSpeed.conf"
     eng -P
-    assert_rc 0 "$RC" "plan"
+    assert_rc_out 0 "$RC" "plan"
     assert_contains "$OUT" "nodeA 1.0000 (default), nodeB 1.0000 (default)" "impossible factors are not used"
     eng -k
     assert_contains "$OUT" "bad line 'nodeA 1e400'" "-k names the first"
@@ -1214,11 +1214,11 @@ test_parameters_with_odd_values_are_recorded_and_estimated() {
     sed -i 's/^tagCases .*/tagCases (alpha);/' "$W/system/paramDict"
     sed -i "s/^M (.*/M (-1 0 2.5e-3 100);/; s/^T (.*/T (1);/" "$W/tags/alpha/system/paramDict"
     eng -d -y
-    assert_rc 0 "$RC" "run with odd values"
+    assert_rc_out 0 "$RC" "run with odd values"
     assert_match "$(cat "$W/paramTimings/observations.csv")" "M=-1;T=1" "negative value recorded"
     assert_match "$(cat "$W/paramTimings/observations.csv")" "M=0.0025;T=1" "a small value recorded (the engine writes 2.5e-3 as 0.0025)"
     eng -P
-    assert_rc 0 "$RC" "plan after odd values"
+    assert_rc_out 0 "$RC" "plan after odd values"
 }
 
 test_slow_a_broken_planner_never_stops_the_study() {
@@ -1231,12 +1231,12 @@ test_slow_a_broken_planner_never_stops_the_study() {
     cp -a "$(dirname "$ENGINE")/allParametric" "$(dirname "$ENGINE")/core" "$e/"
     echo 'this is { not awk' > "$e/core/plan.awk"
     OUT=$("$e/allParametric" "$W" -d -y 2>&1 </dev/null); RC=$?
-    assert_rc 0 "$RC" "the run finishes"
+    assert_rc_out 0 "$RC" "the run finishes"
     assert_contains "$OUT" "could not plan" "and says what happened"
     assert_eq "4" "$(count_archives "$W" alpha)" "all cases ran in queue order"
     echo 'this is { not awk' > "$e/core/estimate.awk"
     OUT=$("$e/allParametric" "$W" -d -y 2>&1 </dev/null); RC=$?
-    assert_rc 0 "$RC" "with a broken estimator too"
+    assert_rc_out 0 "$RC" "with a broken estimator too"
     assert_contains "$OUT" "first come, first served" "plain order"
     assert_eq "4" "$(count_archives "$W" alpha)" "all cases ran"
 }
@@ -1249,7 +1249,7 @@ test_slow_one_failed_launch_does_not_take_the_node_out() {
     export FAKE_SSH_FAIL_COUNT_FILE="$T_ROOT/failcount" FAKE_SSH_FAIL_PATTERN="cp -a"
     eng -d -y
     unset FAKE_SSH_FAIL_COUNT_FILE FAKE_SSH_FAIL_PATTERN
-    assert_rc 0 "$RC" "the run finishes"
+    assert_rc_out 0 "$RC" "the run finishes"
     assert_contains "$OUT" "did not work (attempt 1 of 3); trying again" "the user sees the repeat"
     assert_not_contains "$OUT" "failed to accept" "the node was not given up"
     assert_eq "3" "$(count_archives "$W" alpha)" "all cases ran"
@@ -1263,7 +1263,7 @@ test_slow_a_node_that_keeps_failing_is_given_up_after_three_tries() {
     export FAKE_SSH_FAIL_COUNT_FILE="$T_ROOT/failcount" FAKE_SSH_FAIL_PATTERN="cp -a"
     eng -d -y
     unset FAKE_SSH_FAIL_COUNT_FILE FAKE_SSH_FAIL_PATTERN
-    assert_rc 1 "$RC" "nothing can run"
+    assert_rc_out 1 "$RC" "nothing can run"
     assert_contains "$OUT" "attempt 2 of 3" "tried three times"
     assert_contains "$OUT" "Node nodeA failed to accept" "then the node is given up"
 }

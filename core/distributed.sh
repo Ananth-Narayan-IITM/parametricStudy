@@ -250,6 +250,8 @@ distributed_node_has_capacity() {
     local free cores safe active limit
 
     [ "${DIST_NODE_ONLINE[$node]:-0}" -eq 1 ] || return 1
+    # taken away by --stop-node: nothing new goes there
+    [ "${DIST_NODE_STOPPED[$node]:-0}" -eq 1 ] && return 1
 
     cores=${DIST_NODE_CORES[$node]:-0}
     [ "$cores" -ge "$processors" ] || return 1
@@ -1649,6 +1651,7 @@ distributed_run_queue() {
     done
 
     local useLegacy pick
+    nodestop_reset
     sched_begin
 
     if [ "${MODE:-}" == "--delete" ]; then
@@ -1686,6 +1689,7 @@ distributed_run_queue() {
 
         launchedAny=0
         completedAny=0
+        nodestop_refresh
 
         while [ "$activeTotal" -lt "$maxParallel" ] && [ "$pendingCount" -gt 0 ] && \
               [ "${SUITE_INTERRUPTED:-0}" -eq 0 ]; do
@@ -1864,6 +1868,15 @@ distributed_run_queue() {
                 break
             fi
 
+            if nodestop_all_stopped; then
+                local nowS
+                nowS=$(date +%s)
+                if [ $((nowS - ${DIST_LAST_STOPPED_MSG:-0})) -ge 60 ]; then
+                    DIST_LAST_STOPPED_MSG=$nowS
+                    ui_info "Every node is stopped; waiting for  allParametric --start-node <node>"
+                fi
+            fi
+
             # Only surface this when the suite itself has nothing running.
             # During normal saturation the [running n, queued m] counters are
             # enough; a stall with zero active cases means external load or a
@@ -1892,6 +1905,7 @@ distributed_run_queue() {
         return 130
     fi
 
+    nodestop_reset
     suite_report_finished_cases
 
     local t

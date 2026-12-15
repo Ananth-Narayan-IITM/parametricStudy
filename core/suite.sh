@@ -1541,6 +1541,8 @@ suite_on_exit() {
     if [ "${SUITE_INTERRUPTED:-0}" -eq 1 ]; then
         suite_cancel_active
     fi
+    # --stop-node only lasts for the run that was going on
+    rm -f "$SUITE_ROOT/stopped.nodes" 2>/dev/null
     suite_unlock
 }
 
@@ -3566,6 +3568,9 @@ suite_status() {
     highest=$(suite_highest_number "$SUITE_PREFIX")
     nextNumber=$((highest + 1))
     echo
+    if [ -s "$SUITE_ROOT/stopped.nodes" ]; then
+        ui_kv "Stopped nodes" "$(cut -f1 "$SUITE_ROOT/stopped.nodes" | tr '\n' ' ') (--stop-node; --start-node gives them back)"
+    fi
     ui_kv "Highest case" "${SUITE_PREFIX}${highest}"
     ui_kv "Next case" "${SUITE_PREFIX}${nextNumber}"
     ui_kv "Suite files" "$SUITE_ROOT"
@@ -5033,6 +5038,7 @@ suite_check_rename_targets() {
 # Stops everything, recovers partial files from the nodes, marks the cases
 # that were running as FAILED (interrupted), and records it in the history.
 suite_handle_interrupt() {
+    rm -f "$SUITE_ROOT/stopped.nodes" 2>/dev/null
     local context=$1
     local i tag caseName state node reason now start
     local -a interrupted=() notStarted=() finished=() recovered=()
