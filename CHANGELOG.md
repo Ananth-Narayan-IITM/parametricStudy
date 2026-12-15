@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-16 — Hardening after tests on a second real node (cavitation)
+
+- A failed launch on a node is repeated up to three times before the node is given
+  up (one ssh hiccup used to remove the node for the whole run).
+- Cases that were not started (smoke test failed, no capacity) are FAILED with exit
+  code 125, "not started".
+- Node speed values must be between 0.001 and 1000; anything else is ignored and
+  reported by `-k`.  An estimate is never printed as 0.000.
+- If the planner itself fails, the study continues in queue order with a warning.
+- The result table says "Cases ran for" (first start to last end) next to the suite
+  duration.
+- New tests: random inputs for the estimator and planner (mawk and gawk must agree),
+  damaged history files, unwritable history, a broken planner, failed launches, and
+  `tests/bin/soak_sched.sh` for random whole-suite scenarios.
+
 ## 2026-12-16 — Times in the suite plan and summary; -X uses the file ABORT
 
 - The suite plan and the resume plan show the **start time**; the summary shows start

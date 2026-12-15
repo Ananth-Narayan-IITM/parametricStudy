@@ -326,6 +326,14 @@ cases with their run tag, comment and note, and choose:
   with `-D`, or run from a terminal and decide).
 - The decisions are recorded in `parametricHistory.txt`.
 
+### A launch that fails once
+
+If starting a case on a node fails (a network hiccup), the launch is repeated up to
+three times, 2 s and 4 s apart, before the node is given up for the rest of the run.
+A case that was in fact started is never started twice.  Cases that were never
+started because of a failed smoke test or missing capacity are `FAILED` with exit
+code 125 ("not started"); `-r` runs them.
+
 ### Start, end and duration of a run
 
 The suite plan (and the resume plan) shows the **start time**; the suite summary
@@ -630,7 +638,7 @@ warning says so.  Ctrl-C stops the calibration and changes nothing.
 **Your own ranking always wins.**  `system/nodeSpeed.conf`:
 
 ```text
-# node    speed (1.0 = reference, bigger = faster)
+# node    speed (1.0 = reference, bigger = faster; 0.001 .. 1000)
 node4     1.00
 node5     0.55      # old CPU, shared with others
 ```
@@ -651,8 +659,9 @@ allParametric --forget-timings [tag ...]   # clear the history (asks for confirm
 `--plan` works while a run is going on.  During a planned run every launch line
 shows the estimate (`est 12m00s`, `~` = no history for that case), and the end of
 the run prints a table with the utilization of each node (busy rank-seconds / safe
-ranks x wall time) and the median estimate error.  The history entry of the run
-records the same.
+ranks x wall time) and the median estimate error and how long the cases ran (first start to last end; the
+suite duration also counts the preparation).  The history entry of the run records
+the same.
 
 | Key (main paramDict) | Default | Meaning |
 |---|---|---|
