@@ -50,7 +50,13 @@ sched_plan_command() {
     mkdir -p "$SUITE_ROOT/logs"
     SUITE_QUEUE_SUFFIX=plan
 
-    next=$(( $(suite_highest_number "$SUITE_PREFIX") + 1 ))
+    # a normal run backs up or deletes the old results first, so its numbers start at 1;
+    # only an appending run continues after the highest existing case
+    if [ "$MODE" == "--append" ]; then
+        next=$(( $(suite_highest_number "$SUITE_PREFIX") + 1 ))
+    else
+        next=1
+    fi
     for tag in "${SUITE_TAGS[@]}"; do
         rm -f "$SUITE_ROOT/queue.$tag.plan"
         if ! suite_generate_tag_cases "$tag" "$next" "$SUITE_ROOT/queue.$tag.plan" dry; then
@@ -173,7 +179,7 @@ sched_plan_command() {
         line+="${line:+, }$node ${util%%.*}%"
     done
     ui_kv "Predicted load" "$line"
-    ui_info "Case names are those an append run (-a) would create; a run with -d starts again at 1"
+    ui_info "Case names are those of a normal run: the old results are backed up first, so the numbering starts at 1"
     ui_info "~ = no history for that case yet (the average is used); the real run re-plans whenever a case ends"
     return $rc
 }

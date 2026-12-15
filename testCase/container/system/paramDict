@@ -48,6 +48,7 @@ logTimeZone         Asia/Kolkata;
 
 // DISTRIBUTED LOAD GUARD
 scheduling          auto;       // see testCase/openfoam/system/paramDict and README 5.1
+terminateWait       120;        // -X: seconds to wait for the solver to end after ABORT (see testCase/openfoam/system/paramDict)
 smokeCases          2;
 smokeWait           120;
 

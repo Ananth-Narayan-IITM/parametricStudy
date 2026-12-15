@@ -656,6 +656,17 @@ test_plan_without_history_is_first_come_first_served() {
     assert_missing "$W/tags/alpha/parametricStudy" "no results were created"
 }
 
+test_plan_numbers_cases_like_the_run_when_results_exist() {
+    # a normal run backs up the old results first, so it numbers from 1 again
+    sched_suite "1 2"
+    mkdir -p "$W/tags/alpha/parametricStudy/c7"
+    eng -P
+    assert_rc_out 0 "$RC" "plan with an earlier result present"
+    local order
+    order=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$2 == "alpha" && $3 ~ /^c[0-9]+$/ { printf "%s ", $3 }' | sed 's/ $//')
+    assert_eq "c1 c2" "$order" "numbered from 1, as the run will do"
+}
+
 test_plan_with_history_orders_and_places_the_cases() {
     sched_suite "1 2 4 8"
     hist_add "$W" alpha nodeA 1 "M=1;T=1:10" "M=2;T=1:20" "M=3;T=1:30" "M=4;T=1:40" "M=5;T=1:50" "M=6;T=1:60"
@@ -1272,6 +1283,7 @@ test_slow_random_scenarios_end_correctly() {
     # whole random suites (tags, ranks, nodes, history, smoke, failures, resume);
     # tests/bin/soak_sched.sh runs many more of them by hand
     local out
-    out=$(bash "$TESTS_DIR/bin/soak_sched.sh" 4 5 2>&1 | tail -3)
-    assert_match "$out" "SOAK OK \(4 scenarios, seed 5\)" "four random scenarios: $(printf '%s' "$out" | tail -1)"
+    out=$(bash "$TESTS_DIR/bin/soak_sched.sh" 4 5 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tail -25)
+    OUT=$out
+    if printf '%s' "$out" | grep -q "SOAK OK (4 scenarios, seed 5)"; then t_ok "four random scenarios"; else t_fail "four random scenarios" "$out"; fi
 }

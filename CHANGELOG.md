@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-16 — Real tests on taylor (host OpenFOAM and DAFoam container)
+
+- `--plan` numbered the cases after the existing results, but a normal run backs
+  them up first and numbers from 1; the plan now shows the names the run will use.
+- Verified with the real solvers (`ehdFoam_b2R4` on the host, `ehdFoam_b4R11` in the
+  DAFoam container) on this PC + taylor: first-come run, `--calibrate`, planned run
+  (smoke test, estimates), `-X` through ABORT, `--stop-node --terminate`,
+  `--start-node`, Ctrl-C and `-r`; nothing was left on the nodes.
+- `testCase/container/system/paramDict` lists `terminateWait`.
+- The random-scenario test prints the scenario output when it fails.
+
 ## 2026-12-16 — --stop-node / --start-node
 
 - `--stop-node N...` takes nodes away from a RUNNING suite: nothing new is started
