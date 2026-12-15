@@ -1,0 +1,224 @@
+# --------------------------------------------------
+# Schedule planner: which case goes to which node, and when
+#
+# Portable awk (mawk and gawk).  Pure function of its input, no side effects.
+# Input records, tab separated:
+#
+#   CFG order <longest|shortest>     order of the ordinary cases
+#   N <name> <safeRanks> <speed> <online 0|1> <memMB> <orderIndex> <cores>
+#   R <node> <ranks> <remainingSec> <memKB> [smoke 0|1]   a case that is running now
+#   C <idx> <ranks> <ref> <known 0|1> <allowed> <fallback> <smoke 0|1> <memKB>
+#         ref      seconds on a node of speed 1.0 (ignored when known = 0)
+#         allowed  comma separated nodes of the tag, or * for every node
+#         fallback comma separated nodes it may overflow to, or - for none
+#
+# Output:
+#
+#   A <idx> <node> <startSec> <finishSec> <smoke> <overflow>   one per case
+#   T <makespanSec>                                            end of the plan
+#   U <node> <busyRankSec> <utilPercent>                       planned load
+#
+# Method: cases are taken in priority order (smoke cases first, then longest
+# first); each goes to the node where it would FINISH earliest, counting the
+# time it must wait for free ranks.  Every placement reserves its ranks (and
+# memory) for its whole run, so later, smaller cases can only fill gaps that do
+# not delay an earlier reservation (conservative backfilling).
+# --------------------------------------------------
+
+function absv(x) { return x < 0 ? -x : x }
+
+BEGIN {
+    FS = "\t"
+    order = "longest"
+    nn = 0; nr = 0; nc = 0
+    BIG = 1e18
+}
+
+$1 == "CFG" {
+    if ($2 == "order") order = $3
+    next
+}
+$1 == "N" {
+    nn++
+    nName[nn] = $2; nSafe[$2] = $3 + 0; nSpeed[$2] = ($4 + 0 > 0) ? $4 + 0 : 1
+    nOnline[$2] = $5 + 0; nMem[$2] = $6 + 0; nOrd[$2] = $7 + 0
+    nCores[$2] = ($8 + 0 > 0) ? $8 + 0 : 1000000
+    next
+}
+$1 == "R" {
+    nr++
+    rNode[nr] = $2; rRanks[nr] = $3 + 0; rRem[nr] = $4 + 0; rMem[nr] = $5 + 0; rSmoke[nr] = $6 + 0
+    next
+}
+$1 == "C" {
+    nc++
+    cIdx[nc] = $2; cRanks[nc] = $3 + 0; cRef[nc] = $4 + 0; cKnown[nc] = $5 + 0
+    cAllowed[nc] = $6; cFallback[nc] = $7; cSmoke[nc] = $8 + 0; cMem[nc] = $9 + 0
+    next
+}
+
+function inlist(list, name,    n, a, i) {
+    if (list == "*") return 1
+    if (list == "-" || list == "") return 0
+    n = split(list, a, ",")
+    for (i = 1; i <= n; i++) if (a[i] == name) return 1
+    return 0
+}
+
+# ranks and memory used on a node at time x
+function used_ranks(nd, x,    k, u) {
+    u = 0
+    for (k = 1; k <= ivn[nd]; k++) if (ivS[nd, k] <= x + 1e-9 && x < ivE[nd, k] - 1e-9) u += ivR[nd, k]
+    return u
+}
+function used_mem(nd, x,    k, u) {
+    u = 0
+    for (k = 1; k <= ivn[nd]; k++) if (ivS[nd, k] <= x + 1e-9 && x < ivE[nd, k] - 1e-9) u += ivM[nd, k]
+    return u
+}
+
+# True when `ranks` (and `mem` KB) fit on the node for the whole of [s, s+dur)
+function fits(nd, ranks, mem, s, dur,    k, x, budgetKB, lim) {
+    budgetKB = nMem[nd] * 1024 * 0.9
+    # a case may use more ranks than the safe budget when it still fits the cores
+    lim = (nSafe[nd] < ranks) ? ranks : nSafe[nd]
+    if (used_ranks(nd, s) + ranks > lim) return 0
+    if (mem > 0 && budgetKB > 0 && used_mem(nd, s) + mem > budgetKB) return 0
+    for (k = 1; k <= ivn[nd]; k++) {
+        x = ivS[nd, k]
+        if (x > s + 1e-9 && x < s + dur - 1e-9) {
+            if (used_ranks(nd, x) + ranks > lim) return 0
+            if (mem > 0 && budgetKB > 0 && used_mem(nd, x) + mem > budgetKB) return 0
+        }
+    }
+    return 1
+}
+
+# Earliest start >= 0 where the case fits; candidates are 0 and every end.
+function earliest(nd, ranks, mem, dur,    k, best, c, cand, nc2, i, j, t) {
+    nc2 = 0
+    cand[++nc2] = 0
+    for (k = 1; k <= ivn[nd]; k++) cand[++nc2] = ivE[nd, k]
+    # sort candidates ascending
+    for (i = 2; i <= nc2; i++) { t = cand[i]; for (j = i - 1; j >= 1 && cand[j] > t; j--) cand[j + 1] = cand[j]; cand[j + 1] = t }
+    for (i = 1; i <= nc2; i++) {
+        if (cand[i] < 0) continue
+        if (fits(nd, ranks, mem, cand[i], dur)) return cand[i]
+    }
+    return -1
+}
+
+function reset_timelines(    i, nd, k) {
+    delete ivS; delete ivE; delete ivR; delete ivM; delete ivn
+    for (i = 1; i <= nn; i++) ivn[nName[i]] = 0
+    for (i = 1; i <= nr; i++) {
+        nd = rNode[i]
+        if (!(nd in nSafe)) continue
+        k = ++ivn[nd]
+        ivS[nd, k] = 0
+        ivE[nd, k] = (rRem[i] > 0.001) ? rRem[i] : 0.001
+        ivR[nd, k] = rRanks[i]; ivM[nd, k] = rMem[i]
+    }
+}
+
+# One planning pass.  Every case goes to the node where it FINISHES earliest.
+# That also keeps a slow node away from a case that a faster node can finish
+# sooner (even if the faster node must be waited for): a node whose run would
+# end after the end of the whole plan never wins this comparison.
+function plan_pass(    oi, c, i, nd, dur, s, fin, bestNode, bestFin, bestStart, bestOver, isOver, ok, k, pass) {
+    reset_timelines()
+    delete smokeUsed
+    # a smoke case that already runs counts: the next one goes to another node
+    for (i = 1; i <= nr; i++) if (rSmoke[i]) smokeUsed[rNode[i]] = 1
+    makespan = 0
+    for (oi = 1; oi <= nc; oi++) {
+        c = ordIdx[oi]
+        bestNode = ""; bestFin = BIG; bestStart = 0; bestOver = 0
+        for (pass = 1; pass <= 2 && bestNode == ""; pass++) {
+            # pass 1: two smoke cases go to different nodes when possible
+            # pass 2: any node
+            for (i = 1; i <= nn; i++) {
+                nd = nName[i]
+                if (!nOnline[nd]) continue
+                isOver = 0
+                if (!inlist(cAllowed[c], nd)) {
+                    if (!inlist(cFallback[c], nd)) continue
+                    isOver = 1
+                }
+                if (cRanks[c] > nCores[nd]) continue
+                if (pass == 1 && cSmoke[c] && (nd in smokeUsed)) continue
+                dur = cRefEff[c] / nSpeed[nd]
+                s = earliest(nd, cRanks[c], cMem[c], dur)
+                if (s < 0) continue
+                fin = s + dur
+                ok = 0
+                if (bestNode == "") ok = 1
+                else if (fin < bestFin - 1e-9) ok = 1
+                else if (fin <= bestFin + 1e-9) {
+                    if (isOver < bestOver) ok = 1
+                    else if (isOver == bestOver && nSpeed[nd] > nSpeed[bestNode] + 1e-9) ok = 1
+                    else if (isOver == bestOver && absv(nSpeed[nd] - nSpeed[bestNode]) <= 1e-9 && nOrd[nd] < nOrd[bestNode]) ok = 1
+                }
+                if (ok) { bestNode = nd; bestFin = fin; bestStart = s; bestOver = isOver }
+            }
+        }
+        if (bestNode == "") {
+            pNode[c] = ""; pStart[c] = -1; pFin[c] = -1; pOver[c] = 0
+            continue
+        }
+        k = ++ivn[bestNode]
+        ivS[bestNode, k] = bestStart; ivE[bestNode, k] = bestFin
+        ivR[bestNode, k] = cRanks[c]; ivM[bestNode, k] = cMem[c]
+        pNode[c] = bestNode; pStart[c] = bestStart; pFin[c] = bestFin; pOver[c] = bestOver
+        if (cSmoke[c]) smokeUsed[bestNode] = 1
+        if (bestFin > makespan) makespan = bestFin
+    }
+    for (i = 1; i <= nr; i++) if (rRem[i] > makespan) makespan = rRem[i]
+}
+
+END {
+    # neutral estimate for cases without history: the mean of the known ones
+    sum = 0; cnt = 0
+    for (c = 1; c <= nc; c++) if (cKnown[c] && cRef[c] > 0) { sum += cRef[c]; cnt++ }
+    neutral = (cnt > 0) ? sum / cnt : 1
+    for (c = 1; c <= nc; c++) cRefEff[c] = (cKnown[c] && cRef[c] > 0) ? cRef[c] : neutral
+
+    # priority order: smoke cases first (input order), then by size
+    no = 0
+    for (c = 1; c <= nc; c++) used[c] = 0
+    for (c = 1; c <= nc; c++) if (cSmoke[c]) { ordIdx[++no] = c; used[c] = 1 }
+    while (no < nc) {
+        best = 0
+        for (c = 1; c <= nc; c++) {
+            if (used[c]) continue
+            if (best == 0) { best = c; continue }
+            if (order == "shortest") {
+                if (cRefEff[c] < cRefEff[best] - 1e-9) best = c
+            } else {
+                if (cRefEff[c] > cRefEff[best] + 1e-9) best = c
+            }
+        }
+        ordIdx[++no] = best; used[best] = 1
+    }
+
+    plan_pass()
+
+    for (oi = 1; oi <= nc; oi++) {
+        c = ordIdx[oi]
+        if (pNode[c] == "") printf "A\t%s\t-\t-1\t-1\t%d\t0\n", cIdx[c], cSmoke[c]
+        else printf "A\t%s\t%s\t%.3f\t%.3f\t%d\t%d\n", cIdx[c], pNode[c], pStart[c], pFin[c], cSmoke[c], pOver[c]
+    }
+    printf "T\t%.3f\n", makespan
+
+    for (i = 1; i <= nn; i++) {
+        nd = nName[i]
+        busy = 0
+        for (k = 1; k <= ivn[nd]; k++) {
+            s = ivS[nd, k]; e = ivE[nd, k]
+            if (e > makespan) e = makespan
+            if (e > s) busy += ivR[nd, k] * (e - s)
+        }
+        util = (makespan > 0 && nSafe[nd] > 0) ? 100 * busy / (nSafe[nd] * makespan) : 0
+        printf "U\t%s\t%.1f\t%.1f\n", nd, busy, util
+    }
+}

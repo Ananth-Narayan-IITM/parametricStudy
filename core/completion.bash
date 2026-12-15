@@ -49,6 +49,7 @@ _allParametric() {
         -t --delete-tags -D --delete-cases -X --terminate -W --reason -R --rerun -c --case
         --renumber-tags -S --start --unlist --purge
         -M --merge-tags -T --tag
+        -P --plan -C --calibrate --calibrate-case --schedule --show-timings --forget-timings
         -n --dry-run -y --yes
         -k --check -e --export -H --history -V --version -h --help --completion"
 
@@ -74,11 +75,15 @@ _allParametric() {
     dir=$(_allParametric_case_dir)
 
     case "$opt" in
-        -T|--tag|--tags|-t|--delete-tags|--renumber-tags)
+        -T|--tag|--tags|-t|--delete-tags|--renumber-tags|--forget-timings)
             COMPREPLY=($(compgen -W "$(_allParametric_tags "$dir")" -- "$cur"))
             ;;
         -c|--case|-R|--rerun|-D|--delete-cases|-X|--terminate)
             COMPREPLY=($(compgen -W "$(_allParametric_cases "$dir")" -- "$cur"))
+            ;;
+        --schedule)
+            COMPREPLY=($(compgen -W "auto fifo longestFirst shortestFirst" -- "$cur"))
+            return 0
             ;;
         -S|--start|-H|--history|-W|--reason)
             COMPREPLY=()

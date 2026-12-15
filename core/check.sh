@@ -35,7 +35,8 @@ CHECK_KNOWN_KEYS=" FoamFile solver studyType prefix processors tag tagCases tagM
  runComment runTag authorNote runUser nodeIp sshIp identitySource node nodeAlias transport suiteId jobId
  parameters sets workerRuntime containerImage containerUser containerSource containerMount
  containerEnvScript containerGroup containerShmSize containerAllmake containerAllmakeLocal
- containerAllmakeTimeout containerKeepOnFailure "
+ containerAllmakeTimeout containerKeepOnFailure scheduling smokeCases smokeWait smokeFailFast
+ minSamples timingHalfLife "
 CHECK_KNOWN_KEYS=" $(printf '%s' "$CHECK_KNOWN_KEYS" | tr '\n' ' ' | tr -s ' ') "
 
 # Closest known key for a typo (edit distance <= 2), empty when none.
@@ -552,6 +553,9 @@ run_check() {
         fi
     fi
 
+    # ---- scheduling ----
+    check_scheduling
+
     # ---- summary ----
     ui_section "Result"
     printf '  %s%d ok%s, %s%d warning(s)%s, %s%d error(s)%s\n' \
@@ -612,5 +616,65 @@ param_print_summary() {
         printf '%s\n' "$rows"
     else
         printf '  combinations: %s = %s case(s)\n' "$factors" "$count"
+    fi
+}
+
+# --------------------------------------------------
+# Scheduling: settings, your node ranking, timing history
+# --------------------------------------------------
+check_scheduling() {
+    local msg ov line name factor known obs n now age cal calNodes
+    local -a nodeNames=()
+
+    ui_section "Scheduling"
+    sched_load_config
+    for msg in "${SCHED_CFG_ERRORS[@]}"; do chk fail "$msg"; done
+    [ ${#SCHED_CFG_ERRORS[@]} -eq 0 ] && chk ok "scheduling $SCHED_MODE_CFG (smoke test $SCHED_SMOKE case(s), at least $SCHED_MIN_SAMPLES finished cases per tag)"
+
+    mapfile -t nodeNames < <(sched_nodes_conf 2>/dev/null | cut -f1)
+
+    ov=$(timings_override_file)
+    if [ -f "$ov" ]; then
+        n=0
+        while IFS= read -r line || [ -n "$line" ]; do
+            line=${line%%#*}
+            read -r name factor msg <<< "$line"
+            [ -n "${name:-}" ] || continue
+            n=$((n + 1))
+            if [ -z "${factor:-}" ] || [ -n "${msg:-}" ] || ! [[ "$factor" =~ ^[0-9]*\.?[0-9]+$ ]] || \
+               ! awk -v f="$factor" 'BEGIN { exit !(f > 0) }'; then
+                chk fail "system/nodeSpeed.conf: bad line '$line' (expected: name factor, factor > 0)"
+                continue
+            fi
+            known=0
+            for msg in "${nodeNames[@]}"; do [ "$msg" == "$name" ] && known=1; done
+            if [ "$known" -eq 0 ] && [ ${#nodeNames[@]} -gt 0 ]; then
+                chk warn "system/nodeSpeed.conf: node '$name' is not in the nodes file"
+            fi
+        done < "$ov"
+        [ "$n" -gt 0 ] && chk ok "system/nodeSpeed.conf: your ranking for $n node(s) is used"
+    fi
+
+    cal=$(timings_speed_file)
+    now=$(date +%s)
+    if [ -f "$cal" ]; then
+        while IFS=, read -r name factor age _; do
+            [ "$name" == "node" ] && continue
+            [ -n "$name" ] || continue
+            if [[ "$age" =~ ^[0-9]+$ ]] && [ $((now - age)) -gt $((180 * 86400)) ]; then
+                chk warn "node $name: calibration is $(( (now - age) / 86400 )) days old"
+                chk hint "measure again with: allParametric --calibrate"
+            fi
+        done < "$cal"
+    elif distributed_enabled 2>/dev/null && [ ${#nodeNames[@]} -gt 1 ]; then
+        chk hint "the nodes are not ranked; --calibrate measures their speed (optional)"
+    fi
+
+    obs=$(timings_obs_file)
+    if [ -f "$obs" ]; then
+        n=$(awk -F, 'NR > 1 && $11 == "DONE" { c++ } END { print c + 0 }' "$obs")
+        chk ok "timing history: $n finished case(s) recorded"
+    else
+        chk ok "timing history: none yet (it is recorded after every finished case)"
     fi
 }

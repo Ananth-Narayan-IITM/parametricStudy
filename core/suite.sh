@@ -840,13 +840,13 @@ suite_build_queue() {
 
     for tag in "${SUITE_TAGS[@]}"; do
         count=0
-        if [ -f "$SUITE_ROOT/queue.$tag.tmp" ]; then
+        if [ -f "$SUITE_ROOT/queue.$tag.${SUITE_QUEUE_SUFFIX:-tmp}" ]; then
             while IFS=$'\t' read -r caseName values; do
                 [ -z "$caseName" ] && continue
                 key="$tag|$count"
                 SUITE_LINES["$key"]="$caseName"$'\t'"$values"
                 count=$((count + 1))
-            done < "$SUITE_ROOT/queue.$tag.tmp"
+            done < "$SUITE_ROOT/queue.$tag.${SUITE_QUEUE_SUFFIX:-tmp}"
         fi
         SUITE_COUNTS[$tag]=$count
         [ "$count" -gt "$maxCount" ] && maxCount=$count
@@ -864,6 +864,8 @@ suite_build_queue() {
             SUITE_Q_VALUES+=("$values")
         done
     done
+
+    [ "${SUITE_BUILD_QUEUE_NOWRITE:-0}" -eq 1 ] && return 0
 
     {
         printf 'tag,caseName,state\n'
@@ -1071,6 +1073,9 @@ suite_run_queue() {
     done
     pendingCount=$total
 
+    local useLegacy pick legacyTried=0 emptyRounds=0
+    sched_begin
+
     if [ "$SUITE_MAX_PARALLEL" -gt 1 ]; then
         export OMPI_MCA_hwloc_base_binding_policy="${OMPI_MCA_hwloc_base_binding_policy:-none}"
     fi
@@ -1084,18 +1089,38 @@ suite_run_queue() {
         fi
 
         launched=0
+        legacyTried=0
 
         while [ "$activeCount" -lt "$SUITE_MAX_PARALLEL" ] && [ "$pendingCount" -gt 0 ] && \
               [ "${SUITE_INTERRUPTED:-0}" -eq 0 ]; do
             idx=-1
-            for ((i=0;i<total;i++)); do
-                [ "${pending[$i]:-0}" -eq 1 ] || continue
-                p=$(suite_tag_processors_of "${SUITE_Q_TAG[$i]}")
-                if [ $((activeRanks + p)) -le "$localSafe" ] || [ "$activeCount" -eq 0 ]; then
-                    idx=$i
+            useLegacy=1
+            if [ "$SCHED_ACTIVE" -eq 1 ]; then
+                useLegacy=0
+                sched_pick_next pending
+                pick=$?
+                if [ "$pick" -eq 2 ]; then
+                    sched_fail_pending pending
+                    pendingCount=0
                     break
+                elif [ "$pick" -eq 0 ]; then
+                    idx=$SCHED_PICK_IDX
+                elif [ "$activeCount" -eq 0 ] && [ "${SCHED_HOLDING:-0}" -eq 0 ]; then
+                    # nothing running and nothing chosen: never stall, use the plain order
+                    useLegacy=1
                 fi
-            done
+            fi
+            if [ "$useLegacy" -eq 1 ]; then
+                legacyTried=1
+                for ((i=0;i<total;i++)); do
+                    [ "${pending[$i]:-0}" -eq 1 ] || continue
+                    p=$(suite_tag_processors_of "${SUITE_Q_TAG[$i]}")
+                    if [ $((activeRanks + p)) -le "$localSafe" ] || [ "$activeCount" -eq 0 ]; then
+                        idx=$i
+                        break
+                    fi
+                done
+            fi
             [ "$idx" -lt 0 ] && break
 
             tag=${SUITE_Q_TAG[$idx]}
@@ -1110,7 +1135,9 @@ suite_run_queue() {
                 status_set "$caseName" RUNNING "$(date +%s)" "" "" "" "" "$node"
 
             read -r runCount queueCount <<< "$(suite_state_counts)"
-            ui_info "Launching $tag/$caseName on $node${details:+  ($details)}  ($p ranks)  [running $runCount, queued $queueCount]"
+            SCHED_EST_TEXT=""
+            [ "$SCHED_ACTIVE" -eq 1 ] && sched_note_launch "$idx" local
+            ui_info "Launching $tag/$caseName on $node${details:+  ($details)}  ($p ranks)  [running $runCount, queued $queueCount]${SCHED_EST_TEXT:+  est $SCHED_EST_TEXT}"
 
             suite_launch_case "$tag" "$caseName" "${SUITE_Q_VALUES[$idx]}"
             SUITE_LOCAL_PIDS+=("$SUITE_LAST_PID")
@@ -1124,8 +1151,14 @@ suite_run_queue() {
         done
 
         if [ "$activeCount" -gt 0 ]; then
-            wait -n || true
+            if [ "$SCHED_ACTIVE" -eq 1 ] && [ "${SCHED_HOLDING:-0}" -eq 1 ]; then
+                # a deliberate wait (smoke test, reserved slot): look again soon
+                sleep 1 9>&-
+            else
+                wait -n || true
+            fi
         fi
+        sched_mark_dirty
 
         suite_report_finished_cases
 
@@ -1145,8 +1178,27 @@ suite_run_queue() {
             fi
         done
 
-        if [ "$launched" -eq 0 ] && [ "$activeCount" -eq 0 ] && [ "$pendingCount" -gt 0 ]; then
+        # Nothing started and nothing running while cases are left.  The cases may
+        # only have been blocked by the case that just ended (a 4-rank case running,
+        # an 8-rank case waiting), so give it one more round before giving up.  A
+        # planned scheduler that was waiting (smoke test, reserved slot) looks again
+        # as well; it gives up only after the plain order found nothing either.
+        if [ "$launched" -eq 0 ] && [ "$activeCount" -eq 0 ] && [ "$pendingCount" -gt 0 ] && \
+           { [ "$SCHED_ACTIVE" -ne 1 ] || [ "$legacyTried" -eq 1 ]; }; then
+            emptyRounds=$((emptyRounds + 1))
+        else
+            emptyRounds=0
+        fi
+        if [ "$emptyRounds" -ge 2 ]; then
             ui_error "No local capacity for the remaining cases (safe ranks: $localSafe)"
+            for ((i=0;i<total;i++)); do
+                [ "${pending[$i]:-0}" -eq 1 ] || continue
+                PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/${SUITE_Q_TAG[$i]}/parametricStatus" \
+                    status_set "${SUITE_Q_CASE[$i]}" FAILED "$(date +%s)" "$(date +%s)" 0 1 \
+                    "not started: no local capacity (safe ranks: $localSafe)" "-"
+                pending[$i]=0
+            done
+            pendingCount=0
             break
         fi
 
@@ -1603,6 +1655,11 @@ suite_report_case_result() {
         DONE|FAILED) ;;
         *) return 0 ;;
     esac
+
+    # what this case took goes into the timing history (never fatal)
+    timings_record_case "$tag" "$caseName" 2>/dev/null || true
+    PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/$tag/parametricStatus" \
+        status_load "$caseName"
 
     running=$(suite_list_cases_in_state RUNNING)
     queued=$(suite_list_cases_in_state QUEUED)
@@ -2068,6 +2125,7 @@ suite_run() {
     local start next maxInTag
     local tagQueue
     local suiteRc=0
+    SCHED_RESUME=0
     SUITE_INTERRUPTED=0
     SUITE_LOCAL_PIDS=()
 
@@ -2092,6 +2150,9 @@ suite_run() {
         suite_unlock
         return 1
     fi
+
+    # import what earlier runs took, before they are backed up or deleted
+    timings_seed 2>/dev/null || true
 
     SUITE_START_EPOCH=$(date +%s)
     mapfile -t histMeta < <(history_metadata_bullets)
@@ -2306,6 +2367,8 @@ suite_run() {
         return 130
     fi
 
+    sched_report
+
     for tag in "${SUITE_TAGS[@]}"; do
         suite_update_tag_status "$tag"
     done
@@ -2359,6 +2422,7 @@ suite_run() {
         "Cases: ${#SUITE_Q_CASE[@]}" \
         "Elapsed: $(fmt_duration $(( $(date +%s) - ${SUITE_START_EPOCH:-$(date +%s)} )))" \
         "Highest case: ${SUITE_PREFIX}${highest}" \
+        "$(sched_history_lines)" \
         "$(suite_result_history_lines)" \
         "$([ ${#failedLines[@]} -gt 0 ] && printf 'Failed cases:\n')" \
         "$([ ${#failedLines[@]} -gt 0 ] && printf '  %s\n' "${failedLines[@]}")"
@@ -3571,11 +3635,13 @@ suite_rerun_cases() {
             fi
         fi
 
+        timings_seed 2>/dev/null || true
         if ! PARAMETRIC_TAG="$tag" "$(suite_engine)" "$CASE_DIR/tags/$tag" --rerun "$caseName"; then
             ui_error "Rerun failed for $tag/$caseName"
             history_log "Case rerun failed" "Tag: $tag" "Case: $caseName"
             rc=1
         fi
+        timings_record_rerun "$tag" "$caseName" 2>/dev/null || true
     done
 
     return "$rc"
@@ -3656,6 +3722,7 @@ suite_rerun_unfinished() {
     trap 'SUITE_INTERRUPTED=1' INT TERM
     SUITE_INTERRUPTED=0
     SUITE_LOCAL_PIDS=()
+    SCHED_RESUME=1
 
     suite_load_timezone
 
@@ -3676,6 +3743,8 @@ suite_rerun_unfinished() {
         trap - EXIT INT TERM
         return 1
     fi
+
+    timings_seed 2>/dev/null || true
 
     mkdir -p "$SUITE_ROOT/logs" "$SUITE_ROOT/tags"
     suite_adopt_orphans
@@ -3953,6 +4022,8 @@ suite_rerun_unfinished() {
         return 130
     fi
 
+    sched_report
+
     local qdone qfailed doneCount failedCount
     local -a failedLines=()
     suite_collect_failures failedLines
@@ -4023,6 +4094,7 @@ suite_rerun_unfinished() {
         "Cases rerun: ${#SUITE_Q_TAG[@]}" \
         "Finalized only: $finalizeOnly" \
         "Elapsed: $(fmt_duration $(( $(date +%s) - ${SUITE_START_EPOCH:-$(date +%s)} )))" \
+        "$(sched_history_lines)" \
         "$(suite_result_history_lines)" \
         "$([ ${#failedLines[@]} -gt 0 ] && printf 'Failed cases:\n')" \
         "$([ ${#failedLines[@]} -gt 0 ] && printf '  %s\n' "${failedLines[@]}")"

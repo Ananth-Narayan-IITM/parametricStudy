@@ -344,7 +344,8 @@ distributed_preflight_node() {
         # informational for the local node.  Report the real location instead
         # of creating an unused ~/.parametricStudy.
         temp="$CASE_DIR/parametricSuite/jobs"
-        if ! mkdir -p "$temp" 2>/dev/null || [ ! -w "$temp" ]; then
+        # --plan only looks: it must not create folders
+        if [ -z "${DIST_PREFLIGHT_READONLY:-}" ] && { ! mkdir -p "$temp" 2>/dev/null || [ ! -w "$temp" ]; }; then
             ui_error "Node $node: temp root is not writable: $temp"
             return 1
         fi
@@ -466,12 +467,13 @@ distributed_preflight_node() {
                 fi
             fi
 
-            if ! distributed_ssh "$node" "mkdir -p '$temp' && test -w '$temp'" >/dev/null 2>&1; then
+            if [ -z "${DIST_PREFLIGHT_READONLY:-}" ] && \
+               ! distributed_ssh "$node" "mkdir -p '$temp' && test -w '$temp'" >/dev/null 2>&1; then
                 ui_error "Node $node: container temp root is not writable: $temp"
                 return 1
             fi
 
-            if [ -n "$gid" ]; then
+            if [ -n "$gid" ] && [ -z "${DIST_PREFLIGHT_READONLY:-}" ]; then
                 if ! distributed_ssh "$node" \
                     "chgrp '$gid' '$temp' && chmod 2775 '$temp'" >/dev/null 2>&1; then
                     ui_warn "Node $node: could not set container group on $temp"
@@ -485,7 +487,8 @@ distributed_preflight_node() {
                 return 1
             fi
             [ "$temp" == "auto" ] && temp="$home/.parametricStudy"
-            if ! distributed_ssh "$node" "mkdir -p '$temp' && test -w '$temp'" >/dev/null 2>&1; then
+            if [ -z "${DIST_PREFLIGHT_READONLY:-}" ] && \
+               ! distributed_ssh "$node" "mkdir -p '$temp' && test -w '$temp'" >/dev/null 2>&1; then
                 ui_error "Node $node: temp root is not writable: $temp"
                 return 1
             fi
@@ -1311,7 +1314,7 @@ distributed_pull_success() {
     # Keep marker fields local so sourcing the marker cannot overwrite
     # master queue variables.
     local suiteId jobId tag caseName node transport state exitCode reason
-    local archivePath startTime endTime elapsedTime
+    local archivePath startTime endTime elapsedTime peakMemKB=""
 
     rm -rf "$staging"
     mkdir -p "$staging/archive" "$staging/logs" "$staging/db" || return 1
@@ -1365,6 +1368,7 @@ distributed_pull_success() {
     markerElapsed=${elapsedTime:-}
     markerExit=${exitCode:-0}
     markerReason=${reason:-}
+    [[ "${peakMemKB:-}" =~ ^[0-9]+$ ]] && SCHED_PEAK_KB["$expectedTag|$expectedCase"]=$peakMemKB
 
     if [ "$markerSuite" != "$DIST_SUITE_ID" ] || \
        [ "$markerJob" != "$expectedJob" ] || \
@@ -1618,6 +1622,9 @@ distributed_run_queue() {
         pending[i]=1
     done
 
+    local useLegacy pick
+    sched_begin
+
     if [ "${MODE:-}" == "--delete" ]; then
         distributed_cleanup_remote all
     fi
@@ -1658,15 +1665,35 @@ distributed_run_queue() {
               [ "${SUITE_INTERRUPTED:-0}" -eq 0 ]; do
 
             idx=-1
-            for ((j=0;j<total;j++)); do
-                [ "${pending[$j]:-0}" -eq 1 ] || continue
-                tag=${SUITE_Q_TAG[$j]}
-                p=$(suite_tag_processors_of "$tag")
-                if distributed_pick_node "$tag" "$p"; then
-                    idx=$j
+            useLegacy=1
+            if [ "$SCHED_ACTIVE" -eq 1 ]; then
+                useLegacy=0
+                sched_pick_next pending
+                pick=$?
+                if [ "$pick" -eq 2 ]; then
+                    sched_fail_pending pending
+                    pendingCount=0
                     break
+                elif [ "$pick" -eq 0 ]; then
+                    idx=$SCHED_PICK_IDX
+                    DIST_PICKED_NODE=$SCHED_PICK_NODE
+                    DIST_PICKED_OVERFLOW=$SCHED_PICK_OVER
+                elif [ "$activeTotal" -eq 0 ] && [ "${SCHED_HOLDING:-0}" -eq 0 ]; then
+                    # nothing running and nothing chosen: never stall, use the plain order
+                    useLegacy=1
                 fi
-            done
+            fi
+            if [ "$useLegacy" -eq 1 ]; then
+                for ((j=0;j<total;j++)); do
+                    [ "${pending[$j]:-0}" -eq 1 ] || continue
+                    tag=${SUITE_Q_TAG[$j]}
+                    p=$(suite_tag_processors_of "$tag")
+                    if distributed_pick_node "$tag" "$p"; then
+                        idx=$j
+                        break
+                    fi
+                done
+            fi
             [ "$idx" -lt 0 ] && break
 
             tag=${SUITE_Q_TAG[$idx]}
@@ -1701,12 +1728,15 @@ distributed_run_queue() {
 
                 details=$(suite_case_parameters "$tag" "$values")
                 read -r runCount queueCount <<< "$(suite_state_counts)"
-                ui_info "Launching $tag/$caseName on $node${overflow}${details:+  ($details)}  ($p ranks)  [running $runCount, queued $queueCount]"
+                SCHED_EST_TEXT=""
+                [ "$SCHED_ACTIVE" -eq 1 ] && sched_note_launch "$idx" "$node"
+                ui_info "Launching $tag/$caseName on $node${overflow}${details:+  ($details)}  ($p ranks)  [running $runCount, queued $queueCount]${SCHED_EST_TEXT:+  est $SCHED_EST_TEXT}"
                 launchedAny=1
                 continue
             fi
 
             DIST_NODE_ONLINE[$node]=0
+            sched_mark_dirty
             ui_warn "Node $node failed to accept $tag/$caseName"
 
             anyOnline=0
@@ -1756,6 +1786,7 @@ distributed_run_queue() {
                     ;;
                 unreachable)
                     DIST_NODE_ONLINE[$node]=0
+                    sched_mark_dirty
                     distributed_mark_failed "$tag" "$caseName" "$node" \
                         "node unreachable" "$values"
                     completedAny=1
@@ -1781,6 +1812,8 @@ distributed_run_queue() {
                     ;;
             esac
         done
+
+        [ "$completedAny" -eq 1 ] && sched_mark_dirty
 
         if [ "$launchedAny" -eq 0 ] && [ "$pendingCount" -gt 0 ] && [ "$completedAny" -eq 0 ]; then
             anyOnline=0
@@ -2120,7 +2153,33 @@ distributed_worker_write_marker() {
         printf 'startTime=%q\n' "$start"
         printf 'endTime=%q\n' "$end"
         printf 'elapsedTime=%q\n' "$elapsed"
+        printf 'peakMemKB=%q\n' "${PARAMETRIC_PEAK_KB:-}"
     } > "$tmp" && mv "$tmp" "$marker"
+}
+
+# Largest total resident memory (KB) of the worker and everything it started,
+# sampled every few seconds; the maximum is kept in the file.  Advisory only.
+distributed_peak_sampler() {
+    local root=$1 out=$2 max=0 cur
+    command -v ps >/dev/null 2>&1 || return 0
+    while kill -0 "$root" 2>/dev/null; do
+        cur=$(ps -e -o pid=,ppid=,rss= 2>/dev/null | awk -v root="$root" '
+            { par[$1] = $2; rss[$1] = $3; n++; id[n] = $1 }
+            END {
+                mark[root] = 1; changed = 1
+                while (changed) {
+                    changed = 0
+                    for (i = 1; i <= n; i++) if (!(id[i] in mark) && (par[id[i]] in mark)) { mark[id[i]] = 1; changed = 1 }
+                }
+                for (i = 1; i <= n; i++) if (id[i] in mark) sum += rss[id[i]]
+                print sum + 0
+            }')
+        if [[ "$cur" =~ ^[0-9]+$ ]] && [ "$cur" -gt "$max" ]; then
+            max=$cur
+            printf '%s\n' "$max" > "$out"
+        fi
+        sleep 5
+    done
 }
 
 distributed_worker_run() {
@@ -2173,8 +2232,19 @@ distributed_worker_run() {
         return 1
     }
 
+    local sampler=""
+    rm -f "$jobRoot/peakmem.kb"
+    distributed_peak_sampler "$$" "$jobRoot/peakmem.kb" >/dev/null 2>&1 &
+    sampler=$!
+
     run_case "$caseName" "$values" > "$PARAMETRIC_LOG_DIR/worker.${caseName}.log" 2>&1
     rc=$?
+
+    kill "$sampler" 2>/dev/null
+    wait "$sampler" 2>/dev/null
+    PARAMETRIC_PEAK_KB=$(cat "$jobRoot/peakmem.kb" 2>/dev/null)
+    [[ "$PARAMETRIC_PEAK_KB" =~ ^[0-9]+$ ]] || PARAMETRIC_PEAK_KB=""
+    export PARAMETRIC_PEAK_KB
 
     PARAMETRIC_STATUS_DIR="$PARAMETRIC_STATUS_DIR" status_load "$caseName"
     start=$ST_START

@@ -4,7 +4,7 @@
 # Main controller for the OpenFOAM parametric engine
 # --------------------------------------------------
 
-PARAMETRIC_VERSION="2.1.0"
+PARAMETRIC_VERSION="2.2.0"
 
 # Resolve the real script location even when invoked through a symlink.
 SOURCE=${BASH_SOURCE[0]}
@@ -45,6 +45,9 @@ RENUMBER_START=""
 HISTORY_COUNT=""
 REMOVE_TAG_DIRS=0
 UNLIST_TAGS=0
+SCHEDULE_OPT=""
+CALIBRATE_CASE=""
+FORGET_TAGS=()
 DRY_RUN=0
 CLEAN_YES=0
 SEEN_OPTS=" "
@@ -90,6 +93,15 @@ Tags and numbering
   -S, --start N           First number for --renumber-tags (default 1)
   -M, --merge-tags        Copy tag results into the main result tree
 
+Scheduling (cases are placed by what earlier runs took; see README)
+  -P, --plan              Show which case would run where and when; starts nothing
+  -C, --calibrate         Run the same case on every node and rank their speed (off unless asked)
+      --calibrate-case C  Benchmark for --calibrate: tag/case of a finished case
+      --schedule MODE     auto (default), fifo, longestFirst or shortestFirst
+      --show-timings      What the scheduler has learned: estimates, node ranking
+      --forget-timings [T...]  Clear the timing history (of some tags, or all)
+  Your own node ranking: system/nodeSpeed.conf (one line per node: name factor).
+
 Safety
   -n, --dry-run           Show what would happen; change nothing
   -y, --yes               Skip safety questions (required without a terminal)
@@ -134,6 +146,8 @@ Examples
   allParametric -t coarse --unlist -y             ... and remove it from tagCases
   allParametric --renumber-tags fine -S 1 -y      renumber one tag from 1
   allParametric -x -y                             clean everything
+  allParametric -P                                plan: which case runs where, estimated end
+  allParametric -C                                measure the speed of every node
 
 Safety and history
   Deleting shows what is lost and asks for a random 6-character captcha
@@ -359,6 +373,22 @@ parse_args() {
                 set_command check "$arg" || return 1
                 curList=""
                 ;;
+            --plan|-P)
+                set_command plan "$arg" || return 1
+                curList=""
+                ;;
+            --calibrate|-C)
+                set_command calibrate "$arg" || return 1
+                curList=""
+                ;;
+            --show-timings)
+                set_command show-timings "$arg" || return 1
+                curList=""
+                ;;
+            --forget-timings)
+                set_command forget-timings "$arg" || return 1
+                seen_opt forget-timings; curList=FORGET_TAGS
+                ;;
             --export|-e)
                 set_command export "$arg" || return 1
                 curList=""
@@ -376,6 +406,22 @@ parse_args() {
                 takeValue || return 1
                 RENUMBER_START=$value
                 seen_opt start
+                curList=""
+                ;;
+            --schedule)
+                takeValue || return 1
+                case "${value,,}" in
+                    auto|fifo|legacy|longest|longestfirst|lpt|shortest|shortestfirst|spt) ;;
+                    *) die "--schedule must be auto, fifo, longestFirst or shortestFirst (got '$value')"; return 1 ;;
+                esac
+                SCHEDULE_OPT=$value
+                seen_opt schedule
+                curList=""
+                ;;
+            --calibrate-case)
+                takeValue || return 1
+                CALIBRATE_CASE=$value
+                seen_opt calibrate-case
                 curList=""
                 ;;
             --force|-f)
@@ -429,6 +475,7 @@ positional() {
         RENUMBER_TAGS)  RENUMBER_TAGS+=("$word") ;;
         TERMINATE_CASES) TERMINATE_CASES+=("$word") ;;
         TAG_FILTER)     TAG_FILTER+=("$word") ;;
+        FORGET_TAGS)    FORGET_TAGS+=("$word") ;;
         *)
             if [ -n "$CASE_DIR" ]; then
                 if [ "$COMMAND" == "rerun-unfinished" ]; then
@@ -529,9 +576,20 @@ validate_args() {
         fi
     fi
 
+    if has_opt schedule; then
+        case "$cmd" in
+            run|rerun-unfinished|plan) ;;
+            *) die "--schedule only applies to a run, --resume and --plan"; return 1 ;;
+        esac
+    fi
+    if has_opt calibrate-case && [ "$cmd" != "calibrate" ]; then
+        die "--calibrate-case only applies to --calibrate (-C)"
+        return 1
+    fi
+
     if has_opt tag; then
         case "$cmd" in
-            run|clean|rerun-unfinished|merge-tags|check) ;;
+            run|clean|rerun-unfinished|merge-tags|check|plan|calibrate) ;;
             delete-tags|renumber-tags)
                 die "--tag does not apply to $shown; name the tags directly (e.g. -t coarse fine)"
                 return 1
@@ -545,7 +603,7 @@ validate_args() {
 
     if [ "$DRY_RUN" -eq 1 ]; then
         case "$cmd" in
-            delete-cases|delete-tags|renumber-tags|rerun|rerun-unfinished|clean|terminate) ;;
+            delete-cases|delete-tags|renumber-tags|rerun|rerun-unfinished|clean|terminate|calibrate|forget-timings) ;;
             *) die "--dry-run does not apply to $shown"; return 1 ;;
         esac
     fi
@@ -672,7 +730,7 @@ fi
 
 # Test hook: report how the command line was understood and stop.
 if [ -n "${PARAMETRIC_PARSE_ONLY:-}" ]; then
-    echo "PARSE_OK command=$COMMAND mode=${MODE:-none} tags=${TAG_FILTER[*]:-} delete-tags=${DELETE_TAGS[*]:-} cases=${RERUN_CASES[*]:-}${DELETE_CASES[*]:-} start=$RENUMBER_START dry=$DRY_RUN yes=$CLEAN_YES unlist=$UNLIST_TAGS purge=$REMOVE_TAG_DIRS"
+    echo "PARSE_OK command=$COMMAND mode=${MODE:-none} tags=${TAG_FILTER[*]:-} delete-tags=${DELETE_TAGS[*]:-} cases=${RERUN_CASES[*]:-}${DELETE_CASES[*]:-} start=$RENUMBER_START dry=$DRY_RUN yes=$CLEAN_YES unlist=$UNLIST_TAGS purge=$REMOVE_TAG_DIRS schedule=$SCHEDULE_OPT calibrate-case=$CALIBRATE_CASE forget=${FORGET_TAGS[*]:-}"
     exit 0
 fi
 
@@ -774,6 +832,9 @@ source "$PARAMETRIC_CORE_DIR/suite.sh"
 source "$PARAMETRIC_CORE_DIR/check.sh"
 source "$PARAMETRIC_CORE_DIR/terminate.sh"
 source "$PARAMETRIC_CORE_DIR/distributed.sh"
+source "$PARAMETRIC_CORE_DIR/timings.sh"
+source "$PARAMETRIC_CORE_DIR/schedule.sh"
+source "$PARAMETRIC_CORE_DIR/schedcmd.sh"
 
 handle_failed_run() {
 
@@ -878,6 +939,35 @@ fi
 
 if [ "$COMMAND" == "suite-status" ]; then
     suite_status || exit 1
+    exit 0
+fi
+
+case "$COMMAND" in
+    plan|calibrate|show-timings|forget-timings)
+        if [ "$TAGGED_SUITE" -eq 0 ]; then
+            ui_error "${COMMAND_OPT:-$COMMAND} needs a tagged suite (tag true; in system/paramDict)"
+            exit 1
+        fi
+        ;;
+esac
+if [ "$COMMAND" == "plan" ]; then
+    sched_plan_command
+    exit $?
+fi
+if [ "$COMMAND" == "calibrate" ]; then
+    sched_calibrate_command
+    exit $?
+fi
+if [ "$COMMAND" == "show-timings" ]; then
+    sched_show_timings
+    exit $?
+fi
+if [ "$COMMAND" == "forget-timings" ]; then
+    if [ ${#FORGET_TAGS[@]} -eq 0 ]; then
+        timings_forget || exit 1
+    else
+        for _t in "${FORGET_TAGS[@]}"; do timings_forget "$_t" || exit 1; done
+    fi
     exit 0
 fi
 

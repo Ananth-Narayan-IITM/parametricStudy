@@ -32,6 +32,11 @@ register_case() {
         CASE_SEEN[$key]=1
     fi
 
+    # PARAMETRIC_ONLY_VALUES: register just this combination (calibration runs)
+    if [ -n "${PARAMETRIC_ONLY_VALUES:-}" ] && [ "${current_values[*]}" != "$PARAMETRIC_ONLY_VALUES" ]; then
+        return
+    fi
+
     # Combinations the user chose to skip (repeats of existing cases) get no
     # number, so the remaining cases are numbered without gaps.
     if [ -n "${PARAMETRIC_SKIP_FILE:-}" ] && [ -f "$PARAMETRIC_SKIP_FILE" ] && \
