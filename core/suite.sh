@@ -2120,6 +2120,15 @@ suite_load_timezone() {
     export LOG_TIMEZONE TZ
 }
 
+# Start, end and duration of this run as history lines (end = now)
+suite_time_lines() {
+    local now
+    now=$(date +%s)
+    printf 'Started: %s\n' "$(fmt_wallclock "${SUITE_START_EPOCH:-$now}")"
+    printf 'Finished: %s\n' "$(fmt_wallclock "$now")"
+    printf 'Elapsed: %s\n' "$(fmt_duration $(( now - ${SUITE_START_EPOCH:-$now} )))"
+}
+
 suite_run() {
     local tag
     local start next maxInTag
@@ -2292,6 +2301,7 @@ suite_run() {
     ui_section "Suite plan"
     ui_kv "Tags" "${SUITE_TAGS[*]}"
     ui_kv "Suite ID" "$SUITE_ID"
+    ui_kv "Start time" "$(fmt_wallclock "${SUITE_START_EPOCH:-$(date +%s)}")"
     ui_kv "Cases" "${#SUITE_Q_TAG[@]}"
     if [ "$SUITE_MIN_PROCESSORS" -eq "$SUITE_MAX_PROCESSORS" ]; then
         ui_kv "Processors / case" "$SUITE_MAX_PROCESSORS"
@@ -2402,8 +2412,13 @@ suite_run() {
         printf 'nextCase=%s\n' "$((highest + 1))"
     } > "$SUITE_ROOT/sequence"
 
+    local endEpoch
+    endEpoch=$(date +%s)
     ui_section "Suite summary"
     ui_kv "Tags" "${SUITE_TAGS[*]}"
+    ui_kv "Start time" "$(fmt_wallclock "${SUITE_START_EPOCH:-$endEpoch}")"
+    ui_kv "End time" "$(fmt_wallclock "$endEpoch")"
+    ui_kv "Duration" "$(fmt_duration $(( endEpoch - ${SUITE_START_EPOCH:-$endEpoch} )))"
     ui_kv "Highest case" "${SUITE_PREFIX}${highest}"
     ui_kv "Next case" "${SUITE_PREFIX}$((highest + 1))"
     ui_kv "Summary" "$SUITE_ROOT/summary.csv"
@@ -2420,7 +2435,7 @@ suite_run() {
     history_log "Suite run $histStatus" \
         "Tags: ${SUITE_TAGS[*]}" \
         "Cases: ${#SUITE_Q_CASE[@]}" \
-        "Elapsed: $(fmt_duration $(( $(date +%s) - ${SUITE_START_EPOCH:-$(date +%s)} )))" \
+        "$(suite_time_lines)" \
         "Highest case: ${SUITE_PREFIX}${highest}" \
         "$(sched_history_lines)" \
         "$(suite_result_history_lines)" \
@@ -3969,6 +3984,7 @@ suite_rerun_unfinished() {
         ui_section "Resume plan"
         ui_kv "Tags" "${SUITE_TAGS[*]}"
         ui_kv "Suite ID" "$SUITE_ID"
+        ui_kv "Start time" "$(fmt_wallclock "${SUITE_START_EPOCH:-$(date +%s)}")"
         ui_kv "Cases" "${#SUITE_Q_TAG[@]}"
         if [ "$SUITE_MIN_PROCESSORS" -eq "$SUITE_MAX_PROCESSORS" ]; then
             ui_kv "Processors / case" "$SUITE_MAX_PROCESSORS"
@@ -4076,8 +4092,13 @@ suite_rerun_unfinished() {
         printf 'nextCase=%s\n' "$((highest + 1))"
     } > "$SUITE_ROOT/sequence"
 
+    local endEpoch
+    endEpoch=$(date +%s)
     ui_section "Resume summary"
     ui_kv "Tags" "${SUITE_TAGS[*]}"
+    ui_kv "Start time" "$(fmt_wallclock "${SUITE_START_EPOCH:-$endEpoch}")"
+    ui_kv "End time" "$(fmt_wallclock "$endEpoch")"
+    ui_kv "Duration" "$(fmt_duration $(( endEpoch - ${SUITE_START_EPOCH:-$endEpoch} )))"
     ui_kv "Rerun cases" "${#SUITE_Q_TAG[@]}"
     ui_kv "Highest case" "${SUITE_PREFIX}${highest}"
     ui_kv "Next case" "${SUITE_PREFIX}$((highest + 1))"
@@ -4093,7 +4114,7 @@ suite_rerun_unfinished() {
         "Tags: ${SUITE_TAGS[*]}" \
         "Cases rerun: ${#SUITE_Q_TAG[@]}" \
         "Finalized only: $finalizeOnly" \
-        "Elapsed: $(fmt_duration $(( $(date +%s) - ${SUITE_START_EPOCH:-$(date +%s)} )))" \
+        "$(suite_time_lines)" \
         "$(sched_history_lines)" \
         "$(suite_result_history_lines)" \
         "$([ ${#failedLines[@]} -gt 0 ] && printf 'Failed cases:\n')" \
@@ -5076,6 +5097,7 @@ suite_handle_interrupt() {
 
     history_log "$context interrupted" \
         "Tags: ${SUITE_TAGS[*]}" \
+        "$(suite_time_lines)" \
         "Finished before the stop: ${finished[*]:-none}" \
         "Stopped while running: ${interrupted[*]:-none}" \
         "Never started: ${notStarted[*]:-none}" \

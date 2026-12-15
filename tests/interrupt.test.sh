@@ -34,6 +34,8 @@ test_slow_local_interrupt_then_resume() {
     local top
     top=$(history_top)
     assert_contains "$top" "Suite run interrupted" "history entry"
+    assert_match "$top" "Started: 20[0-9][0-9]-" "the interrupted run records when it started"
+    assert_match "$top" "Elapsed: [0-9]{2}:[0-9]{2}:[0-9]{2}" "and how long it ran"
     assert_contains "$top" "Stopped while running:" "history lists the stopped cases"
     assert_contains "$top" "Resume with: allParametric -r" "history says how to continue"
 

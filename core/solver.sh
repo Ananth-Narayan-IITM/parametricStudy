@@ -71,7 +71,7 @@ handle_manual_termination() {
         printf 'Terminated:  %s\n' "$(fmt_wallclock "${when:-$(date +%s)}")"
         printf 'By:          %s\n' "${by:-unknown}"
         printf 'Reason:      %s\n' "${comment:-none}"
-        printf 'Solver exit: %s (killed on request)\n' "$solverRc"
+        printf 'Solver exit: %s (stopped on request through the file ABORT)\n' "$solverRc"
     } > TERMINATED.txt
     printf 'terminated manually by %s: %s' "${by:-the user}" "${comment:-no reason given}" > .terminated
 
@@ -87,5 +87,5 @@ handle_manual_termination() {
             ui_warn "Could not reconstruct $caseName; the processor folders are archived instead"
         fi
     fi
-    rm -f "$termFile"
+    rm -f "$termFile" ABORT
 }

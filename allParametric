@@ -81,7 +81,8 @@ Cases
   -c, --case NAME         Show one case; follows the log while it runs
   -R, --rerun C...        Rerun named cases from the base case (C or tag/C)
   -D, --delete-cases C... Delete cases, their logs and database rows
-  -X, --terminate C...    Stop a running case on purpose (not converging); its files are kept
+  -X, --terminate C...    Stop a running case on purpose (not converging): creates the file ABORT
+                          in its working folder; the controlDict makes OpenFOAM write and stop
   -W, --reason "text"     Why (asked for when left out); stored with the case and in the history
 
 Tags and numbering

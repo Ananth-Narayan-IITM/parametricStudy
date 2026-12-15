@@ -5,8 +5,11 @@
 #
 #   allParametric -X <case...> [-W "reason"]       (--terminate, --reason)
 #
-# Use it when the log shows a case is not going to converge.  Only the solver of
-# that case is stopped; the running suite goes on with every other case.  The
+# Use it when the log shows a case is not going to converge.  The solver is not
+# killed: an empty file ABORT is created in the working folder of the case, and the
+# controlDict of the case makes OpenFOAM write its data and stop when that file
+# appears (a kill can lose the data of the current write time).  Only that case
+# is affected; the running suite goes on with every other case.  The
 # case counts as FINISHED (state DONE) with the note "terminated manually by
 # <user>: <reason>": its files are archived like those of any finished case and,
 # for a case on another node, pulled back to the master into the normal place
@@ -15,25 +18,33 @@
 # (TERMINATED.txt) and parametricHistory.txt.
 # --------------------------------------------------
 
-# Script run where the solver lives.  $1 = pid of the case's Allrun.
-terminate_kill_script() {
+# Script run where the solver lives: wait until the solver (pid $1) has stopped,
+# at most $2 seconds.  Exit 0 = stopped, 1 = still running.
+terminate_wait_script() {
     cat <<'EOS'
 pid=$1
-kt() {
-    local c
-    for c in $(pgrep -P "$1" 2>/dev/null); do kt "$c" "$2"; done
-    kill -"$2" "$1" 2>/dev/null
-}
-kt "$pid" TERM
-for i in 1 2 3 4 5 6 7 8 9 10; do
+limit=$2
+i=0
+while [ "$i" -lt "$limit" ]; do
     kill -0 "$pid" 2>/dev/null || exit 0
     sleep 1
+    i=$((i + 1))
 done
-kt "$pid" KILL
-sleep 1
 kill -0 "$pid" 2>/dev/null && exit 1
 exit 0
 EOS
+}
+
+# Seconds -X waits for the solver to stop after ABORT (paramDict terminateWait)
+terminate_wait_seconds() {
+    local v
+    v=$(foamDictionary "$CASE_DIR/system/paramDict" -entry terminateWait -value 2>/dev/null | tr -d '"[:space:]')
+    if [[ "$v" =~ ^[0-9]+$ ]] && [ "$((10#$v))" -ge 1 ]; then
+        printf '%s' "$((10#$v))"
+    else
+        [ -n "$v" ] && ui_warn "terminateWait must be a number of seconds >= 1 (got '$v'); using 120" >&2
+        printf '120'
+    fi
 }
 
 # Run a command text on the node of a case.  Sets nothing; returns its status.
@@ -174,7 +185,8 @@ terminate_cases() {
 terminate_one() {
     local tag=$1 caseName=$2 reason=$3 by=$4 now=$5
     local LOC_NODE="" LOC_TRANSPORT=local LOC_RUNTIME=openfoam LOC_ROOT="" LOC_CONTAINER=""
-    local baseDir workDir termFile pidFile pid label body
+    local baseDir workDir termFile pidFile pid label body abortFile waitSec
+    TERM_STILL_RUNNING=0
 
     label="${tag:+$tag/}$caseName"
     baseDir="$CASE_DIR${tag:+/tags/$tag}"
@@ -204,16 +216,27 @@ terminate_one() {
         return 1
     fi
 
-    ui_info "Stopping the solver of $label on ${LOC_NODE:-this machine} (pid $pid)"
-    if [ "$LOC_RUNTIME" == "container" ] && [ "$LOC_TRANSPORT" == "ssh" ] && [ -n "$LOC_CONTAINER" ]; then
-        terminate_kill_script | terminate_on_node ssh "$LOC_NODE" "docker exec -i '$LOC_CONTAINER' bash -s $pid"
-    else
-        terminate_kill_script | terminate_on_node "$LOC_TRANSPORT" "$LOC_NODE" "bash -s $pid"
-    fi
-    if [ $? -ne 0 ]; then
-        ui_error "$label: the solver did not stop; check the node"
+    # ABORT in the working folder of the case: OpenFOAM writes and stops by itself
+    abortFile="$workDir/ABORT"
+    if ! terminate_on_node "$LOC_TRANSPORT" "$LOC_NODE" "touch '$abortFile'" </dev/null; then
+        ui_error "$label: could not create $abortFile on ${LOC_NODE:-this machine}"
         terminate_on_node "$LOC_TRANSPORT" "$LOC_NODE" "rm -f '$termFile'" </dev/null
         return 1
+    fi
+    waitSec=$(terminate_wait_seconds)
+    ui_info "Asked the solver of $label on ${LOC_NODE:-this machine} (pid $pid) to write and stop (file ABORT); waiting up to ${waitSec}s"
+    if [ "$LOC_RUNTIME" == "container" ] && [ "$LOC_TRANSPORT" == "ssh" ] && [ -n "$LOC_CONTAINER" ]; then
+        terminate_wait_script | terminate_on_node ssh "$LOC_NODE" "docker exec -i '$LOC_CONTAINER' bash -s $pid $waitSec"
+    else
+        terminate_wait_script | terminate_on_node "$LOC_TRANSPORT" "$LOC_NODE" "bash -s $pid $waitSec"
+    fi
+    if [ $? -ne 0 ]; then
+        # not killed: it may be in the middle of a long write; the note stays, so the
+        # case is recorded as terminated when the solver ends
+        ui_warn "$label: the solver is still running after ${waitSec}s; ABORT stays in place and it stops at its next check"
+        ui_info "It is recorded as terminated when it ends.  If it never stops, the controlDict does not watch the file ABORT"
+        TERM_STILL_RUNNING=1
+        return 0
     fi
 
     ui_ok "Solver of $label stopped"

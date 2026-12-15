@@ -123,6 +123,7 @@ test_slow_terminate_local_case() {
     terminate_while_running local
     assert_rc 0 "$TERM_RC" "-X succeeds"
     assert_contains "$TERM_OUT" "Solver of alpha/c1 stopped" "reported"
+    assert_contains "$TERM_OUT" "(file ABORT)" "says that the solver was asked, not killed"
     assert_rc 0 "$BG_RC" "the suite finishes normally: a terminated case is not a failure"
     assert_contains "$BG_OUT" "Completed alpha/c1" "reported as completed"
     assert_contains "$BG_OUT" "terminated manually by" "with the note"
@@ -135,7 +136,7 @@ test_slow_terminate_local_case() {
 test_slow_terminate_case_on_a_node() {
     terminate_while_running ssh
     assert_rc 0 "$TERM_RC" "-X succeeds against the node"
-    assert_contains "$TERM_OUT" "Stopping the solver of alpha/c1 on fakenode" "names the node"
+    assert_contains "$TERM_OUT" "Asked the solver of alpha/c1 on fakenode" "names the node"
     assert_rc 0 "$BG_RC" "the suite finishes normally"
     assert_contains "$BG_OUT" "Completed alpha/c1" "completed"
     check_terminated_case ssh "residuals diverge after 200 iterations"
@@ -147,6 +148,53 @@ test_slow_terminate_case_of_the_local_scheduler_node() {
     assert_rc 0 "$TERM_RC" "-X succeeds"
     assert_rc 0 "$BG_RC" "suite ok"
     check_terminated_case dist "residuals diverge after 200 iterations"
+}
+
+test_slow_terminate_uses_the_abort_file_not_a_signal() {
+    # the solver gets no signal: it stops by itself when ABORT appears, and the
+    # archive says so
+    new_suite empty
+    export FAKE_SLEEP=30
+    bg_run -d -y -T alpha
+    wait_for_files 60 "$W/tags/alpha/parametricWork/c1/started.txt" || t_fail "case c1 did not start"
+    unset FAKE_SLEEP
+    sleep 1
+    eng -X c1 -W "stop through ABORT"
+    assert_rc 0 "$RC" "-X"
+    wait "$BGPID"
+    assert_file_contains "$W/tags/alpha/parametricStudy/c1/TERMINATED.txt" "stopped on request through the file ABORT" "the archive records the way it stopped"
+    assert_file_contains "$W/tags/alpha/parametricStudy/c1/TERMINATED.txt" "Solver exit: 0" "the solver ended normally (exit 0), it was not killed"
+    assert_missing "$W/tags/alpha/parametricStudy/c1/ABORT" "the ABORT file is not left in the archive"
+    assert_exists "$W/tags/alpha/parametricStudy/c1/0.5/partial" "the data it wrote is there"
+}
+
+test_slow_terminate_when_the_solver_ignores_abort() {
+    # a controlDict without the ABORT trigger: nothing is killed, the user is told
+    new_suite empty
+    sed -i 's/^while \[ "\$n" -gt 0 \] \&\& \[ ! -f ABORT \]; do/while [ "$n" -gt 0 ]; do/' "$W/tags/alpha/Allrun"
+    grep -q 'if \[ -f ABORT \]' "$W/tags/alpha/Allrun" && sed -i 's/^if \[ -f ABORT \]; then exit 0; fi//' "$W/tags/alpha/Allrun"
+    echo 'terminateWait 2;' >> "$W/system/paramDict"
+    export FAKE_SLEEP=8
+    bg_run -d -y -T alpha
+    wait_for_files 60 "$W/tags/alpha/parametricWork/c1/started.txt" || t_fail "case c1 did not start"
+    unset FAKE_SLEEP
+    sleep 1
+    eng -X c1 -W "solver without ABORT trigger"
+    assert_rc 0 "$RC" "-X does not fail"
+    assert_contains "$OUT" "still running after 2s" "the user is told the solver did not stop"
+    assert_contains "$OUT" "does not watch the file ABORT" "and why that may be"
+    wait "$BGPID"
+    assert_file_contains "$W/tags/alpha/parametricStudy/c1/TERMINATED.txt" "Reason:      solver without ABORT trigger" "when the solver ends the case is recorded as terminated"
+}
+
+test_terminate_wait_key_is_checked() {
+    new_suite ok
+    echo 'terminateWait soon;' >> "$W/system/paramDict"
+    eng -X c1 -W x -n
+    assert_rc 1 "$RC" "no running case here"
+    echo 'terminateWordd 1;' >> "$W/system/paramDict"
+    eng -k
+    assert_contains "$OUT" "unknown key 'terminateWordd'" "typos next to the new key are caught"
 }
 
 test_slow_terminated_case_is_shown_and_not_rerun() {

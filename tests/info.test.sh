@@ -223,3 +223,37 @@ test_metadata_table_wraps_long_comments() {
     assert_contains "$OUT" "inside its" "continuation is on a following line, not cut"
     assert_not_contains "$OUT" "~" "nothing is truncated with ~ in the tables"
 }
+
+# ---------------- start, end and duration of a run ----------------
+
+test_slow_run_shows_and_records_start_end_and_duration() {
+    new_suite empty
+    eng -d -y -T alpha
+    assert_rc 0 "$RC" "run"
+    assert_match "$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | sed -n '/Suite plan/,/Cases/p')" "Start time +20[0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9:]{8}" "the suite plan shows the start time"
+    local summary
+    summary=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | sed -n '/Suite summary/,$p')
+    assert_match "$summary" "Start time +20[0-9][0-9]-" "the summary shows the start time"
+    assert_match "$summary" "End time +20[0-9][0-9]-" "the end time"
+    assert_match "$summary" "Duration +[0-9]{2}:[0-9]{2}:[0-9]{2}" "and the duration"
+    local top
+    top=$(history_top)
+    assert_contains "$top" "Suite run completed" "history entry"
+    assert_match "$top" "Started: 20[0-9][0-9]-" "the history has the start time"
+    assert_match "$top" "Finished: 20[0-9][0-9]-" "the end time"
+    assert_match "$top" "Elapsed: [0-9]{2}:[0-9]{2}:[0-9]{2}" "and the duration"
+}
+
+test_slow_resume_shows_and_records_start_end_and_duration() {
+    new_suite failed
+    eng -r -y
+    assert_match "$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | sed -n '/Resume plan/,/Cases/p')" "Start time +20[0-9][0-9]-" "the resume plan shows the start time"
+    local summary
+    summary=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | sed -n '/Resume summary/,$p')
+    assert_match "$summary" "End time +20[0-9][0-9]-" "end time"
+    assert_match "$summary" "Duration +[0-9]{2}:[0-9]{2}:[0-9]{2}" "duration"
+    local top
+    top=$(history_top)
+    assert_match "$top" "Started: 20[0-9][0-9]-" "history start"
+    assert_match "$top" "Finished: 20[0-9][0-9]-" "history end"
+}

@@ -183,7 +183,10 @@ echo "partial" > 0.5/partial
 echo "decomposed" > processor0/0.5/U
 echo "started" > started.txt
 echo "solver iteration 1 residual 1e-3"
-sleep "${FAKE_SLEEP:-0}"
+# like a solver whose controlDict watches the file ABORT (allParametric -X)
+n=$(( ${FAKE_SLEEP:-0} * 5 ))
+while [ "$n" -gt 0 ] && [ ! -f ABORT ]; do sleep 0.2; n=$((n - 1)); done
+if [ -f ABORT ]; then exit 0; fi
 M=$(foamDictionary calculationScript -entry M -value 2>/dev/null)
 if [ "$M" == "99" ]; then
     echo "fake solver failure" >&2

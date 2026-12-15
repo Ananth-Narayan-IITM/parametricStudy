@@ -36,7 +36,7 @@ CHECK_KNOWN_KEYS=" FoamFile solver studyType prefix processors tag tagCases tagM
  parameters sets workerRuntime containerImage containerUser containerSource containerMount
  containerEnvScript containerGroup containerShmSize containerAllmake containerAllmakeLocal
  containerAllmakeTimeout containerKeepOnFailure scheduling smokeCases smokeWait smokeFailFast
- minSamples timingHalfLife "
+ minSamples timingHalfLife terminateWait "
 CHECK_KNOWN_KEYS=" $(printf '%s' "$CHECK_KNOWN_KEYS" | tr '\n' ' ' | tr -s ' ') "
 
 # Closest known key for a typo (edit distance <= 2), empty when none.
