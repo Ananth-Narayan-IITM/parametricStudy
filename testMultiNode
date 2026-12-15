@@ -360,6 +360,36 @@ if [ "$usedNodes" -lt "$requiredNodes" ]; then
     fail=1
 fi
 
+# Scheduling history: every finished case is recorded with the node that ran it,
+# and the planning commands work on the result.
+OBS="$WORK/paramTimings/observations.csv"
+if [ ! -f "$OBS" ]; then
+    echo "[FAIL] timing history not written: $OBS"
+    fail=1
+else
+    obsRows=$(awk -F, 'NR > 1 && $11 == "DONE" { c++ } END { print c + 0 }' "$OBS")
+    if [ "$obsRows" -ne "$totalCases" ]; then
+        echo "[FAIL] timing history has $obsRows row(s) for $totalCases case(s)"
+        fail=1
+    fi
+    for row in "${rows[@]}"; do
+        IFS=, read -r caseName tag nodeAlias status jobId <<< "$row"
+        histNode=$(awk -F, -v t="$tag" -v c="$caseName" '$2 == t && $3 == c { n = $5 } END { print n }' "$OBS")
+        if [ "$histNode" != "$nodeAlias" ]; then
+            echo "[FAIL] $tag/$caseName: history says node '$histNode', table says '$nodeAlias'"
+            fail=1
+        fi
+    done
+fi
+"$SOURCE_DIR/allParametric" "$WORK" --plan >"$WORK/planCheck.log" 2>&1 || {
+    echo "[FAIL] allParametric --plan failed (see $WORK/planCheck.log)"
+    fail=1
+}
+"$SOURCE_DIR/allParametric" "$WORK" --show-timings >"$WORK/timingsCheck.log" 2>&1 || {
+    echo "[FAIL] allParametric --show-timings failed (see $WORK/timingsCheck.log)"
+    fail=1
+}
+
 # Verify worker temp roots are removed after a successful run.
 while IFS= read -r line <&3 || [ -n "$line" ]; do
     line=${line%%#*}

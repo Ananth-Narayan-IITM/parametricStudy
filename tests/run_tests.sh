@@ -6,11 +6,11 @@
 #
 #   -v          print every passed assertion
 #   -q          quick: skip the slow tests that start real scheduler runs
-#   -j N        run N tests in parallel (default 1; 'auto' = number of CPUs)
+#   -j N        run N tests in parallel (default 1; 'auto' = half of the CPUs)
 #   -k pattern  run only tests whose name contains pattern
 #   file ...    run only these test files (default: tests/*.test.sh)
 #
-# Parallel: tests/run_tests.sh -j auto  (about 2 minutes instead of 16).
+# Parallel: tests/run_tests.sh -j auto  (about 2 minutes instead of 16; 'auto' = half the CPUs).
 # Each tests/<name>.test.sh defines functions called test_*.  Every test runs
 # in its own temporary directory.  The fake solver needs no MPI or SSH.
 # Exit status is 0 only when every assertion passed.
@@ -31,7 +31,7 @@ while [ $# -gt 0 ]; do
         -v) T_VERBOSE=1 ;;
         -q) T_QUICK=1 ;;
         -k) shift; PATTERN=$1 ;;
-        -j) shift; JOBS=$1; [ "$JOBS" == auto ] && JOBS=$(nproc) ;;
+        -j) shift; JOBS=$1; [ "$JOBS" == auto ] && JOBS=$(( $(nproc) / 2 )) ;;
         --one) shift; ONE_FN=$1 ;;
         -h|--help) sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) FILES+=("$1") ;;
