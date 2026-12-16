@@ -439,6 +439,25 @@ test_store_survives_delete_clean_and_tag_deletion() {
     assert_exists "$W/paramTimings/observations.csv" "--purge keeps the history"
 }
 
+test_model_survives_a_delete_run_and_an_append_run() {
+    # -d deletes the results, never the model: history, learned corrections,
+    # node ranking and the slowdown curves stay (and no backup is made)
+    new_suite ok
+    mkdir -p "$W/paramTimings"
+    printf 'epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread,copies\n1,nodeA,alpha/c1,1,1.00,1.4000,10,2,0.01,2\n' > "$W/paramTimings/contention.csv"
+    printf 'node,speed,epoch\nnodeA,1.0,1\n' > "$W/paramTimings/nodeSpeed.csv"
+    printf 'kind,name,value\nrho,alpha,1.1000\n' > "$W/paramTimings/model.csv"
+    local sums
+    sums=$(cd "$W/paramTimings" && md5sum contention.csv nodeSpeed.csv model.csv)
+    eng -d -y
+    assert_rc_out 0 "$RC" "a delete run"
+    assert_eq "$sums" "$(cd "$W/paramTimings" && md5sum contention.csv nodeSpeed.csv model.csv)" "-d keeps curves, node ranking and learned corrections"
+    assert_exists "$W/paramTimings/observations.csv" "-d keeps the history (and adds the new cases)"
+    assert_eq "0" "$(find "$W" -maxdepth 3 -name '\[backup*' | wc -l | tr -d ' ')" "-d leaves no backup folders"
+    eng -a -y
+    assert_eq "$sums" "$(cd "$W/paramTimings" && md5sum contention.csv nodeSpeed.csv model.csv)" "-a keeps them too"
+}
+
 test_store_gets_new_rows_and_no_duplicates() {
     new_suite ok
     local n1 n2
