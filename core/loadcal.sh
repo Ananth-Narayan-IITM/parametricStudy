@@ -205,7 +205,7 @@ loadcal_node_worker() {
         fi
         rows=$(tail -n +$((n0 + 1)) "$dir/paramTimings/observations.csv")
         while IFS=, read -r epoch tag cs solver nd ranks cells wall peak load st est eng params; do
-            [ -n "$tag" ] || continue
+            [ -n "$tag" ] && [ "$epoch" != "epoch" ] || continue
             key="$tag|$params"
             b=${bidx[$key]:--1}
             printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$node" "$repeat" "$id" "$b" "$ranks" "$wall" "${load:-0}" "$st" >> "$res"

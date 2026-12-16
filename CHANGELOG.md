@@ -17,6 +17,8 @@
   packs one node until it crawls) and `-P`/the launch messages show durations that include
   it.  Without `contention.csv` everything behaves as before.  `--show-timings` lists the
   curves.
+- Verified on real DAFoam containers (this PC + taylor): taylor slows a 4-rank case by
+  1.05x with one other case, 1.57x with two, 1.73x with three, 1.94x with four.
 
 ## 2026-12-16 — Fixes from the first real multi-node planned run
 

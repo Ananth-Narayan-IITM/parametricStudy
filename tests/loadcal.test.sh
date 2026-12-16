@@ -203,6 +203,8 @@ test_slow_calibrate_load_measures_the_slowdown() {
     s1=$(awk -F, '$2 == "nodeA" && $10 == 1 { print $6 }' "$f")
     near "$s1" 1.0 0.01 "alone is the reference"
     assert_missing "$W/paramTimings/calibration.load.run" "the private copies are removed"
+    assert_missing "$W/paramTimings/calibration.logs" "no logs are kept when every level went well"
+    assert_not_contains "$OUT" "went wrong" "nothing is reported as wrong"
     assert_contains "$(history_text)" "Load calibration" "in the history"
     # the scheduler picks the curve up
     eng --show-timings
