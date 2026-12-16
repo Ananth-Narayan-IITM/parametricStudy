@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-16 — Fixes from the first real multi-node planned run
+
+- **Planner no longer waits for ever on a slow node.**  A running case that took longer
+  than estimated was treated as "about to finish" (15% of its estimate left), so the
+  planner kept reserving the busy node while other nodes were idle.  The scheduler now
+  learns a slowdown factor per node during the run (finished cases and overrunning
+  cases), applies it to the node speed and to the remaining time, and assumes a case
+  that overruns needs a quarter more of its elapsed time.
+- **`--calibrate` run 2 failed on remote container nodes.**  Run 2 switched
+  `containerAllmake` off to compile once, but a remote worker compiles inside its own
+  container, which is gone after run 1.  Only the local compile is skipped now.  The
+  log of a failed calibration run is kept in `paramTimings/calibration.logs/`.
+- **Smoke test:** a smoke case whose planned node has no free CPUs goes to another node.
+
 ## 2026-12-16 — Real tests on taylor (host OpenFOAM and DAFoam container)
 
 - `--plan` numbered the cases after the existing results, but a normal run backs

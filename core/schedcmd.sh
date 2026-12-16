@@ -402,7 +402,7 @@ sched_calibrate_command() {
 
     suite_lock || return 1
     calDir="$(timings_dir)/calibration.run"
-    rm -rf "$calDir"
+    rm -rf "$calDir" "$(timings_dir)/calibration.logs"
     mkdir -p "$calDir" || { suite_unlock; return 1; }
 
     # ---- one private copy of the case per node ----
@@ -443,8 +443,9 @@ sched_calibrate_command() {
         for ((i=0;i<${#cnodes[@]};i++)); do
             node=${cnodes[$i]}
             if [ "$repeat" -eq 2 ]; then
-                # compile only once per worker
-                foamDictionary "$calDir/$node/system/paramDict" -entry containerAllmake -set false >/dev/null 2>&1
+                # The local source stays compiled on this machine, so it is built once.
+                # A remote worker compiles inside its own container, which is gone after run 1:
+                # containerAllmake stays as the study has it, or run 2 would start without the solver.
                 foamDictionary "$calDir/$node/system/paramDict" -entry containerAllmakeLocal -set false >/dev/null 2>&1
             fi
             (
@@ -480,7 +481,10 @@ sched_calibrate_command() {
                 cstat[$node]=ok
                 cpeak[$node]=$(awk -F, 'NR > 1 && $11 == "DONE" { p = $9 } END { print p + 0 }' "$calDir/$node/paramTimings/observations.csv" 2>/dev/null)
             else
-                ui_error "Run $repeat on $node failed (log: $calDir/$node/calibrate.$repeat.log)"
+                # the private folder is removed at the end: keep the log of a failed run
+                mkdir -p "$(timings_dir)/calibration.logs" 2>/dev/null
+                cp "$calDir/$node/calibrate.$repeat.log" "$(timings_dir)/calibration.logs/$node.$repeat.log" 2>/dev/null
+                ui_error "Run $repeat on $node failed (log: $(timings_dir)/calibration.logs/$node.$repeat.log)"
                 [ -z "${cstat[$node]:-}" ] && cstat[$node]=failed
             fi
         done

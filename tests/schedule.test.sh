@@ -644,6 +644,38 @@ test_cli_completion_knows_the_new_options() {
     done
 }
 
+# ---------------------------------------------------------------- live correction
+
+test_live_slowdown_is_learned_and_never_waits_for_ever() {
+    local out
+    out=$(
+        SCHEDULE_OPT=auto
+        source "$CORE/schedule.sh" 2>/dev/null
+        now=$(date +%s)
+        # a case estimated at 100 s that really took 220 s on nodeA
+        SCHED_RUN_NODE[t|c1]=nodeA; SCHED_RUN_EST[t|c1]=100; SCHED_RUN_T0[t|c1]=$((now - 220))
+        sched_live_learn "t|c1" DONE
+        printf 'learned=%s\n' "${SCHED_LIVE_F[nodeA]}"
+        # the same node, a second case 100 s -> 100 s: the factor moves back toward 1
+        SCHED_RUN_NODE[t|c2]=nodeA; SCHED_RUN_EST[t|c2]=100; SCHED_RUN_T0[t|c2]=$((now - 100))
+        sched_live_learn "t|c2" DONE
+        printf 'second=%s\n' "${SCHED_LIVE_F[nodeA]}"
+        # a failed case teaches nothing
+        SCHED_RUN_NODE[t|c3]=nodeB; SCHED_RUN_EST[t|c3]=100; SCHED_RUN_T0[t|c3]=$((now - 300))
+        sched_live_learn "t|c3" FAILED
+        printf 'failed=%s\n' "${SCHED_LIVE_F[nodeB]:-none}"
+        # a case that runs far longer than estimated raises the factor of its node at once
+        SCHED_RUN_NODE[t|c4]=nodeC; SCHED_RUN_EST[t|c4]=60; SCHED_RUN_T0[t|c4]=$((now - 180))
+        printf 'running=%s\n' "$(sched_live_factor nodeC)"
+        printf 'idle=%s\n' "$(sched_live_factor nodeD)"
+    )
+    assert_contains "$out" "learned=2.200" "a case that took 2.2x its estimate sets the factor"
+    assert_contains "$out" "second=1.600" "the next case moves it toward what it sees (0.5 old + 0.5 new)"
+    assert_contains "$out" "failed=none" "a failed case teaches nothing"
+    assert_contains "$out" "running=3.000" "an overrunning case counts at once"
+    assert_contains "$out" "idle=1" "a node without evidence keeps the estimate"
+}
+
 # ---------------------------------------------------------------- commands without a run
 
 test_plan_without_history_is_first_come_first_served() {

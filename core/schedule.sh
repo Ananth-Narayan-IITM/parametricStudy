@@ -25,6 +25,8 @@ declare -gA SCHED_RUN_EST=()
 declare -gA SCHED_RUN_T0=()
 declare -gA SCHED_RUN_MEM=()
 declare -gA SCHED_RUN_SMOKE=()
+# how much slower than estimated the cases of this run really are on a node (learned live)
+declare -gA SCHED_LIVE_F=()
 declare -gA SCHED_PLAN_NODE=()
 declare -gA SCHED_PLAN_START_MS=()
 declare -gA SCHED_PLAN_OVER=()
@@ -277,7 +279,7 @@ sched_begin() {
     SCHED_SMOKE_PHASE=0
     SCHED_PLAN_DIRTY=1
     SCHED_HOLDING=0
-    SCHED_RUN_NODE=(); SCHED_RUN_RANKS=(); SCHED_RUN_EST=(); SCHED_RUN_T0=(); SCHED_RUN_MEM=(); SCHED_RUN_SMOKE=()
+    SCHED_RUN_NODE=(); SCHED_RUN_RANKS=(); SCHED_RUN_EST=(); SCHED_RUN_T0=(); SCHED_RUN_MEM=(); SCHED_RUN_SMOKE=(); SCHED_LIVE_F=()
     SCHED_SMOKE_SET=(); SCHED_PEAK_KB=(); SCHED_WARNED=(); SCHED_RESULT_TEXT=""
     rm -f "$SUITE_ROOT/estimates.tsv" 2>/dev/null
 
@@ -323,12 +325,46 @@ sched_begin() {
 # Registry of running cases
 # --------------------------------------------------
 
+# A case of this run ended on a node: remember how its real time compares with the
+# estimate (a loaded node, shared memory bandwidth or other users make cases there
+# slower than the calibration, which ran one case alone).
+sched_live_learn() {
+    local key=$1 state=$2 node est el
+    [ "$state" == "DONE" ] || return 0
+    node=${SCHED_RUN_NODE[$key]:-}; est=${SCHED_RUN_EST[$key]:-0}
+    [ -n "$node" ] && [ "$est" -gt 0 ] || return 0
+    el=$(( $(date +%s) - ${SCHED_RUN_T0[$key]:-0} ))
+    [ "$el" -ge 20 ] || return 0
+    SCHED_LIVE_F[$node]=$(awk -v old="${SCHED_LIVE_F[$node]:-}" -v el="$el" -v est="$est" 'BEGIN {
+        r = el / est
+        if (old == "") f = r; else f = 0.5 * old + 0.5 * r
+        if (f < 0.8) f = 0.8
+        if (f > 6) f = 6
+        printf "%.3f", f }')
+}
+
+# The factor to apply to the estimates on a node right now: what finished cases of
+# this run showed, and at least what the cases that are running there already show.
+sched_live_factor() {
+    local node=$1 key now el est f
+    now=$(date +%s)
+    f=${SCHED_LIVE_F[$node]:-1}
+    for key in "${!SCHED_RUN_NODE[@]}"; do
+        [ "${SCHED_RUN_NODE[$key]}" == "$node" ] || continue
+        est=${SCHED_RUN_EST[$key]:-0}; [ "$est" -gt 0 ] || continue
+        el=$((now - ${SCHED_RUN_T0[$key]}))
+        f=$(awk -v f="$f" -v el="$el" -v est="$est" 'BEGIN { r = el / est; if (r > f) f = r; if (f > 6) f = 6; printf "%.3f", f }')
+    done
+    printf '%s' "$f"
+}
+
 sched_registry_refresh() {
     local key tag caseName state
     for key in "${!SCHED_RUN_NODE[@]}"; do
         tag=${key%%|*}; caseName=${key#*|}
         state=$(suite_case_state "$tag" "$caseName")
         if [ "$state" != "RUNNING" ]; then
+            sched_live_learn "$key" "$state"
             unset 'SCHED_RUN_NODE[$key]' 'SCHED_RUN_RANKS[$key]' 'SCHED_RUN_EST[$key]' \
                   'SCHED_RUN_T0[$key]' 'SCHED_RUN_MEM[$key]' 'SCHED_RUN_SMOKE[$key]'
         fi
@@ -436,7 +472,7 @@ sched_allowed_lists() {
 sched_write_plan_input() {
     local -n PEND=$1
     local file=$2
-    local i node k=0 key safe cores online mem rem est el now ranks allowed fallback smoke
+    local i node k=0 key safe cores online mem rem est el now ranks allowed fallback smoke lf proj
 
     now=$(date +%s)
     {
@@ -454,15 +490,24 @@ sched_write_plan_input() {
                 online=1
             fi
             mem=${SCHED_NODE_MEM[$node]:-0}
-            printf 'N\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$node" "$safe" "${SCHED_SPEED[$node]:-1}" "$online" "$mem" "$k" "$cores"
+            lf=$(sched_live_factor "$node")
+            printf 'N\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$node" "$safe" \
+                "$(awk -v s="${SCHED_SPEED[$node]:-1}" -v f="$lf" 'BEGIN { printf "%.4f", s / f }')" "$online" "$mem" "$k" "$cores"
             k=$((k + 1))
         done
         for key in "${!SCHED_RUN_NODE[@]}"; do
             est=${SCHED_RUN_EST[$key]}
             el=$((now - ${SCHED_RUN_T0[$key]}))
-            rem=$((est - el))
-            [ "$rem" -lt $((est * 15 / 100)) ] && rem=$((est * 15 / 100))
-            [ "$rem" -lt 30 ] && rem=30
+            # total time expected here: the estimate times what this node has shown in
+            # this run; a case that already runs longer than that is assumed to need
+            # another quarter of its time (never "about to finish" for ever)
+            lf=$(sched_live_factor "${SCHED_RUN_NODE[$key]}")
+            rem=$(awk -v est="$est" -v el="$el" -v f="$lf" 'BEGIN {
+                proj = est * f
+                if (el > proj) proj = el * 1.25
+                r = proj - el
+                if (r < 30) r = 30
+                printf "%.0f", r }')
             printf 'R\t%s\t%s\t%s\t%s\t%s\n' "${SCHED_RUN_NODE[$key]}" "${SCHED_RUN_RANKS[$key]}" "$rem" "${SCHED_RUN_MEM[$key]:-0}" "${SCHED_RUN_SMOKE[$key]:-0}"
         done
         for ((i=0;i<${#SUITE_Q_TAG[@]};i++)); do
@@ -601,7 +646,7 @@ sched_smoke_status() {
 sched_pick_next() {
     local pendName=$1
     local -n PEND=$pendName
-    local i idx node startMs elapsedMs ranks st pendingN=0 firstPending=-1 over
+    local i idx node startMs elapsedMs ranks st pendingN=0 firstPending=-1 over smokeBlocked=-1
 
     SCHED_PICK_IDX=-1; SCHED_PICK_NODE=""; SCHED_PICK_OVER=0; SCHED_HOLDING=0
     [ "$SCHED_ACTIVE" -eq 1 ] || return 1
@@ -643,12 +688,46 @@ sched_pick_next() {
         [ "$startMs" -ge 0 ] || continue
         [ "$startMs" -le $((elapsedMs + 500)) ] || continue
         ranks=$(suite_tag_processors_of "${SUITE_Q_TAG[$idx]}")
-        sched_capacity_ok "$node" "$ranks" || continue
+        if ! sched_capacity_ok "$node" "$ranks"; then
+            [ "$SCHED_SMOKE_PHASE" -eq 1 ] && [ "$smokeBlocked" -lt 0 ] && smokeBlocked=$idx
+            continue
+        fi
         SCHED_PICK_IDX=$idx
         SCHED_PICK_NODE=$node
         SCHED_PICK_OVER=${SCHED_PLAN_OVER[$idx]:-0}
         return 0
     done
+
+    # A smoke case whose planned node has no room (other users, fewer free CPUs): use
+    # another node that has, but never the node of the other smoke case, so the test
+    # does not wait for one busy node while the rest of the cluster is idle.
+    if [ "$smokeBlocked" -ge 0 ]; then
+        local cand allowed fallback okNode
+        ranks=$(suite_tag_processors_of "${SUITE_Q_TAG[$smokeBlocked]}")
+        IFS=$'\t' read -r allowed fallback <<< "$(sched_allowed_lists "${SUITE_Q_TAG[$smokeBlocked]}")"
+        for cand in $(sched_nodes); do
+            if [ "${DIST_ENABLED:-0}" -eq 1 ]; then
+                [ "${DIST_NODE_ONLINE[$cand]:-0}" -eq 1 ] || continue
+                [ "${DIST_NODE_STOPPED[$cand]:-0}" -eq 1 ] && continue
+            fi
+            okNode=0
+            if [ "$allowed" == "*" ]; then okNode=1; else
+                case ",$allowed,$fallback," in *",$cand,"*) okNode=1 ;; esac
+            fi
+            [ "$okNode" -eq 1 ] || continue
+            local other=0 key
+            for key in "${!SCHED_RUN_NODE[@]}"; do
+                [ "${SCHED_RUN_SMOKE[$key]:-0}" -eq 1 ] && [ "${SCHED_RUN_NODE[$key]}" == "$cand" ] && other=1
+            done
+            [ "$other" -eq 0 ] || continue
+            sched_capacity_ok "$cand" "$ranks" || continue
+            SCHED_PICK_IDX=$smokeBlocked
+            SCHED_PICK_NODE=$cand
+            SCHED_PICK_OVER=0
+            ui_info "Smoke test: ${SCHED_PLAN_NODE[$smokeBlocked]:--} has no room now; ${SUITE_Q_TAG[$smokeBlocked]}/${SUITE_Q_CASE[$smokeBlocked]} goes to $cand"
+            return 0
+        done
+    fi
 
     # A case that no node can take (memory, ranks): say so once, the plain order handles it.
     for idx in "${SCHED_PLAN_ORDER[@]}"; do

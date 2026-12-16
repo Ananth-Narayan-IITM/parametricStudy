@@ -583,6 +583,17 @@ The engine remembers how long every finished case took and uses that to decide
   working alone at the end.
 - `scheduling fifo` (paramDict) or `--schedule fifo` switches it off for a run.
 
+- **The plan follows what really happens.**  `--calibrate` times one case alone on a
+  node; a node that runs several cases at once is slower than that (shared memory
+  bandwidth, other users).  During the run the scheduler compares every finished case
+  with its estimate and keeps a factor per node (shown to the planner as a lower node
+  speed); a case that runs longer than estimated counts at once, and is assumed to need
+  another quarter of its time.  So a busy node does not hold back the waiting cases
+  while other nodes are idle.  The factor lives for the run only; the history is not
+  changed.
+- **A smoke case whose planned node has no room** (too few free CPUs) goes to another
+  node that has; the test does not wait for one busy node.
+
 It applies to tagged suites, on one machine and on several nodes, and to `-r`.
 A single untagged study keeps its own scheduler.
 
