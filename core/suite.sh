@@ -4365,6 +4365,26 @@ suite_clean() {
         return 1
     fi
 
+    # Without -T the whole study folder is cleaned: also the tag folders that have results
+    # but are not (or no longer) in tagCases.  With -T only the named tags are touched.
+    SUITE_CLEAN_TAGS=("${SUITE_TAGS[@]}")
+    SUITE_CLEAN_UNLISTED=()
+    if [ ${#TAG_FILTER[@]} -eq 0 ]; then
+        local other listed t n
+        while IFS= read -r other; do
+            [ -n "$other" ] || continue
+            listed=0
+            for t in "${SUITE_TAGS[@]}"; do [ "$t" == "$other" ] && listed=1; done
+            [ "$listed" -eq 0 ] || continue
+            for n in parametricStudy paramDatabase parametricWork parametricLogs parametricStatus parametricRecovered coreScalingLogs; do
+                if [ -e "$CASE_DIR/tags/$other/$n" ]; then
+                    SUITE_CLEAN_TAGS+=("$other"); SUITE_CLEAN_UNLISTED+=("$other")
+                    break
+                fi
+            done
+        done < <(suite_all_tag_dirs)
+    fi
+
     if [ "${DRY_RUN:-0}" -eq 1 ]; then
         [ "${CLEAN_YES:-0}" -eq 1 ] && scope=whole
         suite_print_clean_plan "$scope"
@@ -4413,10 +4433,10 @@ suite_clean() {
                 "$CASE_DIR/coreScalingLogs"
             rm -f "$CASE_DIR/calculationScript.backup"
         else
-            suite_clean_main_tags "${SUITE_TAGS[@]}"
+            suite_clean_main_tags "${SUITE_CLEAN_TAGS[@]}"
         fi
 
-        for tag in "${SUITE_TAGS[@]}"; do
+        for tag in "${SUITE_CLEAN_TAGS[@]}"; do
             rm -rf \
                 "$CASE_DIR/tags/$tag/parametricStudy" \
                 "$CASE_DIR/tags/$tag/paramDatabase" \
@@ -4430,19 +4450,19 @@ suite_clean() {
             ui_ok "Cleaned tag $tag"
         done
     else
-        for tag in "${SUITE_TAGS[@]}"; do
+        for tag in "${SUITE_CLEAN_TAGS[@]}"; do
             # The suite-level confirmation above covers every selected tag.
             PARAMETRIC_TAGGED_CHILD=1 PARAMETRIC_TAG="$tag" \
                 "$(suite_engine)" "$CASE_DIR/tags/$tag" --clean --yes || true
         done
-        suite_clean_main_tags "${SUITE_TAGS[@]}"
+        suite_clean_main_tags "${SUITE_CLEAN_TAGS[@]}"
     fi
 
     if [ "$scope" == "whole" ] && [ ${#TAG_FILTER[@]} -eq 0 ]; then
         distributed_cleanup_remote all
     else
-        distributed_cleanup_remote tags "${SUITE_TAGS[@]}"
-        for tag in "${SUITE_TAGS[@]}"; do
+        distributed_cleanup_remote tags "${SUITE_CLEAN_TAGS[@]}"
+        for tag in "${SUITE_CLEAN_TAGS[@]}"; do
             rm -rf "$SUITE_ROOT"/jobs/*/"$tag" 2>/dev/null || true
         done
     fi
@@ -4461,7 +4481,7 @@ suite_clean() {
 
     history_log "Cleanup completed" \
         "Scope: $scope" \
-        "Tags: ${SUITE_TAGS[*]}" \
+        "Tags: ${SUITE_CLEAN_TAGS[*]}${SUITE_CLEAN_UNLISTED[*]:+ (not in tagCases: ${SUITE_CLEAN_UNLISTED[*]})}" \
         "Removed: tag and merged results, work/log/status folders"
 
     suite_unlock
@@ -5196,12 +5216,19 @@ suite_print_clean_plan() {
         done
         printf '  %-18s %s\n' "main" "${items[*]:-nothing}"
     done
-    for tag in "${SUITE_TAGS[@]}"; do
-        items=()
+    local note
+    for tag in "${SUITE_CLEAN_TAGS[@]:-${SUITE_TAGS[@]}}"; do
+        items=(); note=""
         for n in parametricStudy paramDatabase parametricWork parametricLogs parametricStatus coreScalingLogs; do
             [ -e "$CASE_DIR/tags/$tag/$n" ] && items+=("$n")
         done
-        printf '  %-18s %s\n' "tag $tag" "${items[*]:-nothing}"
+        case " ${SUITE_CLEAN_UNLISTED[*]:-} " in *" $tag "*) note="   (not in tagCases)" ;; esac
+        # how much work is about to go: finished cases of the tag
+        local doneN
+        doneN=$(awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "status") s = i; next } s && $s == "DONE" { n++ } END { print n + 0 }' \
+            "$CASE_DIR/tags/$tag/paramDatabase/paramTable.csv" 2>/dev/null)
+        [ "${doneN:-0}" -gt 0 ] && note="   ($doneN finished case(s))$note"
+        printf '  %-18s %s%s\n' "tag $tag" "${items[*]:-nothing}" "$note"
     done
     [ "$scope" == whole ] && [ ${#TAG_FILTER[@]} -eq 0 ] && \
         printf '  %-18s %s\n' "suite files" "parametricSuite/ (index, summary, logs)"

@@ -109,6 +109,36 @@ test_clean_whole_suite() {
     assert_contains "$(history_top)" "Cleanup completed" "history entry"
 }
 
+test_clean_whole_suite_includes_tags_not_in_tagcases() {
+    # a tag with results that is no longer (or not yet) in tagCases is part of the study folder:
+    # -x without -t cleans every tag folder, not only the listed ones
+    new_suite ok
+    foamDictionary "$W/system/paramDict" -entry tagCases -set "(alpha beta)" >/dev/null 2>&1
+    assert_eq "alpha beta" "$(tags_in_dict)" "gamma is not listed"
+    assert_exists "$W/tags/gamma/parametricStudy" "but its results exist"
+    eng -x -n -y
+    assert_contains "$OUT" "gamma" "the plan names the unlisted tag"
+    assert_contains "$OUT" "not in tagCases" "and says why it is there"
+    eng -x -y
+    assert_rc 0 "$RC" "-x -y"
+    assert_missing "$W/tags/gamma/parametricStudy" "the unlisted tag's results are removed too"
+    assert_missing "$W/tags/gamma/paramDatabase" "and its database"
+    assert_exists "$W/tags/gamma/Allrun" "its base case stays"
+    assert_missing "$W/parametricSuite" "suite files removed"
+    assert_eq "alpha beta" "$(tags_in_dict)" "tagCases untouched"
+    assert_contains "$(history_top)" "gamma" "the history names every cleaned tag"
+}
+
+test_clean_with_tag_filter_leaves_unlisted_tags() {
+    new_suite ok
+    foamDictionary "$W/system/paramDict" -entry tagCases -set "(alpha beta)" >/dev/null 2>&1
+    eng -x -y -T beta
+    assert_rc 0 "$RC" "clean one tag"
+    assert_missing "$W/tags/beta/parametricStudy" "beta cleaned"
+    assert_exists "$W/tags/gamma/parametricStudy" "an unlisted tag is only cleaned when no -T is given"
+    assert_exists "$W/tags/alpha/parametricStudy" "alpha kept"
+}
+
 test_clean_selected_tag() {
     new_suite ok
     eng -x -y -T beta

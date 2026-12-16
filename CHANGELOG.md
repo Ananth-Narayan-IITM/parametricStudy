@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-16 — `-x` cleans every tag folder
+
+- `-x` (without `-T`) removed `parametricSuite/` and the merged results but only the tags listed in
+  `tagCases`; the results of a tag folder that was not listed stayed behind as orphans.  It now cleans
+  every tag folder that has generated data; the clean plan (`-x -n`) lists them as "not in tagCases"
+  and shows the number of finished cases per tag, the history names them.  `-x -T tag` still touches
+  only the named tags.
+
 ## 2026-12-16 — Load of the nodes: history column and `--calibrate-load`
 
 - **Every finished case records its load** (`load` column of `paramTimings/observations.csv`):

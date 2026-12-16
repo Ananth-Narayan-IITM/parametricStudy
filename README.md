@@ -963,8 +963,9 @@ Failed cases use the same layout with the failure reason:
    allParametric --clean --yes
    ```
 
-   This removes all tag results, the merged main results, and
-   `parametricSuite/` once no cases remain.  Tag configuration, `Mesh/`,
+   This removes the results of **every tag folder that has generated data** (also tags
+   that are not, or no longer, in `tagCases`; the plan lists them as "not in tagCases"),
+   the merged main results, and `parametricSuite/` once no cases remain.  Tag configuration, `Mesh/`,
    scripts, and `system/` are kept.  Use `--tag <name>` to clean only one tag.
 
 ### Case numbering
@@ -1880,7 +1881,14 @@ to the per-case log.
 allParametric --clean
 # or
 allParametric -x
+allParametric -x -n        # first: what would go, per tag, with the number of finished cases
+allParametric -x -T beta   # only the named tags
 ```
+
+Without `-T` the whole study folder is cleaned: every tag folder under `tags/` that holds
+results, including tags that are not in `tagCases` (the plan marks them).  With `-T` only the
+named tags are touched.  The model in `paramTimings/` (history, curves, node ranking) is never
+removed by `-x`.
 
 `--clean` removes:
 
