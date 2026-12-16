@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-16 — Load of the nodes: history column and `--calibrate-load`
+
+- **Every finished case records its load** (`load` column of `paramTimings/observations.csv`):
+  the mean number of ranks of the other cases of the run on the same node while it ran
+  (0 = alone).  This also works with `scheduling fifo`.
+- **`--calibrate-load [cases...] [--repeats N]`**: runs 1, 2, 3 ... copies of the named
+  finished cases at the same time on every node (up to the safe ranks, never more; one
+  case on a node that is as small as the case), compares them with the case alone and
+  stores the slowdown of each node as a curve in `paramTimings/contention.csv`.  Several
+  benchmarks (4-rank and 8-rank cases, or 16) are measured per node, plus a mix.  A level
+  waits for free CPUs (load guard).  The report gives slowdown, throughput and the number
+  of copies that give the best throughput per node.
+- **Estimates and plans use the curves**: the recorded walls are corrected to "alone",
+  the planner multiplies by the slowdown of the node at the planned load (so it no longer
+  packs one node until it crawls) and `-P`/the launch messages show durations that include
+  it.  Without `contention.csv` everything behaves as before.  `--show-timings` lists the
+  curves.
+
 ## 2026-12-16 — Fixes from the first real multi-node planned run
 
 - **Planner no longer waits for ever on a slow node.**  A running case that took longer

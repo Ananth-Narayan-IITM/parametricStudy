@@ -5,7 +5,7 @@
 #                             --forget-timings
 # --------------------------------------------------
 
-# CALIBRATE_CASE and FORGET_TAGS are set by the option parser (allParametric)
+# CALIBRATE_CASE, CALLOAD_CASES and FORGET_TAGS are set by the option parser (allParametric)
 
 sched_command_setup() {
     local shown=$1
@@ -95,6 +95,7 @@ sched_plan_command() {
     for i in "${SCHED_CFG_ERRORS[@]}"; do ui_warn "$i; using the default"; done
     timings_seed
     sched_load_speeds
+    sched_load_contention
     sched_estimate_queue
     sched_resolve
 
@@ -150,8 +151,12 @@ sched_plan_command() {
         node=${SCHED_PLAN_NODE[$idx]:--}
         sp=${SCHED_SPEED[$node]:-1}
         if sched_usable "$idx"; then
-            est=$(awk -v r="${SCHED_REF[$idx]}" -v s="$sp" 'BEGIN { printf "%.0f", r / s }')
-            est=$(sched_fmt "$est")
+            if [ "$node" != "-" ]; then
+                # planned duration: includes the slowdown of the node under the planned load
+                est=$(sched_fmt $(( (${SCHED_PLAN_FIN_MS[$idx]} - ${SCHED_PLAN_START_MS[$idx]} + 500) / 1000 )))
+            else
+                est=$(sched_fmt "$(awk -v r="${SCHED_REF[$idx]}" -v s="$sp" 'BEGIN { printf "%.0f", r / s }')")
+            fi
         else
             est="~$(sched_fmt "$(awk -v r="$SCHED_NEUTRAL_REF" -v s="$sp" 'BEGIN { printf "%.0f", r / s }')")"
         fi
@@ -217,6 +222,7 @@ sched_show_timings() {
     in=$(mktemp "${TMPDIR:-/tmp}/allParametric.timings.XXXXXX") || return 1
     {
         printf 'CFG\tnow\t%s\nCFG\tminsamples\t%s\nCFG\thalflife\t%s\nCFG\treport\t1\n' "$(date +%s)" "$SCHED_MIN_SAMPLES" "$SCHED_HALFLIFE"
+        timings_contention_lines
         sed 1d "$obs" | sed 's/^/O\t/'
     } > "$in"
     ui_section "Estimates per tag"
@@ -233,7 +239,7 @@ sched_show_timings() {
             printf '  %-18s %-9s %-16s %-10s %s\n' "$(ui_fit "$tag" 18)" "$cnt" \
                 "$(awk -v e="$best" 'BEGIN { if (e < 0) printf "-"; else printf "%.0f%%", 100 * (exp(e) - 1) }')" "${pen:-1.0000}" "ready"
         fi
-    done < <(awk -f "$PARAMETRIC_CORE_DIR/estimate.awk" "$in" 2>/dev/null | grep '^R' | sort -k2,2)
+    done < <(awk -f "$PARAMETRIC_CORE_DIR/contention.awk" -f "$PARAMETRIC_CORE_DIR/estimate.awk" "$in" 2>/dev/null | grep '^R' | sort -k2,2)
     rm -f "$in"
 
     ui_section "Node ranking (speed 1.0 = fastest)"
@@ -247,9 +253,18 @@ sched_show_timings() {
         fi
         printf '  %-16s %-8s %-13s %s\n' "$node" "$speed" "$src" "${when:--}"
     done < <(timings_node_speeds "${nodes[@]}")
+    local hl hk hn hc
+    hl=$(timings_contention_lines "${nodes[@]}")
+    if [ -n "$hl" ]; then
+        ui_section "Slowdown under load (other busy ranks on the node: time compared with alone)"
+        while IFS=$'\t' read -r hk hn hc; do
+            [ "$hk" == "H" ] || continue
+            printf '  %-16s %s\n' "$hn" "$(printf '%s' "$hc" | awk -F, '{ for (i = 1; i <= NF; i++) { split($i, p, ":"); printf "%s%s ranks: %.2fx", (i > 1 ? "   " : ""), p[1], 1 + p[2] } }')"
+        done <<< "$hl"
+    fi
     echo
     ui_info "Rank the nodes yourself in system/nodeSpeed.conf (one line per node: name factor); that always wins"
-    ui_info "Measure them with: allParametric --calibrate"
+    ui_info "Measure them with: allParametric --calibrate   (and how they slow down when busy: --calibrate-load)"
     return 0
 }
 

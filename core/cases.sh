@@ -22,8 +22,9 @@ register_case() {
     fi
 
     # Hysteresis paths legitimately revisit the same parameter values,
-    # so duplicate detection is disabled in chained mode.
-    if ! is_true "$continueFromPrevious"; then
+    # so duplicate detection is disabled in chained mode (and for the copies
+    # of a load calibration).
+    if [ -z "${PARAMETRIC_CALIB_COPY:-}" ] && ! is_true "$continueFromPrevious"; then
         key="${current_values[*]}"
         if [ -n "${CASE_SEEN[$key]+x}" ]; then
             ui_warn "Skipping duplicate case: $key"
@@ -33,7 +34,7 @@ register_case() {
     fi
 
     # PARAMETRIC_ONLY_VALUES: register just this combination (calibration runs)
-    if [ -n "${PARAMETRIC_ONLY_VALUES:-}" ] && [ "${current_values[*]}" != "$PARAMETRIC_ONLY_VALUES" ]; then
+    if [ -z "${PARAMETRIC_CALIB_COPY:-}" ] && [ -n "${PARAMETRIC_ONLY_VALUES:-}" ] && [ "${current_values[*]}" != "$PARAMETRIC_ONLY_VALUES" ]; then
         return
     fi
 
@@ -63,6 +64,31 @@ generate_cases() {
     CASE_NAMES=()
     CASE_VALUES=()
     CASE_SEEN=()
+
+    # PARAMETRIC_CALIB_PLAN ("tag:copies*values|tag:copies*values"): a load calibration
+    # runs several copies of the same case at once
+    if [ -n "${PARAMETRIC_CALIB_PLAN:-}" ]; then
+        local entry rest copies vals c
+        local -a entries=() va=()
+        IFS='|' read -r -a entries <<< "$PARAMETRIC_CALIB_PLAN"
+        for entry in "${entries[@]}"; do
+            [ "${entry%%:*}" == "${PARAMETRIC_TAG:-}" ] || continue
+            rest=${entry#*:}
+            copies=${rest%%\**}
+            vals=${rest#*\*}
+            read -r -a va <<< "$vals"
+            for ((c=0;c<copies;c++)); do
+                PARAMETRIC_CALIB_COPY=1 register_case "${va[@]}"
+            done
+        done
+        if [ -z "${PARAMETRIC_GEN_DRY:-}" ]; then
+            write_case_matrix || {
+                ui_error "Failed to write paramDatabase/caseMatrix.csv"
+                exit 1
+            }
+        fi
+        return 0
+    fi
 
     if foamDictionary "$PARAM_DICT" -entry sets >/dev/null 2>&1; then
 

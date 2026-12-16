@@ -27,6 +27,8 @@ declare -gA SCHED_RUN_MEM=()
 declare -gA SCHED_RUN_SMOKE=()
 # how much slower than estimated the cases of this run really are on a node (learned live)
 declare -gA SCHED_LIVE_F=()
+# slowdown curve of each node under load ("x:h,x:h", from --calibrate-load)
+declare -gA SCHED_H=()
 declare -gA SCHED_PLAN_NODE=()
 declare -gA SCHED_PLAN_START_MS=()
 declare -gA SCHED_PLAN_OVER=()
@@ -151,6 +153,21 @@ sched_fmt() {
     else printf '%ds' "$s"; fi
 }
 
+sched_load_contention() {
+    local tag curve kind
+    SCHED_H=()
+    while IFS=$'\t' read -r kind tag curve; do
+        [ "$kind" == "H" ] && [ -n "$tag" ] && SCHED_H[$tag]=$curve
+    done < <(timings_contention_lines $(sched_nodes | tr '\n' ' '))
+}
+
+# extra time (fraction) of a case on a node that shares it with <x> other ranks
+sched_h_at() {
+    local node=$1 x=${2:-0}
+    if [ -z "${SCHED_H[$node]:-}" ] || [ "$x" == "0" ]; then printf '0'; return; fi
+    awk -v H_QUERY=1 -v H_CURVE="${SCHED_H[$node]}" -v H_X="$x" -f "$PARAMETRIC_CORE_DIR/contention.awk"
+}
+
 sched_load_speeds() {
     local n s src
     SCHED_SPEED=(); SCHED_SPEED_SRC=()
@@ -219,6 +236,7 @@ sched_estimate_queue() {
         printf 'CFG\tminsamples\t%s\n' "$SCHED_MIN_SAMPLES"
         for tag in "${!SCHED_SPEED[@]}"; do printf 'S\t%s\t%s\n' "$tag" "${SCHED_SPEED[$tag]}"; done
         [ -f "$model" ] && awk -F, '$1 == "rho" { printf "M\t%s\t%s\n", $2, $3 }' "$model"
+        for tag in "${!SCHED_H[@]}"; do printf 'H\t%s\t%s\n' "$tag" "${SCHED_H[$tag]}"; done
         sed 1d "$f" | sed 's/^/O\t/'
         for ((i=0;i<n;i++)); do
             tag=${SUITE_Q_TAG[$i]}
@@ -228,7 +246,7 @@ sched_estimate_queue() {
         done
     } > "$in"
 
-    awk -f "$PARAMETRIC_CORE_DIR/estimate.awk" "$in" > "$out" 2>/dev/null || { rm -f "$in" "$out"; return 0; }
+    awk -f "$PARAMETRIC_CORE_DIR/contention.awk" -f "$PARAMETRIC_CORE_DIR/estimate.awk" "$in" > "$out" 2>/dev/null || { rm -f "$in" "$out"; return 0; }
 
     while IFS=$'\t' read -r kind idx ref conf method used mem err; do
         [ "$kind" == "E" ] || continue
@@ -280,6 +298,7 @@ sched_begin() {
     SCHED_PLAN_DIRTY=1
     SCHED_HOLDING=0
     SCHED_RUN_NODE=(); SCHED_RUN_RANKS=(); SCHED_RUN_EST=(); SCHED_RUN_T0=(); SCHED_RUN_MEM=(); SCHED_RUN_SMOKE=(); SCHED_LIVE_F=()
+    lt_reset
     SCHED_SMOKE_SET=(); SCHED_PEAK_KB=(); SCHED_WARNED=(); SCHED_RESULT_TEXT=""
     rm -f "$SUITE_ROOT/estimates.tsv" 2>/dev/null
 
@@ -291,6 +310,7 @@ sched_begin() {
 
     timings_seed
     sched_load_speeds
+    sched_load_contention
     sched_estimate_queue
     sched_resolve
 
@@ -381,7 +401,9 @@ sched_note_launch() {
 
     sp=${SCHED_SPEED[$node]:-1}
     if sched_usable "$idx"; then ref=${SCHED_REF[$idx]}; known=1; else ref=$SCHED_NEUTRAL_REF; fi
-    est=$(awk -v r="$ref" -v s="$sp" 'BEGIN { printf "%.0f", r / s }')
+    local hx
+    hx=$(sched_h_at "$node" "$(lt_busy_ranks "$node")")
+    est=$(awk -v r="$ref" -v s="$sp" -v h="$hx" 'BEGIN { printf "%.0f", r / s * (1 + h) }')
     [ "$est" -lt 1 ] && est=1
 
     SCHED_RUN_NODE[$key]=$node
@@ -477,6 +499,7 @@ sched_write_plan_input() {
     now=$(date +%s)
     {
         printf 'CFG\torder\t%s\n' "$SCHED_MODE"
+        for node in "${!SCHED_H[@]}"; do printf 'H\t%s\t%s\n' "$node" "${SCHED_H[$node]}"; done
         for node in $(sched_nodes); do
             if [ "${DIST_ENABLED:-0}" -eq 1 ]; then
                 sched_node_capacity "$node"
@@ -536,7 +559,7 @@ sched_run_plan() {
     SCHED_PLAN_NODE=(); SCHED_PLAN_START_MS=(); SCHED_PLAN_FIN_MS=(); SCHED_PLAN_OVER=(); SCHED_PLAN_UTIL=()
     SCHED_PLAN_END=0
 
-    if ! awk -f "$PARAMETRIC_CORE_DIR/plan.awk" "$in" > "$out" 2>/dev/null; then
+    if ! awk -f "$PARAMETRIC_CORE_DIR/contention.awk" -f "$PARAMETRIC_CORE_DIR/plan.awk" "$in" > "$out" 2>/dev/null; then
         rm -f "$in" "$out"
         return 1
     fi

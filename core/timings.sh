@@ -7,6 +7,7 @@
 #   paramTimings/model.csv          learned corrections (penalty per tag,
 #                                   speed multiplier per node)
 #   paramTimings/nodeSpeed.csv      speed of every node from --calibrate
+#   paramTimings/contention.csv     slowdown of a node under load from --calibrate-load
 #   paramTimings/calibration.csv    the raw calibration measurements
 #   system/nodeSpeed.conf           the user's own ranking; it always wins
 #
@@ -25,6 +26,7 @@ timings_obs_file()   { printf '%s/observations.csv' "$(timings_dir)"; }
 timings_model_file() { printf '%s/model.csv' "$(timings_dir)"; }
 timings_speed_file() { printf '%s/nodeSpeed.csv' "$(timings_dir)"; }
 timings_calib_file() { printf '%s/calibration.csv' "$(timings_dir)"; }
+timings_contention_file() { printf '%s/contention.csv' "$(timings_dir)"; }
 timings_override_file() { printf '%s/system/nodeSpeed.conf' "$CASE_DIR"; }
 
 # Run a command while holding the store lock (several engines on one case
@@ -267,7 +269,7 @@ timings_store_row() {
     solver=$(timings_solver_of "$tag")
 
     timings_ensure_obs || return 0
-    timings_locked timings_append_row "$end,$tag,$caseName,$solver,$node,$ranks,$cells,$wall,$peak,,$status,$est,${PARAMETRIC_VERSION:-},$params"
+    timings_locked timings_append_row "$end,$tag,$caseName,$solver,$node,$ranks,$cells,$wall,$peak,${LT_X[$tag|$caseName]:-},$status,$est,${PARAMETRIC_VERSION:-},$params"
 
     if [ "$status" == "DONE" ] && [ -n "$est" ] && [ "$wall" -gt 0 ]; then
         local rhoEst multEst
@@ -423,4 +425,52 @@ timings_forget() {
     history_log "Timing history forgotten" "Scope: everything" "Observations removed: $n"
     ui_ok "Forgot all timing history"
     return 0
+}
+
+# --------------------------------------------------
+# Slowdown of a node under load (from --calibrate-load)
+#
+#   contention.csv: epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread
+#     x         mean ranks of other cases on the node while the case ran
+#     slowdown  wall / wall of the same case alone on the node
+# --------------------------------------------------
+
+TIMINGS_CONT_HEADER="epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread"
+
+# "H<TAB>node<TAB>x:h,x:h" for the given nodes (every node with data when none).
+# The curve is the median slowdown per load, never falling when the load grows.
+timings_contention_lines() {
+    local f
+    f=$(timings_contention_file)
+    [ -f "$f" ] || return 0
+    awk -F, -v nodes="$*" '
+        BEGIN { n = split(nodes, w, " "); for (i = 1; i <= n; i++) want[w[i]] = 1 }
+        NR == 1 { next }
+        $2 != "" && $5 ~ /^[0-9.]+$/ && $6 ~ /^[0-9.]+$/ && $6 + 0 > 0 && (n == 0 || ($2 in want)) {
+            nd = $2; if (!(nd in seen)) { seen[nd] = 1; order[++no] = nd }
+            k = ++cnt[nd]; X[nd, k] = $5 + 0; S[nd, k] = $6 + 0
+        }
+        END {
+            for (q = 1; q <= no; q++) {
+                nd = order[q]; m = cnt[nd]
+                # sort the points by load
+                for (i = 1; i <= m; i++) { xs[i] = X[nd, i]; ss[i] = S[nd, i] }
+                for (i = 2; i <= m; i++) { tx = xs[i]; ts = ss[i]; for (j = i - 1; j >= 1 && xs[j] > tx; j--) { xs[j + 1] = xs[j]; ss[j + 1] = ss[j] } xs[j + 1] = tx; ss[j + 1] = ts }
+                # merge points closer than half a rank (mean of the slowdowns)
+                u = 0
+                for (i = 1; i <= m; i++) {
+                    if (u > 0 && xs[i] - ux[u] < 0.5) { us[u] = (us[u] * uc[u] + ss[i]) / (uc[u] + 1); ux[u] = (ux[u] * uc[u] + xs[i]) / (uc[u] + 1); uc[u]++ }
+                    else { u++; ux[u] = xs[i]; us[u] = ss[i]; uc[u] = 1 }
+                }
+                out = ""; prev = 0
+                for (i = 1; i <= u; i++) {
+                    if (ux[i] <= 0.05) continue
+                    h = us[i] - 1; if (h < 0) h = 0
+                    if (h < prev) h = prev
+                    prev = h
+                    out = out (out == "" ? "" : ",") sprintf("%.2f:%.4f", ux[i], h)
+                }
+                if (out != "") printf "H\t%s\t%s\n", nd, out
+            }
+        }' "$f"
 }

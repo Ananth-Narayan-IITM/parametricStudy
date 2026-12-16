@@ -1137,6 +1137,7 @@ suite_run_queue() {
             read -r runCount queueCount <<< "$(suite_state_counts)"
             SCHED_EST_TEXT=""
             [ "$SCHED_ACTIVE" -eq 1 ] && sched_note_launch "$idx" local
+            lt_launch "$tag" "$caseName" local "$p"
             ui_info "Launching $tag/$caseName on $node${details:+  ($details)}  ($p ranks)  [running $runCount, queued $queueCount]${SCHED_EST_TEXT:+  est $SCHED_EST_TEXT}"
 
             suite_launch_case "$tag" "$caseName" "${SUITE_Q_VALUES[$idx]}"
@@ -1658,7 +1659,8 @@ suite_report_case_result() {
         *) return 0 ;;
     esac
 
-    # what this case took goes into the timing history (never fatal)
+    # how busy the node was while it ran, then what it took goes into the timing history (never fatal)
+    lt_finish "$tag" "$caseName"
     timings_record_case "$tag" "$caseName" 2>/dev/null || true
     PARAMETRIC_STATUS_DIR="$CASE_DIR/tags/$tag/parametricStatus" \
         status_load "$caseName"

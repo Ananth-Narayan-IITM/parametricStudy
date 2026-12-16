@@ -1760,6 +1760,7 @@ distributed_run_queue() {
                 read -r runCount queueCount <<< "$(suite_state_counts)"
                 SCHED_EST_TEXT=""
                 [ "$SCHED_ACTIVE" -eq 1 ] && sched_note_launch "$idx" "$node"
+                lt_launch "$tag" "$caseName" "$node" "$p"
                 ui_info "Launching $tag/$caseName on $node${overflow}${details:+  ($details)}  ($p ranks)  [running $runCount, queued $queueCount]${SCHED_EST_TEXT:+  est $SCHED_EST_TEXT}"
                 launchedAny=1
                 continue

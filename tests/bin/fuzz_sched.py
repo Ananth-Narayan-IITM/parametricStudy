@@ -35,11 +35,11 @@ def ordered(text):
 
 
 def run(prog, text):
-    r = subprocess.run([awk, "-f", core + "/" + prog], input=text, capture_output=True, text=True)
+    r = subprocess.run([awk, "-f", core + "/contention.awk", "-f", core + "/" + prog], input=text, capture_output=True, text=True)
     if r.returncode != 0:
         raise SystemExit("awk failed (%s): %s\n--- input ---\n%s" % (prog, r.stderr, text))
     if awk2:
-        r2 = subprocess.run([awk2, "-f", core + "/" + prog], input=text, capture_output=True, text=True)
+        r2 = subprocess.run([awk2, "-f", core + "/contention.awk", "-f", core + "/" + prog], input=text, capture_output=True, text=True)
         if r2.returncode != 0 or ordered(r2.stdout) != ordered(r.stdout):
             raise SystemExit("%s and %s disagree on %s\n--- input ---\n%s\n--- %s ---\n%s\n--- %s ---\n%s" % (
                 awk, awk2, prog, text, awk, r.stdout, awk2, r2.stdout + r2.stderr))
@@ -63,6 +63,12 @@ def plan_instance():
         mem = rnd.choice([0, 0, 1000, 4000])
         nodes.append(dict(name=name, safe=safe, cores=cores, speed=speed, online=online, mem=mem))
         lines.append("N\t%s\t%d\t%s\t%d\t%d\t%d\t%d" % (name, safe, speed, online, mem, i, cores))
+    # slowdown curves under load for some nodes (sometimes odd ones: flat, one point, steep)
+    for nd in nodes:
+        if rnd.random() < 0.5:
+            xs = sorted(set(rnd.choice([0.5, 1, 2, 4, 8, 16, 100]) for _ in range(rnd.randint(1, 4))))
+            hs = sorted(rnd.choice([0, 0.1, 0.5, 1, 3, 10]) for _ in xs)
+            lines.append("H\t%s\t%s" % (nd["name"], ",".join("%s:%s" % (x, h) for x, h in zip(xs, hs))))
     running = []
     for _ in range(rnd.randint(0, 4)):
         nd = rnd.choice(nodes)
@@ -149,6 +155,9 @@ def est_instance():
         lines.append("CFG\treport\t1")
     for nd in ("a", "b"):
         lines.append("S\t%s\t%s" % (nd, rnd.choice([0.1, 1.0, 2.5])))
+    for nd in ("a", "b"):
+        if rnd.random() < 0.5:
+            lines.append("H\t%s\t%s" % (nd, rnd.choice(["4:0.5", "1:0.2,2:0.5,8:3", "0.5:0", "100:50", ""])))
     tags = ["t1", "t2"]
     names = ["Ra", "T", "mode"]
     for _ in range(rnd.randint(0, 60)):
@@ -166,6 +175,7 @@ def est_instance():
         lines.append("O\t%d,%s,c%d,sol,%s,%d,%s,%s,%s,0,%s,0,2.1,%s" % (
             1800000000 - rnd.randint(0, 400) * 86400, tag, rnd.randint(1, 9999), rnd.choice(["a", "b", "zz"]),
             rnd.choice([1, 4, 8]), cells, wall, rnd.choice(["", 0, 250000]), status, ";".join(params)))
+        lines[-1] = lines[-1].replace(",0,%s,0,2.1," % status, ",%s,%s,0,2.1," % (rnd.choice(["", "0", "0.00", "3.5", "12", "abc", "-1"]), status), 1)
     queries = rnd.randint(0, 6)
     for i in range(queries):
         params = ";".join("%s=%s" % (nm, rnd.choice([0, 3, 1e9, -1, "q"])) for nm in rnd.sample(names, rnd.randint(0, 3)))

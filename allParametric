@@ -50,6 +50,8 @@ REMOVE_TAG_DIRS=0
 UNLIST_TAGS=0
 SCHEDULE_OPT=""
 CALIBRATE_CASE=""
+CALLOAD_CASES=()
+CALLOAD_REPEATS=2
 FORGET_TAGS=()
 DRY_RUN=0
 CLEAN_YES=0
@@ -107,6 +109,10 @@ Scheduling (cases are placed by what earlier runs took; see README)
   -P, --plan              Show which case would run where and when; starts nothing
   -C, --calibrate         Run the same case on every node and rank their speed (off unless asked)
       --calibrate-case C  Benchmark for --calibrate: tag/case of a finished case
+      --calibrate-load [C...]  Measure how much slower a case runs when the node is busy:
+                          1, 2, 3 ... copies of the benchmark cases at once on every node (never
+                          more than the node's safe ranks); the scheduler uses the curves
+      --repeats N         Runs per level of --calibrate-load (default 2)
       --schedule MODE     auto (default), fifo, longestFirst or shortestFirst
       --show-timings      What the scheduler has learned: estimates, node ranking
       --forget-timings [T...]  Clear the timing history (of some tags, or all)
@@ -443,6 +449,17 @@ parse_args() {
                 seen_opt schedule
                 curList=""
                 ;;
+            --calibrate-load)
+                set_command calibrate-load "$arg" || return 1
+                seen_opt calibrate-load; curList=CALLOAD_CASES
+                ;;
+            --repeats)
+                takeValue || return 1
+                if ! [[ "$value" =~ ^[0-9]+$ ]] || [ "$((10#$value))" -lt 1 ] || [ "$((10#$value))" -gt 9 ]; then
+                    die "--repeats must be an integer from 1 to 9 (got '$value')"; return 1
+                fi
+                CALLOAD_REPEATS=$((10#$value)); seen_opt repeats; curList=""
+                ;;
             --calibrate-case)
                 takeValue || return 1
                 CALIBRATE_CASE=$value
@@ -501,6 +518,7 @@ positional() {
         TERMINATE_CASES) TERMINATE_CASES+=("$word") ;;
         TAG_FILTER)     TAG_FILTER+=("$word") ;;
         FORGET_TAGS)    FORGET_TAGS+=("$word") ;;
+        CALLOAD_CASES)  CALLOAD_CASES+=("$word") ;;
         STOP_NODES)     STOP_NODES+=("$word") ;;
         START_NODES)    START_NODES+=("$word") ;;
         *)
@@ -644,6 +662,10 @@ validate_args() {
             *) die "--schedule only applies to a run, --resume and --plan"; return 1 ;;
         esac
     fi
+    if has_opt repeats && [ "$cmd" != "calibrate-load" ]; then
+        die "--repeats only applies to --calibrate-load"
+        return 1
+    fi
     if has_opt calibrate-case && [ "$cmd" != "calibrate" ]; then
         die "--calibrate-case only applies to --calibrate (-C)"
         return 1
@@ -651,7 +673,7 @@ validate_args() {
 
     if has_opt tag; then
         case "$cmd" in
-            run|clean|rerun-unfinished|merge-tags|check|plan|calibrate) ;;
+            run|clean|rerun-unfinished|merge-tags|check|plan|calibrate|calibrate-load) ;;
             delete-tags|renumber-tags)
                 die "--tag does not apply to $shown; name the tags directly (e.g. -t coarse fine)"
                 return 1
@@ -665,7 +687,7 @@ validate_args() {
 
     if [ "$DRY_RUN" -eq 1 ]; then
         case "$cmd" in
-            delete-cases|delete-tags|renumber-tags|rerun|rerun-unfinished|clean|terminate|calibrate|forget-timings|stop-node|start-node) ;;
+            delete-cases|delete-tags|renumber-tags|rerun|rerun-unfinished|clean|terminate|calibrate|calibrate-load|forget-timings|stop-node|start-node) ;;
             *) die "--dry-run does not apply to $shown"; return 1 ;;
         esac
     fi
@@ -792,7 +814,7 @@ fi
 
 # Test hook: report how the command line was understood and stop.
 if [ -n "${PARAMETRIC_PARSE_ONLY:-}" ]; then
-    echo "PARSE_OK command=$COMMAND mode=${MODE:-none} tags=${TAG_FILTER[*]:-} delete-tags=${DELETE_TAGS[*]:-} cases=${RERUN_CASES[*]:-}${DELETE_CASES[*]:-} start=$RENUMBER_START dry=$DRY_RUN yes=$CLEAN_YES unlist=$UNLIST_TAGS purge=$REMOVE_TAG_DIRS schedule=$SCHEDULE_OPT calibrate-case=$CALIBRATE_CASE forget=${FORGET_TAGS[*]:-} stop-node=${STOP_NODES[*]:-} start-node=${START_NODES[*]:-} stop-terminate=$STOP_TERMINATE"
+    echo "PARSE_OK command=$COMMAND mode=${MODE:-none} tags=${TAG_FILTER[*]:-} delete-tags=${DELETE_TAGS[*]:-} cases=${RERUN_CASES[*]:-}${DELETE_CASES[*]:-} start=$RENUMBER_START dry=$DRY_RUN yes=$CLEAN_YES unlist=$UNLIST_TAGS purge=$REMOVE_TAG_DIRS schedule=$SCHEDULE_OPT calibrate-case=$CALIBRATE_CASE calibrate-load=${CALLOAD_CASES[*]:-} repeats=$CALLOAD_REPEATS forget=${FORGET_TAGS[*]:-} stop-node=${STOP_NODES[*]:-} start-node=${START_NODES[*]:-} stop-terminate=$STOP_TERMINATE"
     exit 0
 fi
 
@@ -894,9 +916,11 @@ source "$PARAMETRIC_CORE_DIR/suite.sh"
 source "$PARAMETRIC_CORE_DIR/check.sh"
 source "$PARAMETRIC_CORE_DIR/terminate.sh"
 source "$PARAMETRIC_CORE_DIR/distributed.sh"
+source "$PARAMETRIC_CORE_DIR/loadtrack.sh"
 source "$PARAMETRIC_CORE_DIR/timings.sh"
 source "$PARAMETRIC_CORE_DIR/schedule.sh"
 source "$PARAMETRIC_CORE_DIR/schedcmd.sh"
+source "$PARAMETRIC_CORE_DIR/loadcal.sh"
 source "$PARAMETRIC_CORE_DIR/nodestop.sh"
 
 handle_failed_run() {
@@ -1006,7 +1030,7 @@ if [ "$COMMAND" == "suite-status" ]; then
 fi
 
 case "$COMMAND" in
-    plan|calibrate|show-timings|forget-timings|stop-node|start-node)
+    plan|calibrate|calibrate-load|show-timings|forget-timings|stop-node|start-node)
         if [ "$TAGGED_SUITE" -eq 0 ]; then
             ui_error "${COMMAND_OPT:-$COMMAND} needs a tagged suite (tag true; in system/paramDict)"
             exit 1
@@ -1027,6 +1051,10 @@ if [ "$COMMAND" == "start-node" ]; then
 fi
 if [ "$COMMAND" == "calibrate" ]; then
     sched_calibrate_command
+    exit $?
+fi
+if [ "$COMMAND" == "calibrate-load" ]; then
+    sched_calibrate_load_command
     exit $?
 fi
 if [ "$COMMAND" == "show-timings" ]; then

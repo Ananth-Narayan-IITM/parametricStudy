@@ -56,6 +56,9 @@ parametricStudy/
 │   ├── timings.sh                  # history of finished cases, node speeds
 │   ├── schedule.sh                 # smoke test, order, node choice (both schedulers)
 │   ├── schedcmd.sh                 # --plan, --show-timings, --calibrate
+│   ├── loadcal.sh                  # --calibrate-load (slowdown of a node under load)
+│   ├── loadtrack.sh                # the load every case ran with (history column)
+│   ├── contention.awk              # the slowdown curve, shared by the estimator and the planner
 │   ├── estimate.awk                # wall-clock estimate of a new case
 │   └── plan.awk                    # which case runs where and when
 ├── testCase/
@@ -602,10 +605,11 @@ and `-x`):
 
 | File | Content |
 |---|---|
-| `observations.csv` | One row per finished case: tag, node, ranks, wall seconds, cells, peak memory, parameters, status |
+| `observations.csv` | One row per finished case: tag, node, ranks, wall seconds, cells, peak memory, **load** (mean ranks of the other cases on the node while it ran), parameters, status |
 | `model.csv` | What was learned from estimate errors: a penalty per tag and a speed multiplier per node |
 | `nodeSpeed.csv` | Speed of each node from `--calibrate` |
 | `calibration.csv` | The raw calibration measurements |
+| `contention.csv` | Slowdown of each node under load, from `--calibrate-load` |
 
 At the first run the tag tables of earlier runs are imported, so an existing study
 has history from day one.  Failed and manually terminated cases are recorded but
@@ -676,6 +680,49 @@ never touches the results of the study.  Run it when none of your studies is usi
 the nodes: it cleans the temporary folder of every node, like any run.  Use a case
 that takes at least a few minutes: below 20 s the ranking is not reliable and a
 warning says so.  Ctrl-C stops the calibration and changes nothing.
+
+**How much slower is a busy node?** (`--calibrate-load`, never automatic).  A node that
+runs several cases at once is slower per case than the same case alone (shared memory
+bandwidth, caches): in the first real test a case took 468 s alone and about 1100 s
+with two others beside it.  `--calibrate` measures a case alone, so it cannot show
+this.  `--calibrate-load` runs **1, 2, 3 ... copies of benchmark cases at the same
+time on every node**, up to the safe rank budget of the node (never more: nothing is
+oversubscribed; a node with only 4 cores is measured with one 4-rank case), twice
+(the second time in reverse order), and compares each copy with the same case alone.
+
+```bash
+allParametric --calibrate-load h0R21v2 h0R21v8 -n     # which levels, nothing started
+allParametric --calibrate-load h0R21v2 h0R21v8        # measure (no time limit)
+allParametric --calibrate-load                        # the cheapest finished case of every tag
+allParametric --calibrate-load c2 c10 --repeats 3     # more repeats
+```
+
+- **Benchmarks.**  Name finished cases (the number of ranks of a case is that of its
+  tag).  Give one case of each rank count you use (for example one 4-rank and one
+  8-rank case; for 16 ranks name a case of a tag that uses 16).  Without names the
+  cheapest finished case of every tag is used.  Each node measures every benchmark
+  that fits its cores, plus a mix of them when there are several.
+- **Load guard.**  Before each level the node must have the CPUs free that the level
+  needs (other users' work counts); the level waits, at most 15 minutes, then is
+  skipped and reported.
+- **What it stores.**  `paramTimings/contention.csv`: for every level the mean load
+  the copies really had (measured by the master, not assumed), the slowdown, the
+  spread between repeats, and the throughput.  The report lists them per node and says
+  how many copies at once give the best throughput.
+- **What the scheduler does with it.**  Estimates are made for a case *alone*: the
+  recorded walls of earlier cases are divided by the slowdown of their node under the
+  load they ran with (the `load` column of `observations.csv`).  The planner then
+  multiplies by the slowdown the node will have at the planned load, so it spreads
+  cases over nodes instead of packing one node until it crawls, and `-P` shows
+  durations that include it.  Without a curve nothing changes.
+- **Cost.**  Every level is a private run of the engine on the node (containers are
+  started, and compiled once more for container studies), so it takes hours on a
+  large cluster.  The curves are a property of the node and the kind of case; run it
+  once and keep `paramTimings/contention.csv` (it survives `-d`, `-t` and `-x`;
+  `--forget-timings` removes it).  The private copies are in
+  `paramTimings/calibration.load.run/` and are removed at the end; the logs of levels
+  that failed are kept in `paramTimings/calibration.logs/`.  Ctrl-C stops it and
+  changes nothing.
 
 **Your own ranking always wins.**  `system/nodeSpeed.conf`:
 
@@ -3689,6 +3736,8 @@ after a list.
 | `-P` | `--plan` | Which case would run where and when; starts nothing, works during a run |
 | `-C` | `--calibrate` | Run the same case on every node and rank their speed (never automatic) |
 |  | `--calibrate-case C` | Benchmark for `--calibrate`: `tag/case` of a finished case |
+|  | `--calibrate-load [C...]` | Measure the slowdown of every node under load with 1, 2, 3 ... copies of the benchmark cases (never oversubscribed) |
+|  | `--repeats N` | Runs per level of `--calibrate-load` (1 to 9, default 2) |
 |  | `--schedule MODE` | `auto` (default), `fifo`, `longestFirst`, `shortestFirst` for this run |
 |  | `--show-timings` | History, estimate accuracy per tag, effective node ranking |
 |  | `--forget-timings [T...]` | Clear the timing history (of some tags, or all) |
@@ -3727,6 +3776,7 @@ Removed or renamed (old spellings keep working unless noted):
 | `--stop-node N...` | at least one node | `--terminate`, `-W`, `-n`, `-y` |
 | `--start-node N...` | at least one node | `-W`, `-n`, `-y` |
 | `-P` | | `-T`, `--schedule`, `-y` |
+| `--calibrate-load [C...]` | | `--repeats`, `-n`, `-y` |
 | `-C` | | `--calibrate-case`, `-T`, `-n`, `-y` |
 | `--show-timings` | | `-y` only (read-only) |
 | `--forget-timings [T...]` | | `-n`, `-y` |

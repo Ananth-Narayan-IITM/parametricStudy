@@ -6,6 +6,7 @@
 #   CFG <key> <value>      now (epoch), halflife (days), minsamples, knn
 #   S   <node> <speed>     relative node speed (fastest = 1.0)
 #   M   <tag> <rho>        correction learned from earlier estimate errors
+#   H   <node> <curve>     slowdown of the node under load (contention.awk)
 #   O   <csv row>          one finished case:
 #         epoch,tag,case,solver,node,ranks,cells,wall,peakKB,load,status,est,engine,params
 #   Q   <idx> <tag> <solver> <ranks> <cells> <params>   a case to estimate
@@ -23,7 +24,8 @@
 #   memKB   peak memory expected for the case (0 = unknown)
 #   err     median relative error of the method on the finished cases
 #
-# Work of a finished case = wall * ranks * speed(node): the seconds it would
+# Work of a finished case = wall (divided by the slowdown of its node under the
+# load it ran with, when known) * ranks * speed(node): the seconds it would
 # have needed on one rank of a speed-1.0 node.  A new case is estimated from
 # its nearest finished neighbours (inverse distance in parameter space, newer
 # runs weigh more) or from a ridge regression of log(work) on the parameters,
@@ -74,6 +76,7 @@ $1 == "CFG" {
 }
 $1 == "S" { speed[$2] = $3 + 0; next }
 $1 == "M" { rho[$2] = $3 + 0; next }
+$1 == "H" { h_define($2, $3); next }
 
 $1 == "O" {
     nf = csvsplit($2, f)
@@ -89,6 +92,8 @@ $1 == "O" {
     oRanks[t, k] = ranks
     oCells[t, k] = f[7] + 0
     oWall[t, k] = wall
+    # mean ranks of other cases on the node while it ran ("" = not recorded)
+    oLoad[t, k] = (num(f[10]) && f[10] + 0 >= 0) ? f[10] + 0 : -1
     oPeak[t, k] = f[9] + 0
     pstr = ""
     for (i = 14; i <= nf; i++) pstr = pstr (i > 14 ? "," : "") f[i]
@@ -142,7 +147,10 @@ function prepare(t,    n, i, first, m, k) {
     for (i = first; i <= n; i++) {
         m++
         # per-tag compact arrays 1..m
-        cWork[t, m] = oWall[t, i] * oRanks[t, i] * nodespeed(oNode[t, i])
+        # a case that shared its node took longer than it would have alone
+        lw = oWall[t, i]
+        if (oLoad[t, i] > 0) lw = lw / (1 + hcurve(oNode[t, i], oLoad[t, i]))
+        cWork[t, m] = lw * oRanks[t, i] * nodespeed(oNode[t, i])
         cCells[t, m] = oCells[t, i]
         cPeak[t, m] = oPeak[t, i]
         age = (now - oEpoch[t, i]) / 86400

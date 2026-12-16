@@ -6,6 +6,7 @@
 #
 #   CFG order <longest|shortest>     order of the ordinary cases
 #   N <name> <safeRanks> <speed> <online 0|1> <memMB> <orderIndex> <cores>
+#   H <node> <curve>      slowdown of the node under load (contention.awk)
 #   R <node> <ranks> <remainingSec> <memKB> [smoke 0|1]   a case that is running now
 #   C <idx> <ranks> <ref> <known 0|1> <allowed> <fallback> <smoke 0|1> <memKB>
 #         ref      seconds on a node of speed 1.0 (ignored when known = 0)
@@ -45,6 +46,7 @@ $1 == "N" {
     nCores[$2] = ($8 + 0 > 0) ? $8 + 0 : 1000000
     next
 }
+$1 == "H" { h_define($2, $3); next }
 $1 == "R" {
     nr++
     rNode[nr] = $2; rRanks[nr] = $3 + 0; rRem[nr] = $4 + 0; rMem[nr] = $5 + 0; rSmoke[nr] = $6 + 0
@@ -77,6 +79,37 @@ function used_mem(nd, x,    k, u) {
     return u
 }
 
+# mean ranks used on a node over [a, b)  (time weighted)
+function mean_used(nd, a, b,    k, t, i, j, n, pts, x, m, tot, w) {
+    if (b <= a + 1e-9) return used_ranks(nd, a)
+    n = 0
+    pts[++n] = a
+    for (k = 1; k <= ivn[nd]; k++) {
+        if (ivS[nd, k] > a && ivS[nd, k] < b) pts[++n] = ivS[nd, k]
+        if (ivE[nd, k] > a && ivE[nd, k] < b) pts[++n] = ivE[nd, k]
+    }
+    pts[++n] = b
+    for (i = 2; i <= n; i++) { t = pts[i]; for (j = i - 1; j >= 1 && pts[j] > t; j--) pts[j + 1] = pts[j]; pts[j + 1] = t }
+    tot = 0
+    for (i = 1; i < n; i++) {
+        w = pts[i + 1] - pts[i]
+        if (w <= 1e-9) continue
+        m = (pts[i] + pts[i + 1]) / 2
+        tot += used_ranks(nd, m) * w
+    }
+    return tot / (b - a)
+}
+
+# Time a case of `base` seconds (alone) needs on a node when it starts at s:
+# slower by what the other cases there cost it (a few passes: the slower it
+# is, the longer it overlaps the others)
+function dur_at(nd, base, s,    d, i) {
+    if (!(nd in hn) || hn[nd] < 1) return base
+    d = base
+    for (i = 1; i <= 4; i++) d = base * (1 + hcurve(nd, mean_used(nd, s, s + d)))
+    return d
+}
+
 # True when `ranks` (and `mem` KB) fit on the node for the whole of [s, s+dur)
 function fits(nd, ranks, mem, s, dur,    k, x, budgetKB, lim) {
     budgetKB = nMem[nd] * 1024 * 0.9
@@ -95,7 +128,7 @@ function fits(nd, ranks, mem, s, dur,    k, x, budgetKB, lim) {
 }
 
 # Earliest start >= 0 where the case fits; candidates are 0 and every end.
-function earliest(nd, ranks, mem, dur,    k, best, c, cand, nc2, i, j, t) {
+function earliest(nd, ranks, mem, base,    k, best, c, cand, nc2, i, j, t, dur) {
     nc2 = 0
     cand[++nc2] = 0
     for (k = 1; k <= ivn[nd]; k++) cand[++nc2] = ivE[nd, k]
@@ -103,7 +136,8 @@ function earliest(nd, ranks, mem, dur,    k, best, c, cand, nc2, i, j, t) {
     for (i = 2; i <= nc2; i++) { t = cand[i]; for (j = i - 1; j >= 1 && cand[j] > t; j--) cand[j + 1] = cand[j]; cand[j + 1] = t }
     for (i = 1; i <= nc2; i++) {
         if (cand[i] < 0) continue
-        if (fits(nd, ranks, mem, cand[i], dur)) return cand[i]
+        dur = dur_at(nd, base, cand[i])
+        if (fits(nd, ranks, mem, cand[i], dur)) { lastDur = dur; return cand[i] }
     }
     return -1
 }
@@ -150,7 +184,7 @@ function plan_pass(    oi, c, i, nd, dur, s, fin, bestNode, bestFin, bestStart, 
                 dur = cRefEff[c] / nSpeed[nd]
                 s = earliest(nd, cRanks[c], cMem[c], dur)
                 if (s < 0) continue
-                fin = s + dur
+                fin = s + lastDur
                 ok = 0
                 if (bestNode == "") ok = 1
                 else if (fin < bestFin - 1e-9) ok = 1

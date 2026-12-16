@@ -40,8 +40,8 @@ est_query() {
 # value of field N of the E line for query idx
 est_field() { awk -F'\t' -v i="$2" -v n="$3" '$1 == "E" && $2 == i { print $n }' "$1"; }
 
-run_est() { awk -f "$CORE/estimate.awk" "$1" > "$1.out" 2>/dev/null; }
-run_plan() { awk -f "$CORE/plan.awk" "$1" > "$1.out" 2>/dev/null; }
+run_est() { awk -f "$CORE/contention.awk" -f "$CORE/estimate.awk" "$1" > "$1.out" 2>/dev/null; }
+run_plan() { awk -f "$CORE/contention.awk" -f "$CORE/plan.awk" "$1" > "$1.out" 2>/dev/null; }
 
 # plan_field <out> <case idx> <field>   fields of the A line: 3 node 4 start 5 finish
 plan_field() { awk -F'\t' -v i="$2" -v n="$3" '$1 == "A" && $2 == i { print $n }' "$1"; }
@@ -211,7 +211,7 @@ test_estimate_same_in_mawk_and_gawk() {
     est_begin "$f"
     for Ra in 1 4 9 16 25 36; do est_obs "$f" t1 fast 4 "$((20 * Ra))" "Ra=$Ra"; done
     est_query "$f" 0 t1 4 "Ra=100"
-    assert_eq "$(mawk -f "$CORE/estimate.awk" "$f")" "$(gawk -f "$CORE/estimate.awk" "$f")" "mawk and gawk agree"
+    assert_eq "$(mawk -f "$CORE/contention.awk" -f "$CORE/estimate.awk" "$f")" "$(gawk -f "$CORE/contention.awk" -f "$CORE/estimate.awk" "$f")" "mawk and gawk agree"
 }
 
 # ---------------------------------------------------------------- planner
@@ -392,7 +392,7 @@ test_plan_same_in_mawk_and_gawk() {
     printf 'N\tfast\t4\t1.0\t1\t0\t0\t8\nN\tslow\t4\t0.5\t1\t0\t1\t8\n' >> "$f"
     local i
     for i in 1 2 3 4 5 6 7 8; do printf 'C\t%s\t2\t%s\t1\t*\t-\t0\t0\n' "$i" "$((i * 30))" >> "$f"; done
-    assert_eq "$(mawk -f "$CORE/plan.awk" "$f")" "$(gawk -f "$CORE/plan.awk" "$f")" "mawk and gawk agree"
+    assert_eq "$(mawk -f "$CORE/contention.awk" -f "$CORE/plan.awk" "$f")" "$(gawk -f "$CORE/contention.awk" -f "$CORE/plan.awk" "$f")" "mawk and gawk agree"
 }
 
 test_plan_beats_first_come_first_served() {
