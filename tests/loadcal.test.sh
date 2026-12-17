@@ -1,6 +1,6 @@
 #!/bin/bash
 # Load of the nodes: the "load" column of the history, the slowdown curves of
-# --calibrate-load, their use by the estimator and the planner.
+# --calibrate --load, their use by the estimator and the planner.
 #
 # The fake solver slows down with the number of copies that run on the same node
 # (progress per second = 1 / (1 + F * others), F = 0.5 on nodeA, 0.25 on nodeB),
@@ -162,31 +162,31 @@ test_slow_a_run_records_the_load_of_every_case() {
     assert_rc 0 $? "mean load of the cases is between 1 and 2 other ranks (got $mean)"
 }
 
-# --------------------------------------------------------------- --calibrate-load
+# --------------------------------------------------------------- --calibrate --load
 
 test_calibrate_load_options() {
     new_suite ok
     local out
-    out=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" --calibrate-load c1 c2 --repeats 3 2>&1)
-    assert_contains "$out" "command=calibrate-load" "a command"
-    assert_contains "$out" "calibrate-load=c1 c2" "with its cases"
-    assert_contains "$out" "repeats=3" "and the repeats"
-    out=$("$ENGINE" "$W" --repeats 2 -l 2>&1 </dev/null)
-    assert_contains "$out" "--repeats only applies to --calibrate-load" "repeats alone is refused"
-    out=$("$ENGINE" "$W" --calibrate-load --repeats 0 2>&1 </dev/null)
-    assert_contains "$out" "--repeats must be an integer from 1 to 9" "a bad count"
-    out=$("$ENGINE" "$W" --calibrate-load -x 2>&1 </dev/null)
+    out=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" --calibrate --load c1 c2 --repeat 3 2>&1)
+    assert_contains "$out" "command=calibrate" "a command"
+    assert_contains "$out" "load=c1 c2" "with its cases"
+    assert_contains "$out" "repeat=3" "and the repeats"
+    out=$("$ENGINE" "$W" --repeat 2 -l 2>&1 </dev/null)
+    assert_contains "$out" "--repeat only applies to --calibrate" "repeat alone is refused"
+    out=$("$ENGINE" "$W" --calibrate --load --repeat 0 2>&1 </dev/null)
+    assert_contains "$out" "must be an integer from 1 to 9" "a bad count"
+    out=$("$ENGINE" "$W" --calibrate --load -x 2>&1 </dev/null)
     assert_contains "$out" "Cannot combine" "one command per run"
     out=$("$ENGINE" -h 2>&1)
-    assert_contains "$out" "--calibrate-load" "help lists it"
-    assert_contains "$("$ENGINE" --completion)" "--calibrate-load" "completion offers it"
+    assert_contains "$out" "--load C..." "help lists it"
+    assert_contains "$("$ENGINE" --completion)" "--load" "completion offers it"
 }
 
 test_slow_calibrate_load_measures_the_slowdown() {
     lc_suite "6 7 8"
     eng -d -y
     assert_rc_out 0 "$RC" "a first run gives finished cases to name"
-    eng --calibrate-load alpha/c1 --repeats 2 -y
+    eng --calibrate --load alpha/c1 --repeat 2 -y
     assert_rc_out 0 "$RC" "load calibration"
     assert_contains "$OUT" "Load calibration" "section"
     assert_contains "$OUT" "Slowdown under load: nodeA" "report of nodeA"
@@ -213,15 +213,117 @@ test_slow_calibrate_load_measures_the_slowdown() {
 
 test_slow_calibrate_load_dry_run_and_refusals() {
     lc_suite "6 7 8"
-    eng --calibrate-load alpha/c1 -n
-    assert_rc 1 "$RC" "no case was run yet: the name is not known"
+    eng --calibrate --load alpha/c1 -n
+    assert_rc_out 0 "$RC" "before any run: the case is named as the paramDict would name it"
+    assert_contains "$OUT" "M=6 T=1" "with its values"
     eng -d -y
-    eng --calibrate-load alpha/c1 -n
+    eng --calibrate --load alpha/c1 -n
     assert_rc_out 0 "$RC" "dry run"
     assert_contains "$OUT" "Dry run; nothing was started" "message"
     assert_contains "$OUT" "b0x1 b0x2 b0x3" "levels of the benchmark (1, 2, 3 copies; nothing above the safe ranks)"
     assert_missing "$W/paramTimings/contention.csv" "nothing was measured"
-    eng --calibrate-load alpha/nosuch -n
+    eng --calibrate --load alpha/nosuch -n
     assert_rc 1 "$RC" "unknown case"
     assert_contains "$OUT" "was not found" "says so"
+}
+
+# --------------------------------------------------------------- speed: several cases, --node
+
+test_slow_calibrate_case_before_any_run_and_with_several_cases() {
+    lc_suite "6 8"
+    eng --calibrate --case c1 c2 --repeat 1 -y
+    assert_rc_out 0 "$RC" "node speed from two named cases, before any run"
+    assert_contains "$OUT" "Benchmark 1" "first benchmark"
+    assert_contains "$OUT" "Benchmark 2" "second benchmark"
+    local f="$W/paramTimings/nodeSpeed.csv" a b
+    a=$(awk -F, '$1 == "nodeA" { print $2 }' "$f")
+    b=$(awk -F, '$1 == "nodeB" { print $2 }' "$f")
+    near "$a" 1.0 0.01 "nodeA is the reference"
+    near "$b" 1.0 0.15 "nodeB runs the fake solver alone just as fast: a speed near 1 (got $b)"
+    assert_eq "4" "$(awk -F, 'NR > 1 { c++ } END { print c + 0 }' "$W/paramTimings/calibration.csv")" "two benchmarks x two nodes x one repeat are kept"
+}
+
+test_slow_calibrate_node_measures_a_new_node_against_a_stored_one() {
+    lc_suite "6 8"
+    eng --calibrate --case c1 --repeat 1 -y
+    assert_rc_out 0 "$RC" "full calibration"
+    local f="$W/paramTimings/nodeSpeed.csv" a0 b0 a1 b1
+    a0=$(awk -F, '$1 == "nodeA" { print $2 }' "$f"); b0=$(awk -F, '$1 == "nodeB" { print $2 }' "$f")
+    # make the stored numbers recognisable, then measure nodeB only: nodeA is the reference
+    sed -i 's/^nodeA,[0-9.]*,/nodeA,2.0000,/; s/^nodeB,[0-9.]*,/nodeB,9.9000,/' "$f"
+    eng --calibrate --case c1 --node nodeB --repeat 1 -y
+    assert_rc_out 0 "$RC" "calibration of one node"
+    assert_contains "$OUT" "reference: nodeA" "the other node is the yardstick"
+    a1=$(awk -F, '$1 == "nodeA" { print $2 }' "$f"); b1=$(awk -F, '$1 == "nodeB" { print $2 }' "$f")
+    assert_eq "2.0000" "$a1" "nodeA keeps its stored speed"
+    near "$b1" "$(awk -v a=2.0 -v r="$b0" -v s="$a0" 'BEGIN { printf "%.4f", a * r / s }')" 0.2 "nodeB is measured against nodeA's stored speed (got $b1)"
+}
+
+test_calibrate_node_needs_a_ranking_to_compare_with() {
+    lc_suite "6 8"
+    eng --calibrate --case c1 --node nodeB -n
+    assert_rc_out 1 "$RC" "no stored speed for nodeA"
+    assert_contains "$OUT" "No ranking to compare" "says so"
+    eng --calibrate --case c1 --node nodeZ -n
+    assert_rc 1 "$RC" "a node that is not in nodes.conf"
+    assert_contains "$OUT" "Unknown node 'nodeZ'" "named"
+    assert_contains "$OUT" "nodeA nodeB" "with the nodes that exist"
+}
+
+test_slow_calibrate_load_for_one_node_keeps_the_others() {
+    lc_suite "6 7 8"
+    eng -d -y
+    eng --calibrate --load alpha/c1 --repeat 1 -y
+    assert_rc_out 0 "$RC" "all nodes"
+    local f="$W/paramTimings/contention.csv"
+    sed -i 's/^\([0-9]*\),nodeA,/\1,nodeA,/' "$f"
+    local before
+    before=$(grep -c ',nodeA,' "$f")
+    eng --calibrate --load alpha/c1 --node nodeB --repeat 1 -y
+    assert_rc_out 0 "$RC" "one node"
+    assert_eq "$before" "$(grep -c ',nodeA,' "$f")" "nodeA's rows are kept"
+    assert_contains "$(grep ',nodeB,' "$f")" "alpha/c1" "nodeB has rows"
+    assert_not_contains "$OUT" "Slowdown under load: nodeA" "only the measured node is reported"
+}
+
+# --------------------------------------------------------------- the base model of the engine
+
+test_base_model_is_used_when_the_study_has_no_measurement() {
+    new_suite ok
+    local e=$T_ROOT/engine
+    mkdir -p "$e/model"
+    cp -a "$CORE"/. "$e"/
+    printf 'node,speed,host\nnodeX,0.5000,\nnodeY,3.0000,otherhost\nlocal,1.0000,%s\n' "$(hostname -s | tr 'A-Z' 'a-z')" > "$e/model/nodeSpeed.csv"
+    printf 'epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread,copies,host\n1,nodeX,b,4,4.00,1.5000,10,2,0.01,2,\n1,nodeY,b,4,4.00,1.5000,10,2,0.01,2,otherhost\n' > "$e/model/contention.csv"
+    local out
+    out=$(CASE_DIR="$W" PARAMETRIC_CORE_DIR="$e" bash -c "parametric_node_label() { echo me@$(hostname -s); }; source '$e/timings.sh'; timings_node_speeds nodeX nodeY nodeZ")
+    assert_match "$out" "^nodeX.0.5000.base model" "a node of the base model"
+    assert_match "$out" "^nodeY.1.0000.default" "a row of another host does not apply here"
+    assert_match "$out" "^nodeZ.1.0000.default" "an unknown node stays at 1.0"
+    out=$(CASE_DIR="$W" PARAMETRIC_CORE_DIR="$e" bash -c "parametric_node_label() { echo me@$(hostname -s); }; source '$e/timings.sh'; timings_contention_lines nodeX nodeY")
+    assert_contains "$out" "H"$'\t'"nodeX"$'\t'"4.00:0.5000" "the base curve of nodeX"
+    assert_not_contains "$out" "nodeY" "the row of another host is not used"
+    # the study's own measurement wins over the base model
+    mkdir -p "$W/paramTimings"
+    printf 'node,speed,epoch\nnodeX,0.9000,1\n' > "$W/paramTimings/nodeSpeed.csv"
+    out=$(CASE_DIR="$W" PARAMETRIC_CORE_DIR="$e" bash -c "parametric_node_label() { echo me@$(hostname -s); }; source '$e/timings.sh'; timings_node_speeds nodeX")
+    assert_match "$out" "^nodeX.0.9000.calibration" "the study's calibration beats the base model"
+    printf 'epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread,copies\n1,nodeX,b,4,4.00,2.0000,10,2,0.01,2\n' > "$W/paramTimings/contention.csv"
+    out=$(CASE_DIR="$W" PARAMETRIC_CORE_DIR="$e" bash -c "parametric_node_label() { echo me@$(hostname -s); }; source '$e/timings.sh'; timings_contention_lines nodeX")
+    assert_contains "$out" "4.00:1.0000" "and so does the study's curve"
+    printf 'nodeX 2.5\n' > "$W/system/nodeSpeed.conf"
+    out=$(CASE_DIR="$W" PARAMETRIC_CORE_DIR="$e" bash -c "parametric_node_label() { echo me@$(hostname -s); }; source '$e/timings.sh'; timings_node_speeds nodeX")
+    assert_match "$out" "^nodeX.2.5000.you" "your own file beats both"
+}
+
+test_shipped_base_model_is_well_formed() {
+    local f
+    for f in "$CORE/model/nodeSpeed.csv" "$CORE/model/contention.csv"; do
+        assert_file_exists "$f" "$(basename "$f") ships with the engine"
+    done
+    assert_eq "0" "$(grep -v '^#' "$CORE/model/nodeSpeed.csv" | awk -F, 'NR > 1 && ($2 + 0 <= 0 || $2 + 0 > 1000) { n++ } END { print n + 0 }')" "every shipped speed is a sensible number"
+    assert_eq "0" "$(grep -v '^#' "$CORE/model/contention.csv" | awk -F, 'NR > 1 && ($6 + 0 < 0.5 || $5 + 0 < 0) { n++ } END { print n + 0 }')" "every shipped slowdown is a sensible number"
+    local out
+    out=$(CASE_DIR="$T_ROOT" PARAMETRIC_CORE_DIR="$CORE" bash -c "parametric_node_label() { echo me@somewhere; }; source '$CORE/timings.sh'; timings_node_speeds pascal")
+    assert_match "$out" "^pascal.[0-9.]+.base model" "the shipped nodes get their speed without any calibration"
 }

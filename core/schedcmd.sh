@@ -1,11 +1,11 @@
 #!/bin/bash
 
 # --------------------------------------------------
-# Commands of the scheduler:  --plan   --show-timings   --calibrate
-#                             --forget-timings
+# Commands of the scheduler:  --plan   --show-timings   --forget-timings
+# (--calibrate is in calibrate.sh)
 # --------------------------------------------------
 
-# CALIBRATE_CASE, CALLOAD_CASES and FORGET_TAGS are set by the option parser (allParametric)
+# FORGET_TAGS is set by the option parser (allParametric)
 
 sched_command_setup() {
     local shown=$1
@@ -251,6 +251,7 @@ sched_show_timings() {
             when=$(awk -F, -v n="$node" '$1 == n { print $3 }' "$(timings_speed_file)")
             [ -n "$when" ] && when=$(date -d "@$when" '+%Y-%m-%d' 2>/dev/null)
         fi
+        [ "$src" == "base model" ] && when="engine"
         printf '  %-16s %-8s %-13s %s\n' "$node" "$speed" "$src" "${when:--}"
     done < <(timings_node_speeds "${nodes[@]}")
     local hl hk hn hc
@@ -264,12 +265,12 @@ sched_show_timings() {
     fi
     echo
     ui_info "Rank the nodes yourself in system/nodeSpeed.conf (one line per node: name factor); that always wins"
-    ui_info "Measure them with: allParametric --calibrate   (and how they slow down when busy: --calibrate-load)"
+    ui_info "Measure them with: allParametric --calibrate --case <cases>   (and how they slow down when busy: --calibrate --load <cases>)"
     return 0
 }
 
 # --------------------------------------------------
-# --calibrate : the same case on every node
+# helpers of --calibrate (the command itself is in calibrate.sh)
 # --------------------------------------------------
 
 sched_node_info() {
@@ -325,263 +326,4 @@ sched_cheapest_values() {
         out+="${out:+ }$val"
     done
     printf '%s' "$out"
-}
-
-sched_calibrate_command() {
-    local tag="" values="" src="" caseSel nodeName transport line node
-    local calDir repeat pid nodeCount=0 i ok
-    local -a cnodes=() ctrans=() clines=() pids=()
-    local -A cwall=() cpeak=() cstat=() cwalls=()
-
-    sched_command_setup "--calibrate" || return 1
-    if ! distributed_enabled; then
-        ui_error "--calibrate compares nodes, but this study runs on one machine"
-        ui_info "Set  distributed true;  and list the nodes in system/nodes.conf first"
-        return 1
-    fi
-    local file
-    file=$(distributed_nodes_file)
-    [ -f "$file" ] || { ui_error "nodes file not found: $file"; return 1; }
-    while IFS= read -r line || [ -n "$line" ]; do
-        local raw=${line%%#*}
-        read -r nodeName transport _ <<< "$raw"
-        [ -n "${nodeName:-}" ] || continue
-        cnodes+=("$nodeName"); ctrans+=("$transport"); clines+=("$raw")
-    done < "$file"
-    [ ${#cnodes[@]} -gt 0 ] || { ui_error "no nodes in $file"; return 1; }
-
-    # ---- which case to run ----
-    local genFile="" generated=""
-    tag=${SUITE_TAGS[0]}
-    if [ -n "$CALIBRATE_CASE" ]; then
-        caseSel=${CALIBRATE_CASE}
-        local found=0 t
-        if [[ "$caseSel" == */* ]]; then
-            tag=${caseSel%%/*}; caseSel=${caseSel#*/}
-            values=$(sched_case_values "$tag" "$caseSel") && found=1
-        else
-            for t in "${SUITE_TAGS[@]}"; do
-                if values=$(sched_case_values "$t" "$caseSel"); then tag=$t; found=1; break; fi
-            done
-        fi
-        if [ "$found" -eq 0 ]; then
-            ui_error "Case '$CALIBRATE_CASE' was not found in the case matrix of the tags"
-            ui_info "Name an existing case (tag/case); without --calibrate-case the cheapest finished case is used"
-            return 1
-        fi
-        src="the case you named"
-    elif values=$(sched_cheapest_values "$tag"); then
-        src="the cheapest finished case of tag $tag"
-    fi
-
-    # the benchmark must be a case that the current paramDict still generates
-    mkdir -p "$SUITE_ROOT/logs"
-    genFile="$SUITE_ROOT/queue.$tag.cal"
-    rm -f "$genFile"
-    suite_generate_tag_cases "$tag" 1 "$genFile" dry >/dev/null 2>&1
-    generated=$(cut -f2 "$genFile" 2>/dev/null)
-    rm -f "$genFile"
-    if [ -z "$generated" ]; then
-        ui_error "Tag $tag generates no cases; check its paramDict (allParametric -k)"
-        return 1
-    fi
-    if [ -n "$values" ] && ! printf '%s\n' "$generated" | grep -qxF -- "$values"; then
-        if [ -n "$CALIBRATE_CASE" ]; then
-            ui_error "The values of $CALIBRATE_CASE ($(suite_case_parameters "$tag" "$values")) are not produced by the current paramDict of tag $tag"
-            ui_info "Add them to the parameter lists, or name another case"
-            return 1
-        fi
-        ui_warn "The cheapest finished case ($(suite_case_parameters "$tag" "$values")) is not in the current parameter lists"
-        values=""
-    fi
-    if [ -z "$values" ]; then
-        values=$(printf '%s\n' "$generated" | head -1)
-        src="the first case of tag $tag (no finished case matches; choose another with --calibrate-case)"
-    fi
-    if [ -z "$values" ]; then
-        ui_error "No benchmark case could be determined for tag $tag"
-        return 1
-    fi
-
-    ui_section "Calibration"
-    ui_kv "Benchmark" "tag $tag, $(suite_case_parameters "$tag" "$values")"
-    ui_kv "Chosen as" "$src"
-    ui_kv "Ranks" "$(suite_tag_processors_of "$tag") per case"
-    ui_kv "Nodes" "${cnodes[*]}"
-    ui_kv "Runs" "2 per node, all nodes at the same time; no limit on the run time"
-
-    if [ "${DRY_RUN:-0}" -eq 1 ]; then
-        ui_info "Dry run; nothing was started"
-        return 0
-    fi
-
-    suite_lock || return 1
-    calDir="$(timings_dir)/calibration.run"
-    rm -rf "$calDir" "$(timings_dir)/calibration.logs"
-    mkdir -p "$calDir" || { suite_unlock; return 1; }
-
-    # ---- one private copy of the case per node ----
-    for ((i=0;i<${#cnodes[@]};i++)); do
-        node=${cnodes[$i]}
-        mkdir -p "$calDir/$node"
-        if ! tar -C "$CASE_DIR" \
-                --exclude='paramTimings' --exclude='parametricSuite' --exclude='parametricStudy' \
-                --exclude='paramDatabase' --exclude='parametricWork' --exclude='parametricLogs' \
-                --exclude='parametricStatus' --exclude='parametricRecovered' --exclude='coreScalingLogs' \
-                --exclude='parametricHistory.txt' --exclude='[[]backup*[]]*' --exclude='processor*' \
-                --exclude='log.*' --exclude='dynamicCode' \
-                -cf - . | tar -C "$calDir/$node" -xf - 2>/dev/null; then
-            ui_error "Could not copy the case for node $node"
-            rm -rf "$calDir"; suite_unlock; return 1
-        fi
-        printf '%s\n' "${clines[$i]}" > "$calDir/$node/system/nodes.conf"
-        printf 'all\n' > "$calDir/$node/system/tagNodes.conf"
-        local pd="$calDir/$node/system/paramDict"
-        foamDictionary "$pd" -entry tagCases -set "($tag)" >/dev/null 2>&1
-        foamDictionary "$pd" -entry tagMerge -set false >/dev/null 2>&1
-        foamDictionary "$pd" -entry distributed -set true >/dev/null 2>&1
-        foamDictionary "$pd" -entry nodesFile -set system/nodes.conf >/dev/null 2>&1
-        foamDictionary "$pd" -entry tagNodesFile -set system/tagNodes.conf >/dev/null 2>&1
-        foamDictionary "$pd" -entry scheduling -set fifo >/dev/null 2>&1
-        foamDictionary "$pd" -entry smokeCases -set 0 >/dev/null 2>&1
-        foamDictionary "$pd" -entry nodeLoadGuard -set false >/dev/null 2>&1
-    done
-
-    # ---- run: repeat 1 and 2 ----
-    # Ctrl-C stops the private runs too (they ignore SIGINT as background jobs, so TERM)
-    local interrupted=0
-    trap 'interrupted=1; for pid in "${pids[@]}"; do kill -TERM "$pid" 2>/dev/null; done' INT TERM
-    for repeat in 1 2; do
-        [ "$interrupted" -eq 1 ] && break
-        ui_info "Calibration run $repeat of 2 on ${#cnodes[@]} node(s) ..."
-        pids=()
-        for ((i=0;i<${#cnodes[@]};i++)); do
-            node=${cnodes[$i]}
-            if [ "$repeat" -eq 2 ]; then
-                # The local source stays compiled on this machine, so it is built once.
-                # A remote worker compiles inside its own container, which is gone after run 1:
-                # containerAllmake stays as the study has it, or run 2 would start without the solver.
-                foamDictionary "$calDir/$node/system/paramDict" -entry containerAllmakeLocal -set false >/dev/null 2>&1
-            fi
-            (
-                cd "$calDir/$node" || exit 1
-                env -u SUITE_ID -u PARAMETRIC_TAG -u PARAMETRIC_SUITE_ID -u PARAMETRIC_JOB_ID \
-                    PARAMETRIC_HISTORY_ROOT="$calDir/$node" \
-                    PARAMETRIC_TIMINGS_DIR="$calDir/$node/paramTimings" \
-                    PARAMETRIC_ONLY_VALUES="$values" \
-                    PARAMETRIC_CMDLINE="allParametric (calibration run $repeat)" \
-                    "$(suite_engine)" "$calDir/$node" -d -y </dev/null > "$calDir/$node/calibrate.$repeat.log" 2>&1
-            ) &
-            pids+=("$!")
-        done
-        for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null; done
-        wait 2>/dev/null
-        if [ "$interrupted" -eq 1 ]; then
-            ui_warn "Calibration interrupted; the ranking was not changed"
-            rm -rf "$calDir" 2>/dev/null
-            trap - INT TERM
-            suite_unlock
-            return 130
-        fi
-        for ((i=0;i<${#cnodes[@]};i++)); do
-            node=${cnodes[$i]}
-            local table="$calDir/$node/tags/$tag/paramDatabase/paramTable.csv" wall="" st=""
-            if [ -f "$table" ]; then
-                read -r wall st <<< "$(awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) { if ($i == "elapsedTime (s)") e = i; if ($i == "status") s = i } next }
-                    e && s { print $e, $s; exit }' "$table")"
-            fi
-            if [ "$st" == "DONE" ] && [[ "$wall" =~ ^[0-9]+$ ]]; then
-                ui_ok "Run $repeat on $node: ${wall}s"
-                cwalls[$node]="${cwalls[$node]:-} $wall"
-                cstat[$node]=ok
-                cpeak[$node]=$(awk -F, 'NR > 1 && $11 == "DONE" { p = $9 } END { print p + 0 }' "$calDir/$node/paramTimings/observations.csv" 2>/dev/null)
-            else
-                # the private folder is removed at the end: keep the log of a failed run
-                mkdir -p "$(timings_dir)/calibration.logs" 2>/dev/null
-                cp "$calDir/$node/calibrate.$repeat.log" "$(timings_dir)/calibration.logs/$node.$repeat.log" 2>/dev/null
-                ui_error "Run $repeat on $node failed (log: $(timings_dir)/calibration.logs/$node.$repeat.log)"
-                [ -z "${cstat[$node]:-}" ] && cstat[$node]=failed
-            fi
-        done
-    done
-
-    trap - INT TERM
-
-    # ---- speeds ----
-    local speedFile calFile tmp now nodeInfo cores mem best="" w med
-    now=$(date +%s)
-    speedFile=$(timings_speed_file); calFile=$(timings_calib_file)
-    mkdir -p "$(timings_dir)"
-    [ -f "$calFile" ] || echo "epoch,node,repeat,wall,peakKB,status,tag,values" > "$calFile"
-
-    local -A med_of=()
-    for node in "${cnodes[@]}"; do
-        [ "${cstat[$node]:-failed}" == "ok" ] || continue
-        med=$(printf '%s\n' ${cwalls[$node]} | sort -n | awk '{ a[NR] = $1 } END { if (NR % 2) print a[(NR + 1) / 2]; else print (a[NR / 2] + a[NR / 2 + 1]) / 2 }')
-        med_of[$node]=$med
-        if [ -z "$best" ] || awk -v a="$med" -v b="$best" 'BEGIN { exit !(a < b) }'; then best=$med; fi
-        local r=0
-        for w in ${cwalls[$node]}; do
-            r=$((r + 1))
-            printf '%s,%s,%s,%s,%s,ok,%s,%s\n' "$now" "$node" "$r" "$w" "${cpeak[$node]:-0}" "$tag" "${values// /_}" >> "$calFile"
-        done
-    done
-
-    if [ -z "$best" ]; then
-        ui_error "No node finished the benchmark; the ranking was not changed"
-        ui_info "Look at the logs below $calDir (kept for you); run  allParametric -k  to check the nodes"
-        suite_unlock
-        return 1
-    fi
-    if awk -v b="$best" 'BEGIN { exit !(b < 20) }'; then
-        ui_warn "The fastest run took only ${best}s: too short for a reliable ranking."
-        ui_info "Use a longer benchmark with --calibrate-case <tag/case> (any finished case that takes minutes)"
-    fi
-
-    tmp="$speedFile.tmp.$$"
-    {
-        echo "node,speed,epoch,cores,memMB,wall,peakKB,tag,values"
-        [ -f "$speedFile" ] && awk -F, 'NR > 1' "$speedFile" | while IFS=, read -r n rest; do
-            [ -n "${med_of[$n]:-}" ] || printf '%s,%s\n' "$n" "$rest"
-        done
-        for ((i=0;i<${#cnodes[@]};i++)); do
-            node=${cnodes[$i]}
-            [ -n "${med_of[$node]:-}" ] || continue
-            nodeInfo=$(sched_node_info "$node" "${ctrans[$i]}")
-            read -r cores mem <<< "$nodeInfo"
-            printf '%s,%s,%s,%s,%s,%s,%s,%s,%s\n' "$node" \
-                "$(awk -v b="$best" -v m="${med_of[$node]}" 'BEGIN { printf "%.4f", b / m }')" \
-                "$now" "${cores:-0}" "${mem:-0}" "${med_of[$node]}" "${cpeak[$node]:-0}" "$tag" "${values// /_}"
-        done
-    } > "$tmp" && mv "$tmp" "$speedFile"
-
-    # the new measurement is the baseline: drop what was learned on top of the old one
-    if [ -f "$(timings_model_file)" ]; then
-        tmp="$(timings_model_file).tmp.$$"
-        awk -F, -v nodes="${!med_of[*]}" 'BEGIN { n = split(nodes, a, " "); for (i = 1; i <= n; i++) drop[a[i]] = 1 }
-            !($1 == "speed" && ($2 in drop))' "$(timings_model_file)" > "$tmp" && mv "$tmp" "$(timings_model_file)"
-    fi
-
-    history_log "Node calibration" "Benchmark: tag $tag, $(suite_case_parameters "$tag" "$values")" \
-        "Ranking: $(for node in "${cnodes[@]}"; do [ -n "${med_of[$node]:-}" ] && printf '%s %ss; ' "$node" "${med_of[$node]}"; done)"
-
-    ui_section "Node ranking"
-    printf '  %-16s %-9s %-10s %s\n' "Node" "Speed" "Wall" "Peak memory"
-    for node in "${cnodes[@]}"; do
-        if [ -n "${med_of[$node]:-}" ]; then
-            printf '  %-16s %-9s %-10s %s\n' "$node" \
-                "$(awk -v b="$best" -v m="${med_of[$node]}" 'BEGIN { printf "%.2f", b / m }')" \
-                "$(sched_fmt "${med_of[$node]}")" \
-                "$(awk -v p="${cpeak[$node]:-0}" 'BEGIN { if (p > 0) printf "%.0f MB", p / 1024; else printf "-" }')"
-        else
-            printf '  %-16s %-9s %-10s %s\n' "$node" "-" "failed" "(not ranked)"
-        fi
-    done
-    ui_ok "Saved: $speedFile"
-    ui_info "Future runs use this ranking; override a node in system/nodeSpeed.conf (name factor)"
-
-    rm -rf "$calDir" 2>/dev/null
-    [ -d "$calDir" ] && ui_warn "Could not remove $calDir; delete it by hand"
-    suite_unlock
-    return 0
 }

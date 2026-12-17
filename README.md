@@ -55,8 +55,9 @@ parametricStudy/
 │   ├── distributed.sh              # node discovery, SSH workers, pulls
 │   ├── timings.sh                  # history of finished cases, node speeds
 │   ├── schedule.sh                 # smoke test, order, node choice (both schedulers)
-│   ├── schedcmd.sh                 # --plan, --show-timings, --calibrate
-│   ├── loadcal.sh                  # --calibrate-load (slowdown of a node under load)
+│   ├── schedcmd.sh                 # --plan, --show-timings
+│   ├── calibrate.sh                # --calibrate --case / --load (node speed, slowdown under load)
+│   ├── model/                      # the base model: speeds and slowdown curves of the known nodes
 │   ├── loadtrack.sh                # the load every case ran with (history column)
 │   ├── contention.awk              # the slowdown curve, shared by the estimator and the planner
 │   ├── estimate.awk                # wall-clock estimate of a new case
@@ -586,7 +587,7 @@ The engine remembers how long every finished case took and uses that to decide
   working alone at the end.
 - `scheduling fifo` (paramDict) or `--schedule fifo` switches it off for a run.
 
-- **The plan follows what really happens.**  `--calibrate` times one case alone on a
+- **The plan follows what really happens.**  `--calibrate --case` times one case alone on a
   node; a node that runs several cases at once is slower than that (shared memory
   bandwidth, other users).  During the run the scheduler compares every finished case
   with its estimate and keeps a factor per node (shown to the planner as a lower node
@@ -607,9 +608,9 @@ and `-x`):
 |---|---|
 | `observations.csv` | One row per finished case: tag, node, ranks, wall seconds, cells, peak memory, **load** (mean ranks of the other cases on the node while it ran), parameters, status |
 | `model.csv` | What was learned from estimate errors: a penalty per tag and a speed multiplier per node |
-| `nodeSpeed.csv` | Speed of each node from `--calibrate` |
+| `nodeSpeed.csv` | Speed of each node from `--calibrate --case` |
 | `calibration.csv` | The raw calibration measurements |
-| `contention.csv` | Slowdown of each node under load, from `--calibrate-load` |
+| `contention.csv` | Slowdown of each node under load, from `--calibrate --load` |
 
 At the first run the tag tables of earlier runs are imported, so an existing study
 has history from day one.  Failed and manually terminated cases are recorded but
@@ -664,65 +665,73 @@ broken node therefore show up within minutes.  If *every* smoke case fails
 the cause is fixed.  A resume (`-r`) has no smoke test.  `smokeCases 0` switches it
 off.
 
-**Calibrating the nodes** (`--calibrate`, `-C`; never automatic).  The same case runs
-on every node, twice, all nodes at the same time, with no time limit: the nodes
-are ranked by wall time (fastest = 1.0), peak memory is recorded, and the ranking is
-used from then on.
+**Calibrating** (`--calibrate`, `-C`; never automatic).  Two measurements, one command:
+
+| | What it answers | Stored in |
+|---|---|---|
+| `--calibrate --case <cases>` | How fast is each node?  (the ranking, fastest = 1.0) | `paramTimings/nodeSpeed.csv` |
+| `--calibrate --load <cases>` | How much slower is a case when the node is busy? | `paramTimings/contention.csv` |
+
+`--calibrate` alone does nothing: it needs `--case` and/or `--load` (both may be given;
+the speed runs first).  `--node N...` limits either one to some nodes (a new node), and
+`--repeat N` sets the runs per level (1 to 9, default 2).  Cases are named `tag/case` or
+just `case`; they may be cases of an earlier run or cases that the paramDict would
+generate (`allParametric -P` lists them), so calibrating needs no earlier run.  Without
+names the cheapest finished case of every tag is used.
 
 ```bash
-allParametric --calibrate -n                    # which case, which nodes
-allParametric --calibrate                       # the cheapest finished case of the first tag
-allParametric --calibrate --calibrate-case fine/c12   # a case that takes minutes
+allParametric --calibrate --case h0R21v14 -n              # which nodes, what would run
+allParametric --calibrate --case h0R21v5 h0R21v14         # node speed (a 4- and an 8-rank case)
+allParametric --calibrate --load h0R21v2 h0R21v8 h0R21v13 --repeat 3
+allParametric --calibrate --case h0R21v14 --node navier   # a new node only
 ```
 
-The benchmark runs in private copies below `paramTimings/calibration.run/`, so it
-never touches the results of the study.  Run it when none of your studies is using
-the nodes: it cleans the temporary folder of every node, like any run.  Use a case
-that takes at least a few minutes: below 20 s the ranking is not reliable and a
-warning says so.  Ctrl-C stops the calibration and changes nothing.
+**Node speed** (`--case`).  The same case runs on every node at the same time, `--repeat`
+times, with no time limit; the nodes are ranked by wall time and peak memory is recorded.
+Several cases are combined (geometric mean of the relative speeds).  The relative speed of
+two nodes hardly depends on the case, so one run per node is enough; give one case of each
+rank count if you like.  Below 20 s the ranking is not reliable and a warning says so.
+With `--node` the other nodes keep their ranking: the new node is measured together with the
+fastest node that has a stored speed, and gets its speed relative to that one.
 
-**How much slower is a busy node?** (`--calibrate-load`, never automatic).  A node that
-runs several cases at once is slower per case than the same case alone (shared memory
-bandwidth, caches): in the first real test a case took 468 s alone and about 1100 s
-with two others beside it.  `--calibrate` measures a case alone, so it cannot show
-this.  `--calibrate-load` runs **1, 2, 3 ... copies of benchmark cases at the same
-time on every node**, up to the safe rank budget of the node (never more: nothing is
-oversubscribed; a node with only 4 cores is measured with one 4-rank case), twice
-(the second time in reverse order), and compares each copy with the same case alone.
+**Slowdown under load** (`--load`).  A node that runs several cases at once is slower per
+case than the same case alone (shared memory bandwidth, caches): in the first real test a
+case took 468 s alone and about 1100 s with two others beside it.  `--load` runs **1, 2, 3 ...
+copies of the benchmark cases at the same time on every node**, up to the safe rank budget of
+the node (never more: nothing is oversubscribed; a node with only 4 cores is measured with one
+4-rank case), `--repeat` times (every second time in reverse order), and compares each copy
+with the same case alone.
 
-```bash
-allParametric --calibrate-load h0R21v2 h0R21v8 -n     # which levels, nothing started
-allParametric --calibrate-load h0R21v2 h0R21v8        # measure (no time limit)
-allParametric --calibrate-load                        # the cheapest finished case of every tag
-allParametric --calibrate-load c2 c10 --repeats 3     # more repeats
-```
+- **Benchmarks.**  The number of ranks of a case is that of its tag.  Name one case per rank
+  count you use (for 16 ranks name a case of a tag that uses 16).  Each node measures every
+  benchmark that fits its cores, plus a mix of them when there are several.
+- **Load guard.**  Before each level the node must have the CPUs free that the level needs
+  (other users' work counts); the level waits, at most 15 minutes, then is skipped.
+- **What it stores.**  For every level the mean load the copies really had (measured by the
+  master, not assumed), the slowdown, the spread between repeats and the throughput.  The
+  report says how many copies at once give the best throughput.
+- **What the scheduler does with it.**  Estimates are made for a case *alone*: recorded walls are
+  divided by the slowdown of their node under the load they ran with (the `load` column of
+  `observations.csv`).  The planner multiplies by the slowdown the node will have at the planned
+  load, so it spreads cases over nodes instead of packing one node until it crawls; `-P` and the
+  launch messages show durations that include it.
+- **Cost.**  Every level is a private run of the engine on the node (containers start, and
+  compile once more for container studies), so `--load` takes hours on a large cluster.  Run it
+  once per node and keep the file.  The private copies are in `paramTimings/calibration.run/` and
+  `calibration.load.run/` and are removed at the end; the logs of runs that failed are kept in
+  `paramTimings/calibration.logs/`.  Ctrl-C stops it and changes nothing.
 
-- **Benchmarks.**  Name finished cases (the number of ranks of a case is that of its
-  tag).  Give one case of each rank count you use (for example one 4-rank and one
-  8-rank case; for 16 ranks name a case of a tag that uses 16).  Without names the
-  cheapest finished case of every tag is used.  Each node measures every benchmark
-  that fits its cores, plus a mix of them when there are several.
-- **Load guard.**  Before each level the node must have the CPUs free that the level
-  needs (other users' work counts); the level waits, at most 15 minutes, then is
-  skipped and reported.
-- **What it stores.**  `paramTimings/contention.csv`: for every level the mean load
-  the copies really had (measured by the master, not assumed), the slowdown, the
-  spread between repeats, and the throughput.  The report lists them per node and says
-  how many copies at once give the best throughput.
-- **What the scheduler does with it.**  Estimates are made for a case *alone*: the
-  recorded walls of earlier cases are divided by the slowdown of their node under the
-  load they ran with (the `load` column of `observations.csv`).  The planner then
-  multiplies by the slowdown the node will have at the planned load, so it spreads
-  cases over nodes instead of packing one node until it crawls, and `-P` shows
-  durations that include it.  Without a curve nothing changes.
-- **Cost.**  Every level is a private run of the engine on the node (containers are
-  started, and compiled once more for container studies), so it takes hours on a
-  large cluster.  The curves are a property of the node and the kind of case; run it
-  once and keep `paramTimings/contention.csv` (it survives `-d`, `-t` and `-x`;
-  `--forget-timings` removes it).  The private copies are in
-  `paramTimings/calibration.load.run/` and are removed at the end; the logs of levels
-  that failed are kept in `paramTimings/calibration.logs/`.  Ctrl-C stops it and
-  changes nothing.
+**The base model of the engine.**  The speeds and slowdown curves of the nodes that were
+calibrated so far ship with the engine in `core/model/` (`nodeSpeed.csv`, `contention.csv`).
+A new study therefore starts with a ranking and curves for those nodes, without any
+calibration; the history only refines them (the learned correction of a node stays within
++-40 % of its stored speed).  Order of precedence for the speed of a node: your
+`system/nodeSpeed.conf`, the study's own `paramTimings/nodeSpeed.csv`, the base model,
+what the history taught (nodes without any stored speed), 1.0.  The slowdown curves: the
+study's `paramTimings/contention.csv`, then the base model.  A base-model row with a `host`
+applies only on that master (the node named `local` is the master itself).  To add nodes to
+the base model, copy their rows from `paramTimings/` into `core/model/` and run `copyToNodes`
+(see `core/model/README.md`).
 
 **Your own ranking always wins.**  `system/nodeSpeed.conf`:
 
@@ -3742,10 +3751,11 @@ after a list.
 |  | `--completion` | Print the bash completion script |
 | `-k` | `--check` | Report problems before a run (parameters, keys, nodes, disk); changes nothing |
 | `-P` | `--plan` | Which case would run where and when; starts nothing, works during a run |
-| `-C` | `--calibrate` | Run the same case on every node and rank their speed (never automatic) |
-|  | `--calibrate-case C` | Benchmark for `--calibrate`: `tag/case` of a finished case |
-|  | `--calibrate-load [C...]` | Measure the slowdown of every node under load with 1, 2, 3 ... copies of the benchmark cases (never oversubscribed) |
-|  | `--repeats N` | Runs per level of `--calibrate-load` (1 to 9, default 2) |
+| `-C` | `--calibrate` | Measure what the scheduler builds on; needs `--case` and/or `--load` |
+|  | `--case C...` | With `--calibrate`: node speed from these cases (alone, `--case C` shows one case) |
+|  | `--load C...` | With `--calibrate`: slowdown of every node under load (1, 2, 3 ... copies, never oversubscribed) |
+|  | `--node N...` | With `--calibrate`: only these nodes (a new node); the others keep their data |
+|  | `--repeat N` | With `--calibrate`: runs per level (1 to 9, default 2) |
 |  | `--schedule MODE` | `auto` (default), `fifo`, `longestFirst`, `shortestFirst` for this run |
 |  | `--show-timings` | History, estimate accuracy per tag, effective node ranking |
 |  | `--forget-timings [T...]` | Clear the timing history (of some tags, or all) |
@@ -3784,8 +3794,7 @@ Removed or renamed (old spellings keep working unless noted):
 | `--stop-node N...` | at least one node | `--terminate`, `-W`, `-n`, `-y` |
 | `--start-node N...` | at least one node | `-W`, `-n`, `-y` |
 | `-P` | | `-T`, `--schedule`, `-y` |
-| `--calibrate-load [C...]` | | `--repeats`, `-n`, `-y` |
-| `-C` | | `--calibrate-case`, `-T`, `-n`, `-y` |
+| `-C --case C...` / `-C --load C...` | at least one of them | `--node`, `--repeat`, `-T`, `-n`, `-y` |
 | `--show-timings` | | `-y` only (read-only) |
 | `--forget-timings [T...]` | | `-n`, `-y` |
 | run, `-r` | | also `--schedule` |

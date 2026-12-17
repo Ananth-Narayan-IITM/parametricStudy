@@ -7,8 +7,8 @@
 # after the command line is parsed and validated, so hundreds of combinations
 # run in a few seconds without touching any study.
 
-COMMANDS=("" "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1" "-P" "-C" "--show-timings" "--forget-timings")
-MODIFIERS=("-a" "-b" "-d" "-n" "-y" "-s" "--unlist" "--purge" "-T alpha" "-S 3" "-W why" "--schedule fifo" "--calibrate-case alpha/c1")
+COMMANDS=("" "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1" "-P" "-C --case" "--show-timings" "--forget-timings")
+MODIFIERS=("-a" "-b" "-d" "-n" "-y" "-s" "--unlist" "--purge" "-T alpha" "-S 3" "-W why" "--schedule fifo" "--repeat 3" "--node nodeA")
 
 cmd_kind() {
     case "$1" in
@@ -27,7 +27,7 @@ cmd_kind() {
         "-k")                     echo check ;;
         "-X c1")                  echo terminate ;;
         "-P")                     echo plan ;;
-        "-C")                     echo calibrate ;;
+        "-C --case")              echo calibrate ;;
         "--show-timings")         echo timings ;;
         "--forget-timings")       echo forget ;;
     esac
@@ -46,7 +46,7 @@ expected_valid() {
         "-S 3")    [ "$kind" == rentags ] ;;
         "-W why")  [ "$kind" == terminate ] ;;
         "--schedule fifo") case "$kind" in run|resume|plan) return 0 ;; *) return 1 ;; esac ;;
-        "--calibrate-case alpha/c1") [ "$kind" == calibrate ] ;;
+        "--repeat 3"|"--node nodeA") [ "$kind" == calibrate ] ;;
     esac
 }
 
@@ -77,9 +77,11 @@ test_every_command_with_every_modifier() {
 test_every_pair_of_commands() {
     new_suite ok
     local a b ka kb bad=0 n=0 skip
-    for a in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1" "-P" "-C" "--show-timings" "--forget-timings"; do
-        for b in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1" "-P" "-C" "--show-timings" "--forget-timings"; do
+    for a in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1" "-P" "-C --case" "--show-timings" "--forget-timings"; do
+        for b in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1" "-P" "-C --case" "--show-timings" "--forget-timings"; do
             ka=$(cmd_kind "$a"); kb=$(cmd_kind "$b")
+            # -c is the same option as --case: "-c c1 -C --case" is --calibrate with the case c1
+            case "$a|$b" in "-c c1|-C --case"|"-C --case|-c c1") continue ;; esac
             # shellcheck disable=SC2086
             parse_only $a $b
             n=$((n + 1))

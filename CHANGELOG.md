@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-17 — One calibrate command, `--node`, a base model in the engine
+
+- **New API.**  `allParametric --calibrate --case <cases>` (node speed) and
+  `--calibrate --load <cases>` (slowdown under load), with `--node N...` (only these
+  nodes: a new node) and `--repeat N` (1 to 9, default 2).  `--calibrate` alone asks for
+  one of them.  `--calibrate-case` and `--calibrate-load` are gone (their error message
+  names the new form).  `--case` alone still shows one case; with `--calibrate` it is the
+  benchmark list.
+- **No earlier run needed**: benchmark cases may be named as the paramDict would name them.
+- **Several benchmark cases** for the speed (geometric mean); with `--node` the new node is
+  measured together with the fastest node that has a stored speed and gets its speed relative
+  to that one, so the others keep their ranking.  `--load --node` keeps the rows of the other nodes.
+- **Base model in the engine** (`core/model/nodeSpeed.csv`, `contention.csv`; copied to the
+  nodes by `copyToNodes`): the speeds and curves of the calibrated nodes are the starting point of
+  every study.  Precedence: `system/nodeSpeed.conf`, the study's own calibration, the base model,
+  what the history taught, 1.0; the history keeps refining the speeds.
+- **Estimates at launch** use the planned duration (which knows the cases that will share the node
+  later), so a case that starts first on an empty node is no longer estimated far too short; this
+  raises the "Estimate error" of runs with load curves back to its real size.
+
 ## 2026-12-16 — `-x` cleans every tag folder
 
 - `-x` (without `-T`) removed `parametricSuite/` and the merged results but only the tags listed in

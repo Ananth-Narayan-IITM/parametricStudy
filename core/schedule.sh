@@ -27,7 +27,7 @@ declare -gA SCHED_RUN_MEM=()
 declare -gA SCHED_RUN_SMOKE=()
 # how much slower than estimated the cases of this run really are on a node (learned live)
 declare -gA SCHED_LIVE_F=()
-# slowdown curve of each node under load ("x:h,x:h", from --calibrate-load)
+# slowdown curve of each node under load ("x:h,x:h", from --calibrate --load)
 declare -gA SCHED_H=()
 declare -gA SCHED_PLAN_NODE=()
 declare -gA SCHED_PLAN_START_MS=()
@@ -401,9 +401,22 @@ sched_note_launch() {
 
     sp=${SCHED_SPEED[$node]:-1}
     if sched_usable "$idx"; then ref=${SCHED_REF[$idx]}; known=1; else ref=$SCHED_NEUTRAL_REF; fi
-    local hx
-    hx=$(sched_h_at "$node" "$(lt_busy_ranks "$node")")
-    est=$(awk -v r="$ref" -v s="$sp" -v h="$hx" 'BEGIN { printf "%.0f", r / s * (1 + h) }')
+    local hx planDur=""
+    # The plan knows which cases will share the node with this one later; a case that
+    # starts first meets an empty node and would be estimated far too short otherwise.
+    if [ "${SCHED_PLAN_NODE[$idx]:-}" == "$node" ] && [ "${SCHED_PLAN_START_MS[$idx]:--1}" -ge 0 ] && \
+       [ "${SCHED_PLAN_FIN_MS[$idx]:--1}" -gt "${SCHED_PLAN_START_MS[$idx]:--1}" ]; then
+        # (the plan already includes the live correction of the node: take it out again, it is
+        # applied separately to the running cases)
+        planDur=$(awk -v f="${SCHED_PLAN_FIN_MS[$idx]}" -v s="${SCHED_PLAN_START_MS[$idx]}" -v lf="$(sched_live_factor "$node")" \
+            'BEGIN { l = (lf > 0) ? lf : 1; printf "%.0f", (f - s) / 1000 / l }')
+    fi
+    if [ "$known" -eq 1 ] && [ -n "$planDur" ] && [ "$planDur" -ge 1 ]; then
+        est=$planDur
+    else
+        hx=$(sched_h_at "$node" "$(lt_busy_ranks "$node")")
+        est=$(awk -v r="$ref" -v s="$sp" -v h="$hx" 'BEGIN { printf "%.0f", r / s * (1 + h) }')
+    fi
     [ "$est" -lt 1 ] && est=1
 
     SCHED_RUN_NODE[$key]=$node

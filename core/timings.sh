@@ -7,7 +7,7 @@
 #   paramTimings/model.csv          learned corrections (penalty per tag,
 #                                   speed multiplier per node)
 #   paramTimings/nodeSpeed.csv      speed of every node from --calibrate
-#   paramTimings/contention.csv     slowdown of a node under load from --calibrate-load
+#   paramTimings/contention.csv     slowdown of a node under load from --calibrate --load
 #   paramTimings/calibration.csv    the raw calibration measurements
 #   system/nodeSpeed.conf           the user's own ranking; it always wins
 #
@@ -27,6 +27,37 @@ timings_model_file() { printf '%s/model.csv' "$(timings_dir)"; }
 timings_speed_file() { printf '%s/nodeSpeed.csv' "$(timings_dir)"; }
 timings_calib_file() { printf '%s/calibration.csv' "$(timings_dir)"; }
 timings_contention_file() { printf '%s/contention.csv' "$(timings_dir)"; }
+# The base model that ships with the engine (core/model/)
+timings_base_speed_file()      { printf '%s/model/nodeSpeed.csv' "$PARAMETRIC_CORE_DIR"; }
+timings_base_contention_file() { printf '%s/model/contention.csv' "$PARAMETRIC_CORE_DIR"; }
+
+# Name of this master machine (also inside the container: the host's name), lower case,
+# without domain: a base-model row with a host applies only here
+timings_my_host() {
+    local label host
+    label=$(parametric_node_label 2>/dev/null)
+    host=${label##*@}
+    host=${host%%.*}
+    printf '%s' "${host,,}"
+}
+
+# The stored raw speed of a node (the study's own calibration, else the base model); empty when none
+timings_calibrated_speed_of() {
+    local node=$1 f v myhost
+    f=$(timings_speed_file)
+    if [ -f "$f" ]; then
+        v=$(awk -F, -v n="$node" '$1 == n && $2 ~ /^[0-9.]+$/ { print $2; exit }' "$f")
+        [ -n "$v" ] && { printf '%s' "$v"; return 0; }
+    fi
+    f=$(timings_base_speed_file)
+    if [ -f "$f" ]; then
+        myhost=$(timings_my_host)
+        v=$(awk -F, -v n="$node" -v h="$myhost" '$1 == n && $2 ~ /^[0-9.]+$/ && ($3 == "" || tolower($3) == h) { print $2; exit }' "$f")
+        [ -n "$v" ] && printf '%s' "$v"
+    fi
+    return 0
+}
+
 timings_override_file() { printf '%s/system/nodeSpeed.conf' "$CASE_DIR"; }
 
 # Run a command while holding the store lock (several engines on one case
@@ -297,7 +328,7 @@ timings_learn() {
        awk -v n="$node" '{ sub(/#.*/, "") } $1 == n { found = 1 } END { exit !found }' "$(timings_override_file)"; then
         pinned=1
     fi
-    if [ -f "$(timings_speed_file)" ] && awk -F, -v n="$node" '$1 == n { found = 1 } END { exit !found }' "$(timings_speed_file)"; then
+    if [ -n "$(timings_calibrated_speed_of "$node")" ]; then
         calibrated=1
     fi
 
@@ -344,8 +375,11 @@ timings_node_speeds() {
     ov=$(timings_override_file); [ -f "$ov" ] || ov=/dev/null
     cal=$(timings_speed_file);   [ -f "$cal" ] || cal=/dev/null
     mod=$(timings_model_file);   [ -f "$mod" ] || mod=/dev/null
+    local base myhost
+    base=$(timings_base_speed_file); [ -f "$base" ] || base=/dev/null
+    myhost=$(timings_my_host)
 
-    awk -v nodes="$*" -v OVF="$ov" -v CALF="$cal" -v MODF="$mod" '
+    awk -v nodes="$*" -v OVF="$ov" -v CALF="$cal" -v MODF="$mod" -v BASEF="$base" -v myhost="$myhost" '
         function clip(x, lo, hi) { return x < lo ? lo : (x > hi ? hi : x) }
         BEGIN {
             n = split(nodes, want, " ")
@@ -361,6 +395,12 @@ timings_node_speeds() {
                 if (m >= 2 && f[1] != "node" && f[1] != "" && f[2] ~ /^[0-9.]+$/ && f[2] + 0 >= 0.001 && f[2] + 0 <= 1000) cal[f[1]] = f[2] + 0
             }
             close(CALF)
+            while ((getline line < BASEF) > 0) {
+                if (line ~ /^#/) continue
+                m = split(line, f, ",")
+                if (m >= 2 && f[1] != "node" && f[1] != "" && f[2] ~ /^[0-9.]+$/ && f[2] + 0 >= 0.001 && f[2] + 0 <= 1000 && (f[3] == "" || tolower(f[3]) == myhost)) base[f[1]] = f[2] + 0
+            }
+            close(BASEF)
             while ((getline line < MODF) > 0) {
                 m = split(line, f, ",")
                 if (m >= 3 && f[1] == "speed" && f[3] ~ /^[0-9.]+$/ && f[3] + 0 > 0) mult[f[2]] = f[3] + 0
@@ -371,6 +411,7 @@ timings_node_speeds() {
                 if (nd in ovr) { printf "%s\t%.4f\tyou\n", nd, ovr[nd]; continue }
                 mu = (nd in mult && mult[nd] > 0) ? mult[nd] : 1
                 if (nd in cal) printf "%s\t%.4f\tcalibration\n", nd, cal[nd] * clip(mu, 0.7, 1.4)
+                else if (nd in base) printf "%s\t%.4f\tbase model\n", nd, base[nd] * clip(mu, 0.7, 1.4)
                 else if (nd in mult) printf "%s\t%.4f\thistory\n", nd, clip(mu, 0.25, 4)
                 else printf "%s\t1.0000\tdefault\n", nd
             }
@@ -428,7 +469,7 @@ timings_forget() {
 }
 
 # --------------------------------------------------
-# Slowdown of a node under load (from --calibrate-load)
+# Slowdown of a node under load (from --calibrate --load)
 #
 #   contention.csv: epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread
 #     x         mean ranks of other cases on the node while the case ran
@@ -440,14 +481,22 @@ TIMINGS_CONT_HEADER="epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread"
 # "H<TAB>node<TAB>x:h,x:h" for the given nodes (every node with data when none).
 # The curve is the median slowdown per load, never falling when the load grows.
 timings_contention_lines() {
-    local f
-    f=$(timings_contention_file)
-    [ -f "$f" ] || return 0
-    awk -F, -v nodes="$*" '
+    local f base myhost
+    f=$(timings_contention_file); [ -f "$f" ] || f=/dev/null
+    base=$(timings_base_contention_file); [ -f "$base" ] || base=/dev/null
+    [ "$f" == /dev/null ] && [ "$base" == /dev/null ] && return 0
+    myhost=$(timings_my_host)
+    awk -F, -v nodes="$*" -v myhost="$myhost" -v base="$base" '
         BEGIN { n = split(nodes, w, " "); for (i = 1; i <= n; i++) want[w[i]] = 1 }
-        NR == 1 { next }
+        /^#/ { next }
+        $2 == "node" { next }
+        # file 1: the study; file 2: the base model, for the nodes the study has no rows for
         $2 != "" && $5 ~ /^[0-9.]+$/ && $6 ~ /^[0-9.]+$/ && $6 + 0 > 0 && (n == 0 || ($2 in want)) {
-            nd = $2; if (!(nd in seen)) { seen[nd] = 1; order[++no] = nd }
+            nd = $2
+            if (FILENAME == base) {
+                if ((nd in own) || ($11 != "" && tolower($11) != myhost)) next
+            } else own[nd] = 1
+            if (!(nd in seen)) { seen[nd] = 1; order[++no] = nd }
             k = ++cnt[nd]; X[nd, k] = $5 + 0; S[nd, k] = $6 + 0
         }
         END {
@@ -472,5 +521,5 @@ timings_contention_lines() {
                 }
                 if (out != "") printf "H\t%s\t%s\n", nd, out
             }
-        }' "$f"
+        }' "$f" "$base"
 }

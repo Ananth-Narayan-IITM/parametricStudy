@@ -113,8 +113,10 @@ it finishes earliest; the two cheapest cases run first as a smoke test.
 
 ```bash
 allParametric -P                 # plan: which case runs where and when (starts nothing)
-allParametric --calibrate -n     # which case would be run on every node
-allParametric --calibrate        # rank the nodes (the same case on each, twice)
+allParametric --calibrate --case c1 -n          # node speed: which nodes, what would run
+allParametric --calibrate --case c1             # rank the nodes (the same case on each, twice)
+allParametric --calibrate --load c1 c9          # slowdown of a busy node (1, 2, 3 ... copies at once)
+allParametric --calibrate --case c1 --node n7   # only a new node
 allParametric --show-timings     # what was learned, the node ranking and its source
 ```
 
