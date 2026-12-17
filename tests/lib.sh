@@ -26,6 +26,9 @@ T_ROOT=""
 t_begin() {
     T_CURRENT=$1
     T_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/allParametricTest.XXXXXX")
+    # The default model of the PC the tests run on (core/model/) must neither change a test nor be
+    # changed by one: every test gets an empty model folder of its own (a test that needs data fills it).
+    export PARAMETRIC_MODEL_DIR="$T_ROOT/defaultModel"
 }
 
 t_end() {

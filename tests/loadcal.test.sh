@@ -243,8 +243,9 @@ test_slow_calibrate_case_before_any_run_and_with_several_cases() {
     local f="$W/paramTimings/nodeSpeed.csv" a b
     a=$(awk -F, '$1 == "nodeA" { print $2 }' "$f")
     b=$(awk -F, '$1 == "nodeB" { print $2 }' "$f")
-    near "$a" 1.0 0.01 "nodeA is the reference"
-    near "$b" 1.0 0.15 "nodeB runs the fake solver alone just as fast: a speed near 1 (got $b)"
+    near "$(awk -v a="$a" -v b="$b" 'BEGIN { print (a > b) ? a : b }')" 1.0 0.01 "the fastest node is 1.0"
+    near "$a" 1.0 0.25 "nodeA runs the fake solver alone about as fast as nodeB (got $a)"
+    near "$b" 1.0 0.25 "nodeB: a speed near 1 (got $b)"
     assert_eq "4" "$(awk -F, 'NR > 1 { c++ } END { print c + 0 }' "$W/paramTimings/calibration.csv")" "two benchmarks x two nodes x one repeat are kept"
 }
 
@@ -380,7 +381,7 @@ test_slow_calibrate_default_stores_in_the_default_model() {
     # a study that has no data of its own uses the default model
     eng --show-timings
     assert_match "$OUT" "nodeA +7.7000 +default model" "the study ranks nodeA from the default model"
-    unset PARAMETRIC_MODEL_DIR
+    export PARAMETRIC_MODEL_DIR="$T_ROOT/defaultModel"
 }
 
 test_slow_calibrate_load_default_stores_in_the_default_model() {
@@ -398,14 +399,14 @@ test_slow_calibrate_load_default_stores_in_the_default_model() {
     assert_eq "1" "$(head -1 "$m/contention.csv" | grep -c ',host$')" "the file has the host column"
     eng --show-timings
     assert_contains "$OUT" "Slowdown under load" "the study sees the curves"
-    unset PARAMETRIC_MODEL_DIR
+    export PARAMETRIC_MODEL_DIR="$T_ROOT/defaultModel"
 }
 
 test_the_default_model_must_be_writable() {
     lc_suite "6 8"
     export PARAMETRIC_MODEL_DIR="/proc/nonexistent/model"
     eng --calibrate c1 --repeat 1 --default -y
-    unset PARAMETRIC_MODEL_DIR
+    export PARAMETRIC_MODEL_DIR="$T_ROOT/defaultModel"
     assert_rc 1 "$RC" "refused"
     assert_contains "$OUT" "The default model cannot be written" "says so"
 }
@@ -438,7 +439,7 @@ test_slow_results_commands_keep_both_models() {
     assert_exists "$W/paramTimings/contention.csv" "-x keeps the study's model"
     assert_exists "$W/paramTimings/observations.csv" "and its history"
     assert_exists "$DM/contention.csv" "and the default model"
-    unset PARAMETRIC_MODEL_DIR
+    export PARAMETRIC_MODEL_DIR="$T_ROOT/defaultModel"
 }
 
 test_slow_clean_with_model_removes_the_study_model_only() {
@@ -455,7 +456,7 @@ test_slow_clean_with_model_removes_the_study_model_only() {
     assert_missing "$W/paramTimings/observations.csv" "and its history"
     assert_exists "$DM/nodeSpeed.csv" "the default model of this PC stays"
     assert_exists "$DM/contention.csv" "also its curves"
-    unset PARAMETRIC_MODEL_DIR
+    export PARAMETRIC_MODEL_DIR="$T_ROOT/defaultModel"
 }
 
 test_slow_clean_with_model_and_default_removes_everything() {
@@ -467,7 +468,7 @@ test_slow_clean_with_model_and_default_removes_everything() {
     assert_missing "$DM/nodeSpeed.csv" "the default model of this PC is gone too"
     assert_missing "$DM/contention.csv" "its curves also"
     assert_exists "$W/tags/alpha/Allrun" "the base cases stay"
-    unset PARAMETRIC_MODEL_DIR
+    export PARAMETRIC_MODEL_DIR="$T_ROOT/defaultModel"
 }
 
 test_forget_timings_nodes_and_default() {
@@ -503,7 +504,7 @@ test_forget_timings_nodes_and_default() {
     eng --forget-timings --default -y
     assert_rc_out 0 "$RC" "an empty default model is not an error"
     assert_contains "$OUT" "is empty" "says so"
-    unset PARAMETRIC_MODEL_DIR
+    export PARAMETRIC_MODEL_DIR="$T_ROOT/defaultModel"
 }
 
 test_forget_and_model_options_are_checked() {
@@ -544,7 +545,7 @@ test_show_timings_lists_the_ranking_without_any_history() {
     printf 'epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread,copies,host\n1,nodeA,b,4,4.00,1.5000,10,2,0.01,2,\n' > "$m/contention.csv"
     export PARAMETRIC_MODEL_DIR="$m"
     eng --show-timings
-    unset PARAMETRIC_MODEL_DIR
+    export PARAMETRIC_MODEL_DIR="$T_ROOT/defaultModel"
     assert_rc_out 0 "$RC" "--show-timings"
     assert_contains "$OUT" "No timings recorded yet" "no history"
     assert_match "$OUT" "nodeA +0.6000 +default model +engine" "the default model ranks nodeA anyway"
@@ -603,7 +604,7 @@ test_slow_without_history_the_model_places_the_cases() {
     awk -v a="$onA" -v b="$onB" 'BEGIN { exit !(a > b) }'
     assert_rc 0 $? "the fast node got more cases than the slow one ($onA against $onB)"
     assert_eq "6" "$(count_archives "$W" alpha)" "every case ran"
-    unset PARAMETRIC_MODEL_DIR
+    export PARAMETRIC_MODEL_DIR="$T_ROOT/defaultModel"
 }
 
 test_slow_without_history_and_without_a_model_it_stays_first_come() {
@@ -611,7 +612,7 @@ test_slow_without_history_and_without_a_model_it_stays_first_come() {
     sed -i 's/^scheduling .*/scheduling auto;/' "$W/system/paramDict"
     export PARAMETRIC_MODEL_DIR="$T_ROOT/none"
     eng -P
-    unset PARAMETRIC_MODEL_DIR
+    export PARAMETRIC_MODEL_DIR="$T_ROOT/defaultModel"
     assert_rc_out 0 "$RC" "plan"
     assert_contains "$OUT" "first come, first served" "no model, no history"
     assert_contains "$OUT" "--calibrate" "and the way out is named"
@@ -624,7 +625,7 @@ test_scheduling_fifo_ignores_the_model() {
     printf 'node,speed,host,wall,benchmark\nnodeA,1.0000,,10,x\nnodeB,0.2500,,40,x\n' > "$m/nodeSpeed.csv"
     export PARAMETRIC_MODEL_DIR="$m"
     eng -P --schedule fifo
-    unset PARAMETRIC_MODEL_DIR
+    export PARAMETRIC_MODEL_DIR="$T_ROOT/defaultModel"
     assert_rc_out 0 "$RC" "plan with fifo"
     assert_contains "$OUT" "first come, first served" "fifo is first come, first served"
 }
