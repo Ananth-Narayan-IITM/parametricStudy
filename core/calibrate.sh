@@ -64,17 +64,36 @@ calibrate_read_nodes() {
     return 0
 }
 
-# values of a case as a normal run would name it (the numbering starts at 1)
-calibrate_generated_values() {
-    local tag=$1 name=$2 genFile out
+# Cases as a normal run would number them: the tags in order, the numbering running on from tag
+# to tag (what --plan shows).  CAL_GEN["tag|case"] = values
+declare -gA CAL_GEN=()
+CAL_GEN_DONE=0
+calibrate_generate_all() {
+    local tag next=1 maxN number caseName values file
+    CAL_GEN=(); CAL_GEN_DONE=1
     mkdir -p "$SUITE_ROOT/logs"
-    genFile="$SUITE_ROOT/queue.$tag.cal"
-    rm -f "$genFile"
-    suite_generate_tag_cases "$tag" 1 "$genFile" dry >/dev/null 2>&1
-    out=$(awk -F'\t' -v c="$name" '$1 == c { print $2; exit }' "$genFile" 2>/dev/null)
-    rm -f "$genFile"
-    [ -n "$out" ] || return 1
-    printf '%s' "$out"
+    for tag in "${SUITE_TAGS[@]}"; do
+        file="$SUITE_ROOT/queue.$tag.cal"
+        rm -f "$file"
+        suite_generate_tag_cases "$tag" "$next" "$file" dry >/dev/null 2>&1 || { rm -f "$file"; continue; }
+        maxN=$((next - 1))
+        while IFS=$'\t' read -r caseName values; do
+            [ -n "$caseName" ] || continue
+            CAL_GEN["$tag|$caseName"]=$values
+            number=${caseName#"$SUITE_PREFIX"}
+            [[ "$number" =~ ^[0-9]+$ ]] && [ "$number" -gt "$maxN" ] && maxN=$number
+        done < "$file"
+        next=$((maxN + 1))
+        rm -f "$file"
+    done
+}
+
+# values of a case as a normal run would name it
+calibrate_generated_values() {
+    local tag=$1 name=$2
+    [ "$CAL_GEN_DONE" -eq 1 ] || calibrate_generate_all
+    [ -n "${CAL_GEN[$tag|$name]:-}" ] || return 1
+    printf '%s' "${CAL_GEN[$tag|$name]}"
 }
 
 # Resolve the named benchmark cases (tag/case or case: from the case matrix of an

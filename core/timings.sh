@@ -28,8 +28,9 @@ timings_speed_file() { printf '%s/nodeSpeed.csv' "$(timings_dir)"; }
 timings_calib_file() { printf '%s/calibration.csv' "$(timings_dir)"; }
 timings_contention_file() { printf '%s/contention.csv' "$(timings_dir)"; }
 # The base model that ships with the engine (core/model/)
-timings_base_speed_file()      { printf '%s/model/nodeSpeed.csv' "$PARAMETRIC_CORE_DIR"; }
-timings_base_contention_file() { printf '%s/model/contention.csv' "$PARAMETRIC_CORE_DIR"; }
+# (PARAMETRIC_MODEL_DIR points somewhere else: tests, or your own base model)
+timings_base_speed_file()      { printf '%s/nodeSpeed.csv' "${PARAMETRIC_MODEL_DIR:-$PARAMETRIC_CORE_DIR/model}"; }
+timings_base_contention_file() { printf '%s/contention.csv' "${PARAMETRIC_MODEL_DIR:-$PARAMETRIC_CORE_DIR/model}"; }
 
 # Name of this master machine (also inside the container: the host's name), lower case,
 # without domain: a base-model row with a host applies only here

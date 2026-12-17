@@ -290,30 +290,35 @@ test_slow_calibrate_load_for_one_node_keeps_the_others() {
 
 test_base_model_is_used_when_the_study_has_no_measurement() {
     new_suite ok
-    local e=$T_ROOT/engine
-    mkdir -p "$e/model"
-    cp -a "$CORE"/. "$e"/
-    printf 'node,speed,host\nnodeX,0.5000,\nnodeY,3.0000,otherhost\nlocal,1.0000,%s\n' "$(hostname -s | tr 'A-Z' 'a-z')" > "$e/model/nodeSpeed.csv"
-    printf 'epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread,copies,host\n1,nodeX,b,4,4.00,1.5000,10,2,0.01,2,\n1,nodeY,b,4,4.00,1.5000,10,2,0.01,2,otherhost\n' > "$e/model/contention.csv"
+    local m=$T_ROOT/model me
+    me=$(hostname -s | tr 'A-Z' 'a-z')
+    mkdir -p "$m"
+    printf 'node,speed,host\nnodeX,0.5000,\nnodeY,3.0000,otherhost\nlocal,1.0000,%s\n' "$me" > "$m/nodeSpeed.csv"
+    printf 'epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread,copies,host\n1,nodeX,b,4,4.00,1.5000,10,2,0.01,2,\n1,nodeY,b,4,4.00,1.5000,10,2,0.01,2,otherhost\n' > "$m/contention.csv"
+    tl() { CASE_DIR="$W" PARAMETRIC_CORE_DIR="$CORE" PARAMETRIC_MODEL_DIR="$m" bash -c "parametric_node_label() { echo me@$me; }; source '$CORE/timings.sh'; $1"; }
     local out
-    out=$(CASE_DIR="$W" PARAMETRIC_CORE_DIR="$e" bash -c "parametric_node_label() { echo me@$(hostname -s); }; source '$e/timings.sh'; timings_node_speeds nodeX nodeY nodeZ")
+    out=$(tl "timings_node_speeds nodeX nodeY nodeZ local")
     assert_match "$out" "^nodeX.0.5000.base model" "a node of the base model"
     assert_match "$out" "^nodeY.1.0000.default" "a row of another host does not apply here"
     assert_match "$out" "^nodeZ.1.0000.default" "an unknown node stays at 1.0"
-    out=$(CASE_DIR="$W" PARAMETRIC_CORE_DIR="$e" bash -c "parametric_node_label() { echo me@$(hostname -s); }; source '$e/timings.sh'; timings_contention_lines nodeX nodeY")
+    assert_match "$out" "^local.1.0000.base model" "the master's own row applies on the master"
+    out=$(tl "timings_contention_lines nodeX nodeY")
     assert_contains "$out" "H"$'\t'"nodeX"$'\t'"4.00:0.5000" "the base curve of nodeX"
     assert_not_contains "$out" "nodeY" "the row of another host is not used"
     # the study's own measurement wins over the base model
     mkdir -p "$W/paramTimings"
     printf 'node,speed,epoch\nnodeX,0.9000,1\n' > "$W/paramTimings/nodeSpeed.csv"
-    out=$(CASE_DIR="$W" PARAMETRIC_CORE_DIR="$e" bash -c "parametric_node_label() { echo me@$(hostname -s); }; source '$e/timings.sh'; timings_node_speeds nodeX")
+    out=$(tl "timings_node_speeds nodeX")
     assert_match "$out" "^nodeX.0.9000.calibration" "the study's calibration beats the base model"
     printf 'epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread,copies\n1,nodeX,b,4,4.00,2.0000,10,2,0.01,2\n' > "$W/paramTimings/contention.csv"
-    out=$(CASE_DIR="$W" PARAMETRIC_CORE_DIR="$e" bash -c "parametric_node_label() { echo me@$(hostname -s); }; source '$e/timings.sh'; timings_contention_lines nodeX")
+    out=$(tl "timings_contention_lines nodeX")
     assert_contains "$out" "4.00:1.0000" "and so does the study's curve"
     printf 'nodeX 2.5\n' > "$W/system/nodeSpeed.conf"
-    out=$(CASE_DIR="$W" PARAMETRIC_CORE_DIR="$e" bash -c "parametric_node_label() { echo me@$(hostname -s); }; source '$e/timings.sh'; timings_node_speeds nodeX")
+    out=$(tl "timings_node_speeds nodeX")
     assert_match "$out" "^nodeX.2.5000.you" "your own file beats both"
+    # on another master the row of local does not apply
+    out=$(CASE_DIR="$W" PARAMETRIC_CORE_DIR="$CORE" PARAMETRIC_MODEL_DIR="$m" bash -c "parametric_node_label() { echo me@elsewhere; }; source '$CORE/timings.sh'; timings_node_speeds local")
+    assert_match "$out" "^local.1.0000.default" "on another master the base row of local is not used"
 }
 
 test_shipped_base_model_is_well_formed() {
@@ -326,4 +331,34 @@ test_shipped_base_model_is_well_formed() {
     local out
     out=$(CASE_DIR="$T_ROOT" PARAMETRIC_CORE_DIR="$CORE" bash -c "parametric_node_label() { echo me@somewhere; }; source '$CORE/timings.sh'; timings_node_speeds pascal")
     assert_match "$out" "^pascal.[0-9.]+.base model" "the shipped nodes get their speed without any calibration"
+}
+
+test_calibrate_names_cases_across_tags_like_the_plan() {
+    # the numbering runs on from tag to tag: alpha has c1..c3, so the first case of beta is c4
+    lc_suite "6 7 8"
+    sed -i 's/^tagCases .*/tagCases (alpha beta);/' "$W/system/paramDict"
+    printf 'all\nall\n' > "$W/system/tagNodes.conf"
+    sed -i "s/^M (.*/M (11 12);/; s/^T (.*/T (1);/" "$W/tags/beta/system/paramDict"
+    eng --calibrate --case c4 -n
+    assert_rc_out 0 "$RC" "a case of the second tag, before any run"
+    assert_contains "$OUT" "beta/c4" "named as the plan names it"
+    assert_contains "$OUT" "M=11 T=1" "with its values"
+    eng --calibrate --case beta/c2 -n
+    assert_rc 1 "$RC" "beta has c4 and c5 only"
+}
+
+test_show_timings_lists_the_ranking_without_any_history() {
+    lc_suite "6 7"
+    local m=$T_ROOT/model
+    mkdir -p "$m"
+    printf 'node,speed,host\nnodeA,0.6000,\n' > "$m/nodeSpeed.csv"
+    printf 'epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread,copies,host\n1,nodeA,b,4,4.00,1.5000,10,2,0.01,2,\n' > "$m/contention.csv"
+    export PARAMETRIC_MODEL_DIR="$m"
+    eng --show-timings
+    unset PARAMETRIC_MODEL_DIR
+    assert_rc_out 0 "$RC" "--show-timings"
+    assert_contains "$OUT" "No timings recorded yet" "no history"
+    assert_match "$OUT" "nodeA +0.6000 +base model +engine" "the base model ranks nodeA anyway"
+    assert_contains "$OUT" "Slowdown under load" "and its curve is listed"
+    assert_match "$OUT" "nodeB +1.0000 +default" "a node the model does not know stays at 1.0"
 }

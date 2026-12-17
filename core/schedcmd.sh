@@ -193,6 +193,37 @@ sched_plan_command() {
 # --show-timings
 # --------------------------------------------------
 
+# Node ranking and slowdown curves, with their source
+sched_show_node_ranking() {
+    local -a nodes=()
+    local node speed src
+    ui_section "Node ranking (speed 1.0 = fastest)"
+    mapfile -t nodes < <(sched_nodes_conf | cut -f1)
+    printf '  %-16s %-8s %-13s %s\n' "Node" "Speed" "Source" "Calibrated"
+    while IFS=$'\t' read -r node speed src; do
+        local when=""
+        if [ -f "$(timings_speed_file)" ]; then
+            when=$(awk -F, -v n="$node" '$1 == n { print $3 }' "$(timings_speed_file)")
+            [ -n "$when" ] && when=$(date -d "@$when" '+%Y-%m-%d' 2>/dev/null)
+        fi
+        [ "$src" == "base model" ] && when="engine"
+        printf '  %-16s %-8s %-13s %s\n' "$node" "$speed" "$src" "${when:--}"
+    done < <(timings_node_speeds "${nodes[@]}")
+    local hl hk hn hc
+    hl=$(timings_contention_lines "${nodes[@]}")
+    if [ -n "$hl" ]; then
+        ui_section "Slowdown under load (other busy ranks on the node: time compared with alone)"
+        while IFS=$'\t' read -r hk hn hc; do
+            [ "$hk" == "H" ] || continue
+            printf '  %-16s %s\n' "$hn" "$(printf '%s' "$hc" | awk -F, '{ for (i = 1; i <= NF; i++) { split($i, p, ":"); printf "%s%s ranks: %.2fx", (i > 1 ? "   " : ""), p[1], 1 + p[2] } }')"
+        done <<< "$hl"
+    fi
+    echo
+    ui_info "Rank the nodes yourself in system/nodeSpeed.conf (one line per node: name factor); that always wins"
+    ui_info "Measure them with: allParametric --calibrate --case <cases>   (and how they slow down when busy: --calibrate --load <cases>)"
+    return 0
+}
+
 sched_show_timings() {
     local dir obs model f nobs ndone nfail nterm first last tag n cnt knn ridge best status node speed src
     local -a tags=() nodes=()
@@ -207,6 +238,7 @@ sched_show_timings() {
     if [ ! -f "$obs" ]; then
         ui_info "No timings recorded yet; they are recorded after every finished case"
         ui_info "(and imported from the tag tables of earlier runs at the next run)"
+        sched_show_node_ranking
         return 0
     fi
 
@@ -242,30 +274,7 @@ sched_show_timings() {
     done < <(awk -f "$PARAMETRIC_CORE_DIR/contention.awk" -f "$PARAMETRIC_CORE_DIR/estimate.awk" "$in" 2>/dev/null | grep '^R' | sort -k2,2)
     rm -f "$in"
 
-    ui_section "Node ranking (speed 1.0 = fastest)"
-    mapfile -t nodes < <(sched_nodes_conf | cut -f1)
-    printf '  %-16s %-8s %-13s %s\n' "Node" "Speed" "Source" "Calibrated"
-    while IFS=$'\t' read -r node speed src; do
-        local when=""
-        if [ -f "$(timings_speed_file)" ]; then
-            when=$(awk -F, -v n="$node" '$1 == n { print $3 }' "$(timings_speed_file)")
-            [ -n "$when" ] && when=$(date -d "@$when" '+%Y-%m-%d' 2>/dev/null)
-        fi
-        [ "$src" == "base model" ] && when="engine"
-        printf '  %-16s %-8s %-13s %s\n' "$node" "$speed" "$src" "${when:--}"
-    done < <(timings_node_speeds "${nodes[@]}")
-    local hl hk hn hc
-    hl=$(timings_contention_lines "${nodes[@]}")
-    if [ -n "$hl" ]; then
-        ui_section "Slowdown under load (other busy ranks on the node: time compared with alone)"
-        while IFS=$'\t' read -r hk hn hc; do
-            [ "$hk" == "H" ] || continue
-            printf '  %-16s %s\n' "$hn" "$(printf '%s' "$hc" | awk -F, '{ for (i = 1; i <= NF; i++) { split($i, p, ":"); printf "%s%s ranks: %.2fx", (i > 1 ? "   " : ""), p[1], 1 + p[2] } }')"
-        done <<< "$hl"
-    fi
-    echo
-    ui_info "Rank the nodes yourself in system/nodeSpeed.conf (one line per node: name factor); that always wins"
-    ui_info "Measure them with: allParametric --calibrate --case <cases>   (and how they slow down when busy: --calibrate --load <cases>)"
+    sched_show_node_ranking
     return 0
 }
 
