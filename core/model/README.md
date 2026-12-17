@@ -1,21 +1,21 @@
-# Base model
+# Default model of this PC
 
-These files ship with the engine and are the starting point of every study, so that a
-new study does not have to be calibrated first:
+The engine ships **without** data about nodes.  `allParametric --calibrate ... --default`
+stores what it measures here, in the two files below, for this PC only; every study run
+from this PC then starts from it (nothing has to be calibrated again for a new study).
 
-| File | Content |
-|---|---|
-| `nodeSpeed.csv` | speed of every node (1.0 = fastest), from `allParametric --calibrate --case ...` |
-| `contention.csv` | slowdown of every node under load, from `allParametric --calibrate --load ...` |
+| File | Content | Written by |
+|---|---|---|
+| `nodeSpeed.csv` | speed of every node (1.0 = fastest); columns `node,speed,host,wall,benchmark` | `--calibrate --case ... --default` |
+| `contention.csv` | slowdown of every node under load | `--calibrate --load ... --default` |
 
-Order of precedence for the speed of a node: your `system/nodeSpeed.conf`, the study's own
-`paramTimings/nodeSpeed.csv`, this base model, what was learned from the history, 1.0.
-The slowdown curves: the study's `paramTimings/contention.csv`, then this base model.
-Whatever the history teaches (estimate errors) is applied on top of the speeds.
+* A node's row is **replaced** when the node is measured again and **added** when it is new;
+  the rows of the other nodes are not touched (`--node N...` measures only some nodes).
+* The files are not part of the engine: git ignores them (`.gitignore`), `copyToNodes` neither
+  copies nor deletes them, and the engine copy staged on the workers does not contain them.
+* A row with a `host` (the node named `local`, the master itself) applies only on that master.
+* A study's own measurement (`paramTimings/`) wins over the default model, node by node, and
+  `system/nodeSpeed.conf` wins over both.
 
-A row with a `host` applies only on that master (the node named `local` is the master
-itself, so its numbers belong to that machine).
-
-To update the base model after calibrating new nodes, copy the rows of the new nodes from
-`paramTimings/nodeSpeed.csv` (columns: node, speed) and `paramTimings/contention.csv` of the
-study into these files, then `copyToNodes` as usual.
+Clearing: `allParametric --forget-timings --default [--node N...]`, or together with the results
+`allParametric -x --model --default`.  See the README, section "Deleting: what is kept".

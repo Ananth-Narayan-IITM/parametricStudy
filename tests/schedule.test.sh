@@ -657,8 +657,6 @@ test_cli_new_option_mistakes() {
     o=$("$ENGINE" "$W" -m --repeat 2 2>&1 </dev/null);        assert_contains "$o" "--repeat only applies to --calibrate" "--repeat with -m"
     o=$("$ENGINE" "$W" -C 2>&1 </dev/null);                   assert_contains "$o" "--calibrate needs --case" "--calibrate alone says what it needs"
     o=$("$ENGINE" "$W" -C --case a --repeat 0 2>&1 </dev/null); assert_contains "$o" "must be an integer from 1 to 9" "a bad repeat count"
-    o=$("$ENGINE" "$W" --calibrate-case a 2>&1 </dev/null);   assert_contains "$o" "was replaced:  allParametric --calibrate --case" "the old option names the new one"
-    o=$("$ENGINE" "$W" --calibrate-load a 2>&1 </dev/null);   assert_contains "$o" "was replaced:  allParametric --calibrate --load" "the old load option too"
     o=$("$ENGINE" "$W" --case a b 2>&1 </dev/null);           assert_contains "$o" "requires exactly one case name" "several names without --calibrate"
     o=$("$ENGINE" "$W" -P -C 2>&1 </dev/null);               assert_contains "$o" "Cannot combine" "two commands"
     o=$("$ENGINE" "$W" -d -P 2>&1 </dev/null);               assert_contains "$o" "only applies to a run" "a run mode with --plan"

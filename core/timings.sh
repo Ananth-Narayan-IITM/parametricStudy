@@ -27,13 +27,16 @@ timings_model_file() { printf '%s/model.csv' "$(timings_dir)"; }
 timings_speed_file() { printf '%s/nodeSpeed.csv' "$(timings_dir)"; }
 timings_calib_file() { printf '%s/calibration.csv' "$(timings_dir)"; }
 timings_contention_file() { printf '%s/contention.csv' "$(timings_dir)"; }
-# The base model that ships with the engine (core/model/)
-# (PARAMETRIC_MODEL_DIR points somewhere else: tests, or your own base model)
-timings_base_speed_file()      { printf '%s/nodeSpeed.csv' "${PARAMETRIC_MODEL_DIR:-$PARAMETRIC_CORE_DIR/model}"; }
-timings_base_contention_file() { printf '%s/contention.csv' "${PARAMETRIC_MODEL_DIR:-$PARAMETRIC_CORE_DIR/model}"; }
+# The default model: what was measured on THIS PC (allParametric --calibrate ... --default), kept in
+# core/model/ of its engine.  The engine ships without data; the files are ignored by git and by
+# copyToNodes.  A study's own measurement (paramTimings/) wins over it, row by row (per node).
+# (PARAMETRIC_MODEL_DIR points somewhere else: tests, or your own default model)
+timings_default_dir()             { printf '%s' "${PARAMETRIC_MODEL_DIR:-$PARAMETRIC_CORE_DIR/model}"; }
+timings_default_speed_file()      { printf '%s/nodeSpeed.csv' "$(timings_default_dir)"; }
+timings_default_contention_file() { printf '%s/contention.csv' "$(timings_default_dir)"; }
 
 # Name of this master machine (also inside the container: the host's name), lower case,
-# without domain: a base-model row with a host applies only here
+# without domain: a default-model row with a host applies only here
 timings_my_host() {
     local label host
     label=$(parametric_node_label 2>/dev/null)
@@ -42,7 +45,7 @@ timings_my_host() {
     printf '%s' "${host,,}"
 }
 
-# The stored raw speed of a node (the study's own calibration, else the base model); empty when none
+# The stored raw speed of a node (the study's own calibration, else the default model); empty when none
 timings_calibrated_speed_of() {
     local node=$1 f v myhost
     f=$(timings_speed_file)
@@ -50,7 +53,7 @@ timings_calibrated_speed_of() {
         v=$(awk -F, -v n="$node" '$1 == n && $2 ~ /^[0-9.]+$/ { print $2; exit }' "$f")
         [ -n "$v" ] && { printf '%s' "$v"; return 0; }
     fi
-    f=$(timings_base_speed_file)
+    f=$(timings_default_speed_file)
     if [ -f "$f" ]; then
         myhost=$(timings_my_host)
         v=$(awk -F, -v n="$node" -v h="$myhost" '$1 == n && $2 ~ /^[0-9.]+$/ && ($3 == "" || tolower($3) == h) { print $2; exit }' "$f")
@@ -377,7 +380,7 @@ timings_node_speeds() {
     cal=$(timings_speed_file);   [ -f "$cal" ] || cal=/dev/null
     mod=$(timings_model_file);   [ -f "$mod" ] || mod=/dev/null
     local base myhost
-    base=$(timings_base_speed_file); [ -f "$base" ] || base=/dev/null
+    base=$(timings_default_speed_file); [ -f "$base" ] || base=/dev/null
     myhost=$(timings_my_host)
 
     awk -v nodes="$*" -v OVF="$ov" -v CALF="$cal" -v MODF="$mod" -v BASEF="$base" -v myhost="$myhost" '
@@ -412,7 +415,7 @@ timings_node_speeds() {
                 if (nd in ovr) { printf "%s\t%.4f\tyou\n", nd, ovr[nd]; continue }
                 mu = (nd in mult && mult[nd] > 0) ? mult[nd] : 1
                 if (nd in cal) printf "%s\t%.4f\tcalibration\n", nd, cal[nd] * clip(mu, 0.7, 1.4)
-                else if (nd in base) printf "%s\t%.4f\tbase model\n", nd, base[nd] * clip(mu, 0.7, 1.4)
+                else if (nd in base) printf "%s\t%.4f\tdefault model\n", nd, base[nd] * clip(mu, 0.7, 1.4)
                 else if (nd in mult) printf "%s\t%.4f\thistory\n", nd, clip(mu, 0.25, 4)
                 else printf "%s\t1.0000\tdefault\n", nd
             }
@@ -484,14 +487,14 @@ TIMINGS_CONT_HEADER="epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread"
 timings_contention_lines() {
     local f base myhost
     f=$(timings_contention_file); [ -f "$f" ] || f=/dev/null
-    base=$(timings_base_contention_file); [ -f "$base" ] || base=/dev/null
+    base=$(timings_default_contention_file); [ -f "$base" ] || base=/dev/null
     [ "$f" == /dev/null ] && [ "$base" == /dev/null ] && return 0
     myhost=$(timings_my_host)
     awk -F, -v nodes="$*" -v myhost="$myhost" -v base="$base" '
         BEGIN { n = split(nodes, w, " "); for (i = 1; i <= n; i++) want[w[i]] = 1 }
         /^#/ { next }
         $2 == "node" { next }
-        # file 1: the study; file 2: the base model, for the nodes the study has no rows for
+        # file 1: the study; file 2: the default model, for the nodes the study has no rows for
         $2 != "" && $5 ~ /^[0-9.]+$/ && $6 ~ /^[0-9.]+$/ && $6 + 0 > 0 && (n == 0 || ($2 in want)) {
             nd = $2
             if (FILENAME == base) {
@@ -523,4 +526,114 @@ timings_contention_lines() {
                 if (out != "") printf "H\t%s\t%s\n", nd, out
             }
         }' "$f" "$base"
+}
+
+# --------------------------------------------------
+# Writing and clearing the default model
+# --------------------------------------------------
+
+timings_default_prepare() {
+    local d
+    d=$(timings_default_dir)
+    mkdir -p "$d" 2>/dev/null
+    if [ -d "$d" ] && [ -w "$d" ]; then return 0; fi
+    ui_error "The default model cannot be written: $d"
+    ui_info "Fix the permissions of the engine folder, or give a folder you may write to with PARAMETRIC_MODEL_DIR"
+    return 1
+}
+
+# Host name stored with the rows of the node that is the master itself
+timings_default_host_of() {
+    local transport=$1
+    if [ "$transport" == "local" ]; then timings_my_host; fi
+}
+
+# timings_default_put_speed <node> <speed> <host> <wall> <benchmark>   (replaces the row of the node)
+timings_default_put_speed() {
+    local f tmp
+    timings_default_prepare || return 1
+    f=$(timings_default_speed_file); tmp="$f.tmp.$$"
+    {
+        echo "node,speed,host,wall,benchmark"
+        [ -f "$f" ] && awk -F, -v n="$1" '/^#/ || $1 == "node" || $1 == "" { next } $1 != n { print }' "$f"
+        printf '%s,%s,%s,%s,%s\n' "$1" "$2" "$3" "$4" "$5"
+    } > "$tmp" && mv "$tmp" "$f"
+}
+
+# Remove rows of nodes from a csv: <file> <column of the node> <node>...   (a file left with its header only is removed)
+timings_drop_node_rows() {
+    local f=$1 col=$2 tmp
+    shift 2
+    [ -f "$f" ] || return 0
+    tmp="$f.tmp.$$"
+    awk -F, -v col="$col" -v nodes="$*" 'BEGIN { n = split(nodes, a, " "); for (i = 1; i <= n; i++) drop[a[i]] = 1 }
+        /^#/ || NR == 1 { print; next } !($col in drop) { print }' "$f" > "$tmp" && mv "$tmp" "$f"
+    if ! awk -F, 'NR > 1 && !/^#/ { found = 1 } END { exit !found }' "$f"; then rm -f "$f"; fi
+    return 0
+}
+
+# --forget-timings --default [--node N...]: the default model of this PC
+timings_forget_default() {
+    local d f1 f2 n1 n2 label="all nodes"
+    d=$(timings_default_dir)
+    f1=$(timings_default_speed_file); f2=$(timings_default_contention_file)
+    n1=$([ -f "$f1" ] && awk -F, '!/^#/ && NR > 1 && $1 != "" { c++ } END { print c + 0 }' "$f1" || echo 0)
+    n2=$([ -f "$f2" ] && awk -F, '!/^#/ && NR > 1 { c++ } END { print c + 0 }' "$f2" || echo 0)
+    [ $# -gt 0 ] && label="$*"
+    ui_section "Forget the default model"
+    ui_kv "Folder" "$d"
+    ui_kv "Nodes" "$label"
+    ui_kv "Rows" "$n1 speed row(s), $n2 slowdown row(s) in the whole model"
+    ui_info "Studies keep their own measurements (paramTimings/); only what this PC stores for all studies is removed"
+    if [ "$n1" -eq 0 ] && [ "$n2" -eq 0 ]; then ui_info "The default model is empty; nothing to forget"; return 0; fi
+    if [ "${DRY_RUN:-0}" -eq 1 ]; then ui_info "Dry run; nothing was changed"; return 0; fi
+    timings_default_prepare || return 1
+    confirm_delete "Forget the default model of this PC ($label)?" "default-model" || return 1
+    if [ $# -eq 0 ]; then
+        rm -f "$f1" "$f2"
+    else
+        timings_drop_node_rows "$f1" 1 "$@"
+        timings_drop_node_rows "$f2" 2 "$@"
+    fi
+    history_log "Default model forgotten" "Folder: $d" "Nodes: $label"
+    ui_ok "Forgot the default model ($label)"
+    return 0
+}
+
+# --forget-timings --node N...: what THIS study measured or learned about the nodes
+timings_forget_study_nodes() {
+    local dir
+    dir=$(timings_dir)
+    ui_section "Forget the node data of the study"
+    ui_kv "Folder" "$dir"
+    ui_kv "Nodes" "$*"
+    ui_kv "Removed" "calibrated speed, slowdown curve, learned speed correction (the history of cases stays)"
+    if [ ! -d "$dir" ]; then ui_info "No timing data in $dir; nothing to forget"; return 0; fi
+    if [ "${DRY_RUN:-0}" -eq 1 ]; then ui_info "Dry run; nothing was changed"; return 0; fi
+    confirm_delete "Forget what this study knows about the nodes $*?" "$(basename "$CASE_DIR")" || return 1
+    timings_drop_node_rows "$(timings_speed_file)" 1 "$@"
+    timings_drop_node_rows "$(timings_contention_file)" 2 "$@"
+    timings_drop_node_rows "$(timings_calib_file)" 2 "$@"
+    if [ -f "$(timings_model_file)" ]; then
+        local tmp
+        tmp="$(timings_model_file).tmp.$$"
+        awk -F, -v nodes="$*" 'BEGIN { n = split(nodes, a, " "); for (i = 1; i <= n; i++) drop[a[i]] = 1 }
+            !($1 == "speed" && ($2 in drop))' "$(timings_model_file)" > "$tmp" && mv "$tmp" "$(timings_model_file)"
+    fi
+    history_log "Node data forgotten" "Nodes: $*"
+    ui_ok "Forgot the node data of $*"
+    return 0
+}
+
+# -x --model [--default]: after the results, the model.  With -T only the history of those tags.
+timings_clean_model_step() {
+    local t
+    [ "${CLEAN_MODEL:-0}" -eq 1 ] || return 0
+    if [ ${#TAG_FILTER[@]} -gt 0 ]; then
+        for t in "${TAG_FILTER[@]}"; do timings_forget "$t" || return 1; done
+    else
+        timings_forget || return 1
+    fi
+    if [ "${CAL_DEFAULT:-0}" -eq 1 ]; then timings_forget_default || return 1; fi
+    return 0
 }

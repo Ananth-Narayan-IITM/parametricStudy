@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-17 — The default model belongs to the PC, not to the engine
+
+- **The engine ships without node data.**  `core/model/` holds only a README; `core/model/*.csv`
+  is ignored by git, not copied or deleted by `copyToNodes`, and not staged on the workers.
+- **`--calibrate ... --default`** stores the result in `core/model/` of this PC (a node's row is
+  replaced or added; `--node N...` measures only some nodes).  Every study on this PC starts from it;
+  a study's own `paramTimings/` and `system/nodeSpeed.conf` win (in that order of weakness).
+  Without `--default` the result stays in the study.  `PARAMETRIC_MODEL_DIR` moves the folder.
+- **Deleting, one pattern**: results commands (`-d -a -b -r -D -t -x`) never touch a model.
+  `-x --model` also removes the study's model (`paramTimings/`), `-x --model --default` also the default
+  model.  `--forget-timings` clears the study's model (all, some tags, or `--node N...`); with `--default`
+  the default model (all nodes or `--node N...`).  All support `-n` and ask for the code.
+- The redirect messages for `--calibrate-case` / `--calibrate-load` are gone (they are plain unknown options).
+
 ## 2026-12-17 — One calibrate command, `--node`, a base model in the engine
 
 - **New API.**  `allParametric --calibrate --case <cases>` (node speed) and

@@ -206,7 +206,7 @@ sched_show_node_ranking() {
             when=$(awk -F, -v n="$node" '$1 == n { print $3 }' "$(timings_speed_file)")
             [ -n "$when" ] && when=$(date -d "@$when" '+%Y-%m-%d' 2>/dev/null)
         fi
-        [ "$src" == "base model" ] && when="engine"
+        [ "$src" == "default model" ] && when="engine"
         printf '  %-16s %-8s %-13s %s\n' "$node" "$speed" "$src" "${when:--}"
     done < <(timings_node_speeds "${nodes[@]}")
     local hl hk hn hc

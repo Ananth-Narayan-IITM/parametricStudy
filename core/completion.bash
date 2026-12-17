@@ -49,7 +49,7 @@ _allParametric() {
         -t --delete-tags -D --delete-cases -X --terminate -W --reason -R --rerun -c --case
         --renumber-tags -S --start --unlist --purge
         -M --merge-tags -T --tag
-        --stop-node --start-node -P --plan -C --calibrate --load --node --repeat --schedule --show-timings --forget-timings
+        --stop-node --start-node -P --plan -C --calibrate --load --node --repeat --default --model --schedule --show-timings --forget-timings
         -n --dry-run -y --yes
         -k --check -e --export -H --history -V --version -h --help --completion"
 

@@ -8,7 +8,7 @@
 # run in a few seconds without touching any study.
 
 COMMANDS=("" "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1" "-P" "-C --case" "--show-timings" "--forget-timings")
-MODIFIERS=("-a" "-b" "-d" "-n" "-y" "-s" "--unlist" "--purge" "-T alpha" "-S 3" "-W why" "--schedule fifo" "--repeat 3" "--node nodeA")
+MODIFIERS=("-a" "-b" "-d" "-n" "-y" "-s" "--unlist" "--purge" "-T alpha" "-S 3" "-W why" "--schedule fifo" "--repeat 3" "--node nodeA" "--model" "--default")
 
 cmd_kind() {
     case "$1" in
@@ -46,7 +46,10 @@ expected_valid() {
         "-S 3")    [ "$kind" == rentags ] ;;
         "-W why")  [ "$kind" == terminate ] ;;
         "--schedule fifo") case "$kind" in run|resume|plan) return 0 ;; *) return 1 ;; esac ;;
-        "--repeat 3"|"--node nodeA") [ "$kind" == calibrate ] ;;
+        "--repeat 3") [ "$kind" == calibrate ] ;;
+        "--node nodeA") [ "$kind" == calibrate ] || [ "$kind" == forget ] ;;
+        "--model") [ "$kind" == clean ] ;;
+        "--default") [ "$kind" == calibrate ] || [ "$kind" == forget ] ;;
     esac
 }
 

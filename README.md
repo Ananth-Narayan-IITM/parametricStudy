@@ -57,7 +57,7 @@ parametricStudy/
 │   ├── schedule.sh                 # smoke test, order, node choice (both schedulers)
 │   ├── schedcmd.sh                 # --plan, --show-timings
 │   ├── calibrate.sh                # --calibrate --case / --load (node speed, slowdown under load)
-│   ├── model/                      # the base model: speeds and slowdown curves of the known nodes
+│   ├── model/                      # the default model of this PC (data written by --calibrate --default; none shipped)
 │   ├── loadtrack.sh                # the load every case ran with (history column)
 │   ├── contention.awk              # the slowdown curve, shared by the estimator and the planner
 │   ├── estimate.awk                # wall-clock estimate of a new case
@@ -721,17 +721,56 @@ with the same case alone.
   `calibration.load.run/` and are removed at the end; the logs of runs that failed are kept in
   `paramTimings/calibration.logs/`.  Ctrl-C stops it and changes nothing.
 
-**The base model of the engine.**  The speeds and slowdown curves of the nodes that were
-calibrated so far ship with the engine in `core/model/` (`nodeSpeed.csv`, `contention.csv`).
-A new study therefore starts with a ranking and curves for those nodes, without any
-calibration; the history only refines them (the learned correction of a node stays within
-+-40 % of its stored speed).  Order of precedence for the speed of a node: your
-`system/nodeSpeed.conf`, the study's own `paramTimings/nodeSpeed.csv`, the base model,
-what the history taught (nodes without any stored speed), 1.0.  The slowdown curves: the
-study's `paramTimings/contention.csv`, then the base model.  A base-model row with a `host`
-applies only on that master (the node named `local` is the master itself).  To add nodes to
-the base model, copy their rows from `paramTimings/` into `core/model/` and run `copyToNodes`
-(see `core/model/README.md`).
+**The default model of this PC** (`--default`).  The engine ships **without** data about
+nodes.  Add `--default` to a calibration and the result is stored in `core/model/` of the
+engine of this PC (`nodeSpeed.csv`, `contention.csv`) instead of in the study:
+
+```bash
+allParametric --calibrate --case h0R21v5 h0R21v14 --default
+allParametric --calibrate --load h0R21v2 h0R21v8 h0R21v13 --repeat 3 --default
+allParametric --calibrate --case h0R21v14 --node navier --default    # a new node: its row is added
+```
+
+Every study run from this PC then starts with a ranking and slowdown curves for those
+nodes, without any calibration of its own; the history only refines them (the learned
+correction of a node stays within +-40 % of its stored speed).  A node's row is **replaced**
+when the node is measured again and **added** when it is new; the other rows stay.  The files
+are not part of the engine: git ignores them, `copyToNodes` neither copies nor deletes them, and
+the engine copy that the master stages on the workers does not contain them.  A row with a
+`host` (the node `local`, the master itself) applies only on that master.  The default model
+needs a writable engine folder (or `PARAMETRIC_MODEL_DIR=<folder>`).
+
+Order of precedence for the speed of a node: your `system/nodeSpeed.conf`, the study's own
+`paramTimings/nodeSpeed.csv`, the default model, what the history taught (nodes without any
+stored speed), 1.0.  The slowdown curves: the study's own `paramTimings/contention.csv`, then
+the default model.  A calibration without `--default` stays in the study.
+
+#### Deleting: what is kept
+
+There are three kinds of data and each command touches exactly the ones named here:
+
+| Data | Where | What it is |
+|---|---|---|
+| **Results** | `tags/*/parametricStudy`, `paramDatabase`, `parametricSuite`, ... | the cases themselves |
+| **Study model** | `paramTimings/` of the study | history of the finished cases, learned corrections, the study's own calibration and curves |
+| **Default model** | `core/model/` of this PC | what `--calibrate ... --default` measured, for every study on this PC |
+
+| Command | Results | Study model | Default model |
+|---|---|---|---|
+| `-d`, `-a`, `-b`, `-r`, `-D`, `-t` (also `--unlist`, `--purge`), `-x` | as documented | **kept** | **kept** |
+| `-x --model` | removed | **removed** (`-T`: only the history of those tags) | kept |
+| `-x --model --default` | removed | removed | **removed** (all nodes) |
+| `--forget-timings` | kept | **removed** (all of it) | kept |
+| `--forget-timings T...` | kept | history of the tags `T...` | kept |
+| `--forget-timings --node N...` | kept | what the study knows about the nodes `N...` (speed, curve, learned correction); the history stays | kept |
+| `--forget-timings --default` | kept | kept | **removed** (all nodes) |
+| `--forget-timings --default --node N...` | kept | kept | the rows of the nodes `N...` |
+
+So deleting cases never costs you a calibration; the model goes only when you say `--model`
+or `--forget-timings`, and the default model only when you also say `--default`.  Every one of
+them shows what it will remove, supports `-n` (dry run) and asks for the confirmation code
+(`-y` skips it).  A study's own measurement of a node overrides the default model for that node;
+`--forget-timings --node N` removes it so that the default model applies again.
 
 **Your own ranking always wins.**  `system/nodeSpeed.conf`:
 
@@ -751,7 +790,8 @@ shows the effective speed of every node and where it came from.
 ```bash
 allParametric -P                  # --plan: order, node, start and end of every case; starts nothing
 allParametric --show-timings      # history, accuracy per tag, node ranking
-allParametric --forget-timings [tag ...]   # clear the history (asks for confirmation)
+allParametric --forget-timings [tag ...]   # clear the study's history / model (asks for confirmation)
+allParametric --forget-timings --default   # clear the default model of this PC (see "Deleting: what is kept")
 ```
 
 `--plan` works while a run is going on.  During a planned run every launch line
@@ -3737,7 +3777,8 @@ after a list.
 | `-S N` | `--start` | First number for `--renumber-tags` (default 1) |
 |  | `--purge` | With `-t`: `--unlist` and delete the tag folder |
 | `-M` | `--merge-tags` | Copy tag results into the main result tree |
-| `-x` | `--clean` | Remove generated results |
+| `-x` | `--clean` | Remove generated results (the model is kept) |
+|  | `--model` | With `-x`: also remove the study's model (`paramTimings/`); with `--default` also the default model of this PC |
 | `-b` | `--backup` | Run mode (default): back up previous results |
 | `-d` | `--delete` | Run mode: delete previous results first |
 | `-a` | `--append` | Run mode: keep results, add new case numbers |
@@ -3754,11 +3795,12 @@ after a list.
 | `-C` | `--calibrate` | Measure what the scheduler builds on; needs `--case` and/or `--load` |
 |  | `--case C...` | With `--calibrate`: node speed from these cases (alone, `--case C` shows one case) |
 |  | `--load C...` | With `--calibrate`: slowdown of every node under load (1, 2, 3 ... copies, never oversubscribed) |
-|  | `--node N...` | With `--calibrate`: only these nodes (a new node); the others keep their data |
+|  | `--node N...` | With `--calibrate`: only these nodes (a new node); the others keep their data; with `--forget-timings`: forget these nodes |
 |  | `--repeat N` | With `--calibrate`: runs per level (1 to 9, default 2) |
+|  | `--default` | With `--calibrate`: store the result in the default model of this PC; with `--forget-timings` / `-x --model`: clear it |
 |  | `--schedule MODE` | `auto` (default), `fifo`, `longestFirst`, `shortestFirst` for this run |
 |  | `--show-timings` | History, estimate accuracy per tag, effective node ranking |
-|  | `--forget-timings [T...]` | Clear the timing history (of some tags, or all) |
+|  | `--forget-timings [T...]` | Clear the study's model: all, the history of some tags, or (`--node N...`) what it knows about some nodes; with `--default` the default model of this PC |
 
 Removed or renamed (old spellings keep working unless noted):
 
@@ -3789,14 +3831,14 @@ Removed or renamed (old spellings keep working unless noted):
 | `-t T...` | at least one tag | `--unlist`, `--purge`, `-n`, `-y` |
 | `--renumber-tags T...` | at least one tag | `-S`, `-n`, `-y` |
 | `-M` | | `-T`, `-y` |
-| `-x` | | `-T`, `-n`, `-y` |
+| `-x` | | `-T`, `--model` (and with it `--default`), `-n`, `-y` |
 | `-k` | | `-T`, `-y` |
 | `--stop-node N...` | at least one node | `--terminate`, `-W`, `-n`, `-y` |
 | `--start-node N...` | at least one node | `-W`, `-n`, `-y` |
 | `-P` | | `-T`, `--schedule`, `-y` |
-| `-C --case C...` / `-C --load C...` | at least one of them | `--node`, `--repeat`, `-T`, `-n`, `-y` |
+| `-C --case C...` / `-C --load C...` | at least one of them | `--node`, `--repeat`, `--default`, `-T`, `-n`, `-y` |
 | `--show-timings` | | `-y` only (read-only) |
-| `--forget-timings [T...]` | | `-n`, `-y` |
+| `--forget-timings [T...]` | | `--node`, `--default` (not together with tags), `-n`, `-y` |
 | run, `-r` | | also `--schedule` |
 | `-e` `--completion` | | none |
 

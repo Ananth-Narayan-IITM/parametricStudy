@@ -16,12 +16,12 @@
 #       effect from the timing history.
 #   --node N...   limit either one to these nodes (a new node); --repeat N runs per level.
 #
-# Both keep what they measured in paramTimings/ of the case; the engine also
-# ships a base model (core/model/) that is used for nodes the case has no
-# measurement for.  Every level is a private run of the engine on the node,
-# in a private copy of the study, so the results of the study are never touched.
+# Both keep what they measured in paramTimings/ of the study, or - with --default - in the
+# default model of this PC (core/model/; the engine ships without data).  Every level is a
+# private run of the engine on the node, in a private copy of the study, so the results of
+# the study are never touched.
 #
-# Set by the option parser: CAL_DO_CASE CAL_DO_LOAD CAL_CASES CAL_LOADS CAL_NODES CAL_REPEAT
+# Set by the option parser: CAL_DO_CASE CAL_DO_LOAD CAL_CASES CAL_LOADS CAL_NODES CAL_REPEAT CAL_DEFAULT
 # --------------------------------------------------
 
 # every node of nodes.conf, and the nodes that take part
@@ -316,7 +316,7 @@ calibrate_speed_run() {
         done
         if [ -z "$ref" ]; then
             ui_error "No ranking to compare the new node(s) with: none of the other nodes has a stored speed"
-            ui_info "Run  allParametric --calibrate --case <cases>  without --node once (all nodes), or add the base model"
+            ui_info "Run  allParametric --calibrate --case <cases>  without --node once (all nodes), or add the default model"
             return 1
         fi
     fi
@@ -446,12 +446,14 @@ calibrate_speed_aggregate() {
     speedFile=$(timings_speed_file); calFile=$(timings_calib_file)
     [ -f "$calFile" ] || echo "epoch,node,repeat,wall,peakKB,status,tag,values" > "$calFile"
 
-    # raw runs
-    while IFS=$'\t' read -r node repeat id b ranks wall load st peak; do
-        [ "$st" == "DONE" ] && [[ "$b" =~ ^[0-9]+$ ]] || continue
-        [[ "$id" =~ ^b[0-9]+x1$ ]] || continue
-        printf '%s,%s,%s,%s,%s,ok,%s,%s\n' "$now" "$node" "$repeat" "$wall" "${peak:-0}" "${CL_TAG[$b]}" "${CL_VALUES[$b]// /_}" >> "$calFile"
-    done < "$all"
+    # raw runs (kept with the study; the default model keeps only the result)
+    if [ "${CAL_DEFAULT:-0}" -ne 1 ]; then
+        while IFS=$'\t' read -r node repeat id b ranks wall load st peak; do
+            [ "$st" == "DONE" ] && [[ "$b" =~ ^[0-9]+$ ]] || continue
+            [[ "$id" =~ ^b[0-9]+x1$ ]] || continue
+            printf '%s,%s,%s,%s,%s,ok,%s,%s\n' "$now" "$node" "$repeat" "$wall" "${peak:-0}" "${CL_TAG[$b]}" "${CL_VALUES[$b]// /_}" >> "$calFile"
+        done < "$all"
+    fi
 
     local -A spd=() wl=() pk=()
     local fastest="" firstBest=""
@@ -473,7 +475,17 @@ calibrate_speed_aggregate() {
         ui_info "Use longer benchmark cases (any finished case that takes minutes)"
     fi
 
-    local nodeInfo cores mem trans
+    local nodeInfo cores mem trans target="$speedFile"
+    if [ "${CAL_DEFAULT:-0}" -eq 1 ]; then
+        # the default model of this PC: the row of each measured node is replaced or added
+        target=$(timings_default_speed_file)
+        for ((i=0;i<${#CN_NAME[@]};i++)); do
+            node=${CN_NAME[$i]}
+            [ -n "${spd[$node]:-}" ] || continue
+            local w0=${wl[$node]%%;*}; w0=${w0#*:}
+            timings_default_put_speed "$node" "${spd[$node]}" "$(timings_default_host_of "${CN_TRANS[$i]}")" "$w0" "${CL_TAG[0]}/${CL_VALUES[0]// /_}" || return 1
+        done
+    else
     tmp="$speedFile.tmp.$$"
     {
         echo "node,speed,epoch,cores,memMB,wall,peakKB,tag,values"
@@ -489,6 +501,7 @@ calibrate_speed_aggregate() {
             printf '%s,%s,%s,%s,%s,%s,%s,%s,%s\n' "$node" "${spd[$node]}" "$now" "${cores:-0}" "${mem:-0}" "$w1" "${pk[$node]:-0}" "${CL_TAG[0]}" "${CL_VALUES[0]// /_}"
         done
     } > "$tmp" && mv "$tmp" "$speedFile"
+    fi
 
     # the new measurement is the baseline: drop what was learned on top of the old one
     if [ -f "$(timings_model_file)" ]; then
@@ -498,6 +511,7 @@ calibrate_speed_aggregate() {
     fi
 
     history_log "Node calibration" "Benchmarks: ${CL_NAME[*]}" \
+        "Stored in: $([ "${CAL_DEFAULT:-0}" -eq 1 ] && echo "the default model ($(timings_default_dir))" || echo "the study (paramTimings)")" \
         "Ranking: $(for node in "${CN_NAME[@]}"; do [ -n "${spd[$node]:-}" ] && printf '%s %s; ' "$node" "${spd[$node]}"; done)" \
         "${ref:+Reference node: $ref (stored speed $refRaw)}"
 
@@ -515,8 +529,13 @@ calibrate_speed_aggregate() {
             ui_error "Node $node failed: no benchmark run finished (logs: $(timings_dir)/calibration.logs/$node.level.*.log)"
         fi
     done
-    ui_ok "Saved: $speedFile"
-    ui_info "Future runs use this ranking; override a node in system/nodeSpeed.conf (name factor)"
+    if [ "${CAL_DEFAULT:-0}" -eq 1 ]; then
+        ui_ok "Saved in the default model of this PC: $target"
+        ui_info "Every study on this PC starts from it; a study's own measurement and system/nodeSpeed.conf win"
+    else
+        ui_ok "Saved: $speedFile"
+        ui_info "Future runs use this ranking; override a node in system/nodeSpeed.conf (name factor)"
+    fi
     return 0
 }
 
@@ -757,6 +776,7 @@ loadcal_aggregate() {
     cat "$calDir"/*/results.tsv > "$all" 2>/dev/null
     file=$(timings_contention_file)
     tmp="$file.new.$$"
+    local rows="$tmp.rows"
 
     for ((b=0;b<${#CL_NAME[@]};b++)); do nameList+="${nameList:+;}${CL_NAME[$b]}"; done
     local ranksList=""
@@ -799,32 +819,57 @@ loadcal_aggregate() {
                 cp = kmaxc[key] + 0
                 printf "%s,%s,%s,%s,%.2f,%.4f,%.0f,%d,%.3f,%d\n", now, nd, bname[b], brank[b], sx / kn[key], sl, wl, kn[key], (sl > 0 ? (hi - lo) / sl : 0), cp
             }
-        }' "$all" > "$tmp.rows"
+        }' "$all" > "$rows"
 
-    if [ ! -s "$tmp.rows" ]; then
-        rm -f "$tmp.rows" "$tmp"
+    if [ ! -s "$rows" ]; then
+        rm -f "$rows" "$tmp"
         ui_error "No level finished: nothing was stored (see the logs above)"
         return 1
     fi
     # replace the rows of the nodes measured now, keep the others
-    {
-        printf '%s,copies\n' "$TIMINGS_CONT_HEADER"
-        if [ -f "$file" ]; then
-            awk -F, -v nodes="$(cut -d, -f2 "$tmp.rows" | sort -u | tr '\n' ' ')" '
-                BEGIN { n = split(nodes, w, " "); for (i = 1; i <= n; i++) drop[w[i]] = 1 }
-                NR > 1 && !($2 in drop) { if (NF == 9) print $0 ","; else print $0 }' "$file"
-        fi
-        cat "$tmp.rows"
-    } > "$tmp"
+    if [ "${CAL_DEFAULT:-0}" -eq 1 ]; then
+        timings_default_prepare || { rm -f "$rows" "$tmp"; return 1; }
+        file=$(timings_default_contention_file)
+        tmp="$file.new.$$"
+        local localNodes="" ln
+        for ((ln=0;ln<${#CN_NAME[@]};ln++)); do [ "${CN_TRANS[$ln]}" == "local" ] && localNodes+="${localNodes:+ }${CN_NAME[$ln]}"; done
+        {
+            printf '%s,copies,host\n' "$TIMINGS_CONT_HEADER"
+            if [ -f "$file" ]; then
+                awk -F, -v nodes="$(cut -d, -f2 "$rows" | sort -u | tr '\n' ' ')" '
+                    BEGIN { n = split(nodes, w, " "); for (i = 1; i <= n; i++) drop[w[i]] = 1 }
+                    /^#/ || NR == 1 || $2 == "node" { next }
+                    !($2 in drop) { if (NF == 10) print $0 ","; else print $0 }' "$file"
+            fi
+            awk -F, -v OFS=, -v lnodes="$localNodes" -v myhost="$(timings_my_host)" '
+                BEGIN { n = split(lnodes, a, " "); for (i = 1; i <= n; i++) isl[a[i]] = 1 }
+                { print $0, ($2 in isl) ? myhost : "" }' "$rows"
+        } > "$tmp"
+    else
+        {
+            printf '%s,copies\n' "$TIMINGS_CONT_HEADER"
+            if [ -f "$file" ]; then
+                awk -F, -v nodes="$(cut -d, -f2 "$rows" | sort -u | tr '\n' ' ')" '
+                    BEGIN { n = split(nodes, w, " "); for (i = 1; i <= n; i++) drop[w[i]] = 1 }
+                    NR > 1 && !($2 in drop) { if (NF == 9) print $0 ","; else print $0 }' "$file"
+            fi
+            cat "$rows"
+        } > "$tmp"
+    fi
     mv "$tmp" "$file"
-    rm -f "$tmp.rows"
+    rm -f "$rows"
 
     loadcal_report "$file" "${nodes[@]}"
     history_log "Load calibration" \
         "Benchmarks: ${CL_NAME[*]}" \
         "Nodes: ${nodes[*]}" \
+        "Stored in: $([ "${CAL_DEFAULT:-0}" -eq 1 ] && echo "the default model ($(timings_default_dir))" || echo "the study (paramTimings)")" \
         "Repeats: ${CAL_REPEAT:-2}"
-    ui_ok "Saved: $file"
+    if [ "${CAL_DEFAULT:-0}" -eq 1 ]; then
+        ui_ok "Saved in the default model of this PC: $file"
+    else
+        ui_ok "Saved: $file"
+    fi
     ui_info "The scheduler uses these curves for its estimates from the next run on (see: allParametric --show-timings)"
     return 0
 }

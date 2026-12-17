@@ -286,7 +286,7 @@ test_slow_calibrate_load_for_one_node_keeps_the_others() {
     assert_not_contains "$OUT" "Slowdown under load: nodeA" "only the measured node is reported"
 }
 
-# --------------------------------------------------------------- the base model of the engine
+# --------------------------------------------------------------- the default model of the engine
 
 test_base_model_is_used_when_the_study_has_no_measurement() {
     new_suite ok
@@ -298,18 +298,18 @@ test_base_model_is_used_when_the_study_has_no_measurement() {
     tl() { CASE_DIR="$W" PARAMETRIC_CORE_DIR="$CORE" PARAMETRIC_MODEL_DIR="$m" bash -c "parametric_node_label() { echo me@$me; }; source '$CORE/timings.sh'; $1"; }
     local out
     out=$(tl "timings_node_speeds nodeX nodeY nodeZ local")
-    assert_match "$out" "^nodeX.0.5000.base model" "a node of the base model"
+    assert_match "$out" "^nodeX.0.5000.default model" "a node of the default model"
     assert_match "$out" "^nodeY.1.0000.default" "a row of another host does not apply here"
     assert_match "$out" "^nodeZ.1.0000.default" "an unknown node stays at 1.0"
-    assert_match "$out" "^local.1.0000.base model" "the master's own row applies on the master"
+    assert_match "$out" "^local.1.0000.default model" "the master's own row applies on the master"
     out=$(tl "timings_contention_lines nodeX nodeY")
     assert_contains "$out" "H"$'\t'"nodeX"$'\t'"4.00:0.5000" "the base curve of nodeX"
     assert_not_contains "$out" "nodeY" "the row of another host is not used"
-    # the study's own measurement wins over the base model
+    # the study's own measurement wins over the default model
     mkdir -p "$W/paramTimings"
     printf 'node,speed,epoch\nnodeX,0.9000,1\n' > "$W/paramTimings/nodeSpeed.csv"
     out=$(tl "timings_node_speeds nodeX")
-    assert_match "$out" "^nodeX.0.9000.calibration" "the study's calibration beats the base model"
+    assert_match "$out" "^nodeX.0.9000.calibration" "the study's calibration beats the default model"
     printf 'epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread,copies\n1,nodeX,b,4,4.00,2.0000,10,2,0.01,2\n' > "$W/paramTimings/contention.csv"
     out=$(tl "timings_contention_lines nodeX")
     assert_contains "$out" "4.00:1.0000" "and so does the study's curve"
@@ -321,16 +321,194 @@ test_base_model_is_used_when_the_study_has_no_measurement() {
     assert_match "$out" "^local.1.0000.default" "on another master the base row of local is not used"
 }
 
-test_shipped_base_model_is_well_formed() {
-    local f
-    for f in "$CORE/model/nodeSpeed.csv" "$CORE/model/contention.csv"; do
-        assert_file_exists "$f" "$(basename "$f") ships with the engine"
-    done
-    assert_eq "0" "$(grep -v '^#' "$CORE/model/nodeSpeed.csv" | awk -F, 'NR > 1 && ($2 + 0 <= 0 || $2 + 0 > 1000) { n++ } END { print n + 0 }')" "every shipped speed is a sensible number"
-    assert_eq "0" "$(grep -v '^#' "$CORE/model/contention.csv" | awk -F, 'NR > 1 && ($6 + 0 < 0.5 || $5 + 0 < 0) { n++ } END { print n + 0 }')" "every shipped slowdown is a sensible number"
-    local out
-    out=$(CASE_DIR="$T_ROOT" PARAMETRIC_CORE_DIR="$CORE" bash -c "parametric_node_label() { echo me@somewhere; }; source '$CORE/timings.sh'; timings_node_speeds pascal")
-    assert_match "$out" "^pascal.[0-9.]+.base model" "the shipped nodes get their speed without any calibration"
+test_the_engine_ships_without_node_data() {
+    # the default model is the data of one PC: git does not track it, copyToNodes does not copy it
+    if git -C "$CORE" rev-parse --git-dir >/dev/null 2>&1; then
+        assert_eq "" "$(git -C "$CORE" ls-files 'model/*.csv')" "no node data is tracked in core/model"
+        assert_contains "$(git -C "$CORE" check-ignore -v model/nodeSpeed.csv model/contention.csv 2>&1)" "model" "the csv files are ignored by git"
+    else
+        t_ok "not a git checkout; nothing to check"
+    fi
+    assert_contains "$(cat "$CORE/../copyToNodes")" "core/model/*.csv" "copyToNodes leaves the model alone"
+    assert_contains "$(cat "$CORE/distributed.sh")" "model/*.csv" "the engine staged on the workers has none either"
+}
+
+test_slow_the_default_model_is_not_staged_on_the_workers() {
+    lc_suite "6 7"
+    local e=$T_ROOT/eng
+    mkdir -p "$e"
+    cp -a "$CORE/../allParametric" "$e/"
+    cp -a "$CORE" "$e/core"
+    mkdir -p "$e/core/model"
+    printf 'node,speed,host\nnodeA,0.5,\n' > "$e/core/model/nodeSpeed.csv"
+    # the fake solver reports what the engine folder on the worker holds
+    sed -i 's|^mkdir -p 0.5$|mkdir -p 0.5; ls "${PARAMETRIC_CORE_DIR:-/none}/model" > "$REMOTE_ROOT/modelseen.$$" 2>\&1|' "$W/tags/alpha/Allrun"
+    OUT=$("$e/allParametric" "$W" -d -y 2>&1 </dev/null); RC=$?
+    assert_rc_out 0 "$RC" "a run with a default model present"
+    assert_exists "$e/core/model/nodeSpeed.csv" "the master keeps it"
+    local seen
+    seen=$(cat "$REMOTE_ROOT"/modelseen.* 2>/dev/null)
+    assert_contains "$seen" "README.md" "the worker has the engine folder (core/model/README.md)"
+    assert_not_contains "$seen" "nodeSpeed.csv" "but not the data of the master's default model"
+}
+
+# --------------------------------------------------------------- --default: store in the default model
+
+test_slow_calibrate_default_stores_in_the_default_model() {
+    lc_suite "6 8"
+    local m=$T_ROOT/model
+    export PARAMETRIC_MODEL_DIR="$m"
+    eng --calibrate --case c1 c2 --repeat 1 --default -y
+    assert_rc_out 0 "$RC" "speed calibration into the default model"
+    assert_contains "$OUT" "Saved in the default model of this PC" "says where"
+    assert_file_contains "$m/nodeSpeed.csv" "nodeA,1.0000," "the rows are in the default model"
+    assert_file_contains "$m/nodeSpeed.csv" "nodeB," "both nodes"
+    assert_missing "$W/paramTimings/nodeSpeed.csv" "the study's own folder stays clean"
+    assert_contains "$(history_top)" "the default model" "the history says where it went"
+    # another run for one node replaces its row and keeps the other
+    sed -i 's/^nodeA,[0-9.]*,/nodeA,7.7000,/; s/^nodeB,[0-9.]*,/nodeB,5.5000,/' "$m/nodeSpeed.csv"
+    eng --calibrate --case c1 --node nodeB --repeat 1 --default -y
+    assert_rc_out 0 "$RC" "one node, again"
+    assert_file_contains "$m/nodeSpeed.csv" "nodeA,7.7000," "the other node keeps its row"
+    assert_eq "1" "$(grep -c '^nodeB,' "$m/nodeSpeed.csv")" "the row of the measured node is replaced, not added twice"
+    assert_not_contains "$(grep '^nodeB,' "$m/nodeSpeed.csv")" "5.5000" "with the new measurement"
+    # a study that has no data of its own uses the default model
+    eng --show-timings
+    assert_match "$OUT" "nodeA +7.7000 +default model" "the study ranks nodeA from the default model"
+    unset PARAMETRIC_MODEL_DIR
+}
+
+test_slow_calibrate_load_default_stores_in_the_default_model() {
+    lc_suite "6 7 8"
+    local m=$T_ROOT/model
+    export PARAMETRIC_MODEL_DIR="$m"
+    eng --calibrate --load alpha/c1 --repeat 1 --default -y
+    assert_rc_out 0 "$RC" "load calibration into the default model"
+    assert_file_contains "$m/contention.csv" "nodeA,alpha/c1" "curve rows in the default model"
+    assert_missing "$W/paramTimings/contention.csv" "none in the study"
+    local before
+    before=$(grep -c ',nodeA,' "$m/contention.csv")
+    eng --calibrate --load alpha/c1 --node nodeB --repeat 1 --default -y
+    assert_eq "$before" "$(grep -c ',nodeA,' "$m/contention.csv")" "nodeA's rows are kept when only nodeB is measured"
+    assert_eq "1" "$(head -1 "$m/contention.csv" | grep -c ',host$')" "the file has the host column"
+    eng --show-timings
+    assert_contains "$OUT" "Slowdown under load" "the study sees the curves"
+    unset PARAMETRIC_MODEL_DIR
+}
+
+test_the_default_model_must_be_writable() {
+    lc_suite "6 8"
+    export PARAMETRIC_MODEL_DIR="/proc/nonexistent/model"
+    eng --calibrate --case c1 --repeat 1 --default -y
+    unset PARAMETRIC_MODEL_DIR
+    assert_rc 1 "$RC" "refused"
+    assert_contains "$OUT" "The default model cannot be written" "says so"
+}
+
+# --------------------------------------------------------------- deleting: the pattern
+
+dm_setup() {
+    lc_suite "6 7 8"
+    DM=$T_ROOT/model
+    mkdir -p "$DM" "$W/paramTimings"
+    printf 'node,speed,host,wall,benchmark\nnodeA,0.9000,,10,x\nnodeB,0.5000,,20,x\n' > "$DM/nodeSpeed.csv"
+    printf 'epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread,copies,host\n1,nodeA,b,1,1.00,1.5000,10,2,0.01,2,\n1,nodeB,b,1,1.00,1.2000,10,2,0.01,2,\n' > "$DM/contention.csv"
+    printf 'node,speed,epoch\nnodeA,0.8000,1\nnodeB,0.4000,1\n' > "$W/paramTimings/nodeSpeed.csv"
+    printf 'epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread,copies\n1,nodeA,b,1,1.00,1.6000,10,2,0.01,2\n1,nodeB,b,1,1.00,1.3000,10,2,0.01,2\n' > "$W/paramTimings/contention.csv"
+    printf 'epoch,node,repeat,wall,peakKB,status,tag,values\n1,nodeA,1,10,0,ok,alpha,6_1\n1,nodeB,1,20,0,ok,alpha,6_1\n' > "$W/paramTimings/calibration.csv"
+    printf 'kind,name,value\nspeed,nodeA,1.0500\nspeed,nodeB,0.9500\nrho,alpha,1.1000\n' > "$W/paramTimings/model.csv"
+    export PARAMETRIC_MODEL_DIR="$DM"
+}
+
+test_slow_results_commands_keep_both_models() {
+    dm_setup
+    eng -d -y
+    assert_rc_out 0 "$RC" "-d"
+    assert_exists "$W/paramTimings/nodeSpeed.csv" "-d keeps the study's model"
+    assert_exists "$DM/nodeSpeed.csv" "and the default model"
+    eng -a -y
+    eng -t alpha -y
+    eng -x -y
+    assert_rc_out 0 "$RC" "-x"
+    assert_exists "$W/paramTimings/contention.csv" "-x keeps the study's model"
+    assert_exists "$W/paramTimings/observations.csv" "and its history"
+    assert_exists "$DM/contention.csv" "and the default model"
+    unset PARAMETRIC_MODEL_DIR
+}
+
+test_slow_clean_with_model_removes_the_study_model_only() {
+    dm_setup
+    eng -d -y
+    eng -x --model -n
+    assert_rc_out 0 "$RC" "dry run"
+    assert_contains "$OUT" "Dry run; nothing was changed" "says so"
+    assert_exists "$W/paramTimings/nodeSpeed.csv" "nothing removed by a dry run"
+    eng -x --model -y
+    assert_rc_out 0 "$RC" "-x --model"
+    assert_missing "$W/paramTimings/nodeSpeed.csv" "the study's calibration is gone"
+    assert_missing "$W/paramTimings/contention.csv" "and its curves"
+    assert_missing "$W/paramTimings/observations.csv" "and its history"
+    assert_exists "$DM/nodeSpeed.csv" "the default model of this PC stays"
+    assert_exists "$DM/contention.csv" "also its curves"
+    unset PARAMETRIC_MODEL_DIR
+}
+
+test_slow_clean_with_model_and_default_removes_everything() {
+    dm_setup
+    eng -d -y
+    eng -x --model --default -y
+    assert_rc_out 0 "$RC" "-x --model --default"
+    assert_missing "$W/paramTimings/nodeSpeed.csv" "the study's model is gone"
+    assert_missing "$DM/nodeSpeed.csv" "the default model of this PC is gone too"
+    assert_missing "$DM/contention.csv" "its curves also"
+    assert_exists "$W/tags/alpha/Allrun" "the base cases stay"
+    unset PARAMETRIC_MODEL_DIR
+}
+
+test_forget_timings_nodes_and_default() {
+    dm_setup
+    eng --forget-timings --node nodeB -y
+    assert_rc_out 0 "$RC" "--forget-timings --node"
+    assert_not_contains "$(cat "$W/paramTimings/nodeSpeed.csv")" "nodeB" "the study forgot nodeB's speed"
+    assert_not_contains "$(cat "$W/paramTimings/contention.csv")" "nodeB" "and its curve"
+    assert_not_contains "$(cat "$W/paramTimings/model.csv")" "speed,nodeB" "and the learned correction"
+    assert_contains "$(cat "$W/paramTimings/model.csv")" "speed,nodeA" "nodeA is untouched"
+    assert_contains "$(cat "$W/paramTimings/model.csv")" "rho,alpha" "so is the penalty of the tag"
+    assert_exists "$DM/nodeSpeed.csv" "the default model is not touched"
+    assert_contains "$(cat "$DM/nodeSpeed.csv")" "nodeB" "nodeB is still in it"
+    eng --forget-timings --default --node nodeA -n
+    assert_contains "$OUT" "Dry run; nothing was changed" "dry run"
+    assert_contains "$(cat "$DM/nodeSpeed.csv")" "nodeA" "nothing was removed"
+    eng --forget-timings --default --node nodeA -y
+    assert_rc_out 0 "$RC" "--forget-timings --default --node"
+    assert_not_contains "$(cat "$DM/nodeSpeed.csv")" "nodeA," "nodeA is out of the default model"
+    assert_contains "$(cat "$DM/nodeSpeed.csv")" "nodeB," "nodeB stays"
+    assert_not_contains "$(cat "$DM/contention.csv")" ",nodeA," "its curve too"
+    eng --forget-timings --default -y
+    assert_rc_out 0 "$RC" "--forget-timings --default"
+    assert_missing "$DM/nodeSpeed.csv" "the whole default model is gone"
+    assert_missing "$DM/contention.csv" "curves too"
+    assert_exists "$W/paramTimings/nodeSpeed.csv" "the study keeps its own"
+    eng --forget-timings --default -y
+    assert_rc_out 0 "$RC" "an empty default model is not an error"
+    assert_contains "$OUT" "is empty" "says so"
+    unset PARAMETRIC_MODEL_DIR
+}
+
+test_forget_and_model_options_are_checked() {
+    new_suite ok
+    local o
+    o=$("$ENGINE" "$W" --forget-timings alpha --node n1 2>&1 </dev/null); assert_contains "$o" "not tags together with nodes" "tags and nodes"
+    o=$("$ENGINE" "$W" --forget-timings alpha --default 2>&1 </dev/null); assert_contains "$o" "not tags together with nodes" "tags and --default"
+    o=$("$ENGINE" "$W" -x --default 2>&1 </dev/null);                     assert_contains "$o" "--default with -x needs --model" "-x --default"
+    o=$("$ENGINE" "$W" -l --model 2>&1 </dev/null);                       assert_contains "$o" "--model only applies to -x" "--model elsewhere"
+    o=$("$ENGINE" "$W" -l --default 2>&1 </dev/null);                     assert_contains "$o" "--default only applies to" "--default elsewhere"
+    o=$("$ENGINE" "$W" -l --node n1 2>&1 </dev/null);                     assert_contains "$o" "--node only applies to --calibrate" "--node elsewhere"
+    o=$("$ENGINE" "$W" --calibrate-case a 2>&1 </dev/null);               assert_contains "$o" "Unknown option: --calibrate-case" "the old option is simply unknown"
+    o=$("$ENGINE" "$W" --calibrate-load a 2>&1 </dev/null);               assert_contains "$o" "Unknown option: --calibrate-load" "so is the old load option"
+    o=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" -x --model --default 2>&1 </dev/null)
+    assert_contains "$o" "model=1" "-x --model parses"
+    assert_contains "$o" "default=1" "with --default"
 }
 
 test_calibrate_names_cases_across_tags_like_the_plan() {
@@ -358,7 +536,7 @@ test_show_timings_lists_the_ranking_without_any_history() {
     unset PARAMETRIC_MODEL_DIR
     assert_rc_out 0 "$RC" "--show-timings"
     assert_contains "$OUT" "No timings recorded yet" "no history"
-    assert_match "$OUT" "nodeA +0.6000 +base model +engine" "the base model ranks nodeA anyway"
+    assert_match "$OUT" "nodeA +0.6000 +default model +engine" "the default model ranks nodeA anyway"
     assert_contains "$OUT" "Slowdown under load" "and its curve is listed"
     assert_match "$OUT" "nodeB +1.0000 +default" "a node the model does not know stays at 1.0"
 }

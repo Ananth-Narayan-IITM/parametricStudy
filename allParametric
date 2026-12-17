@@ -55,6 +55,8 @@ CAL_CASES=()
 CAL_LOADS=()
 CAL_NODES=()
 CAL_REPEAT=""
+CAL_DEFAULT=0
+CLEAN_MODEL=0
 CASE_WORDS=()
 FORGET_TAGS=()
 DRY_RUN=0
@@ -78,7 +80,9 @@ Most used (single-letter shortcuts)
   -r, --resume            Finish every case that is not DONE (after a stop or crash)
   -t, --delete-tags T...  Delete tags and all of their results
   -l, --status            Tag status table and the next free case number
-  -x, --clean             Remove generated results
+  -x, --clean             Remove generated results (the timing model is kept)
+      --model               With -x: also remove the study's timing model (paramTimings/);
+                            with --default as well the default model of this PC
 
 Run modes (what happens to earlier results; default is --backup)
   -b, --backup            Keep earlier results as [backupN]... folders
@@ -117,9 +121,13 @@ Scheduling (cases are placed by what earlier runs took; see README)
                             node (never more than its safe ranks); the scheduler uses the curves
       --node N...           only these nodes (a new node); the others keep what they have
       --repeat N            runs per level (default 2)
+      --default             store the result in the default model of this PC (core/model/: every
+                            study on this PC starts from it; a node's row is replaced or added)
       --schedule MODE     auto (default), fifo, longestFirst or shortestFirst
       --show-timings      What the scheduler has learned: estimates, node ranking
-      --forget-timings [T...]  Clear the timing history (of some tags, or all)
+      --forget-timings [T...]  Clear the study's timing model: all of it, the history of some tags,
+                            or (--node N...) what it knows about some nodes; with --default the
+                            default model of this PC instead (all nodes, or --node N...)
   Your own node ranking: system/nodeSpeed.conf (one line per node: name factor).
 
 Safety
@@ -349,13 +357,11 @@ parse_args() {
                 fi
                 CAL_REPEAT=$((10#$value)); seen_opt repeat; curList=""
                 ;;
-            --calibrate-case|--calibrate-load)
-                if [ "$arg" == "--calibrate-case" ]; then
-                    die "--calibrate-case was replaced:  allParametric --calibrate --case <cases...>"
-                else
-                    die "--calibrate-load was replaced:  allParametric --calibrate --load <cases...>"
-                fi
-                return 1
+            --default)
+                seen_opt default; CAL_DEFAULT=1; curList=""
+                ;;
+            --model)
+                seen_opt model; CLEAN_MODEL=1; curList=""
                 ;;
             --clean|-x)
                 set_command clean "$arg" || return 1
@@ -607,12 +613,38 @@ validate_args() {
         fi
     else
         local o
-        for o in load node repeat; do
+        for o in load repeat; do
             if has_opt "$o"; then
                 die "--$o only applies to --calibrate (-C)"
                 return 1
             fi
         done
+        if has_opt node && [ "$cmd" != "forget-timings" ]; then
+            die "--node only applies to --calibrate (-C) and --forget-timings"
+            return 1
+        fi
+    fi
+    if has_opt model && [ "$cmd" != "clean" ]; then
+        die "--model only applies to -x (clean): it removes the model of the study as well"
+        return 1
+    fi
+    if has_opt default; then
+        case "$cmd" in
+            calibrate|forget-timings) ;;
+            clean)
+                if ! has_opt model; then
+                    die "--default with -x needs --model (-x --model --default also clears the default model of this PC)"
+                    return 1
+                fi
+                ;;
+            *) die "--default only applies to --calibrate, --forget-timings and -x --model"; return 1 ;;
+        esac
+    fi
+    if [ "$cmd" == "forget-timings" ]; then
+        if [ ${#FORGET_TAGS[@]} -gt 0 ] && { has_opt node || has_opt default; }; then
+            die "--forget-timings takes tags, or --node N..., or --default [--node N...]; not tags together with nodes"
+            return 1
+        fi
     fi
 
 
@@ -855,7 +887,7 @@ fi
 
 # Test hook: report how the command line was understood and stop.
 if [ -n "${PARAMETRIC_PARSE_ONLY:-}" ]; then
-    echo "PARSE_OK command=$COMMAND mode=${MODE:-none} tags=${TAG_FILTER[*]:-} delete-tags=${DELETE_TAGS[*]:-} cases=${RERUN_CASES[*]:-}${DELETE_CASES[*]:-} start=$RENUMBER_START dry=$DRY_RUN yes=$CLEAN_YES unlist=$UNLIST_TAGS purge=$REMOVE_TAG_DIRS schedule=$SCHEDULE_OPT calibrate=${CAL_DO_CASE}${CAL_DO_LOAD} case=${CAL_CASES[*]:-} load=${CAL_LOADS[*]:-} nodes=${CAL_NODES[*]:-} repeat=${CAL_REPEAT:-} forget=${FORGET_TAGS[*]:-} stop-node=${STOP_NODES[*]:-} start-node=${START_NODES[*]:-} stop-terminate=$STOP_TERMINATE"
+    echo "PARSE_OK command=$COMMAND mode=${MODE:-none} tags=${TAG_FILTER[*]:-} delete-tags=${DELETE_TAGS[*]:-} cases=${RERUN_CASES[*]:-}${DELETE_CASES[*]:-} start=$RENUMBER_START dry=$DRY_RUN yes=$CLEAN_YES unlist=$UNLIST_TAGS purge=$REMOVE_TAG_DIRS schedule=$SCHEDULE_OPT calibrate=${CAL_DO_CASE}${CAL_DO_LOAD} case=${CAL_CASES[*]:-} load=${CAL_LOADS[*]:-} nodes=${CAL_NODES[*]:-} repeat=${CAL_REPEAT:-} default=$CAL_DEFAULT model=$CLEAN_MODEL forget=${FORGET_TAGS[*]:-} stop-node=${STOP_NODES[*]:-} start-node=${START_NODES[*]:-} stop-terminate=$STOP_TERMINATE"
     exit 0
 fi
 
@@ -1099,7 +1131,11 @@ if [ "$COMMAND" == "show-timings" ]; then
     exit $?
 fi
 if [ "$COMMAND" == "forget-timings" ]; then
-    if [ ${#FORGET_TAGS[@]} -eq 0 ]; then
+    if [ "$CAL_DEFAULT" -eq 1 ]; then
+        timings_forget_default "${CAL_NODES[@]}" || exit 1
+    elif [ ${#CAL_NODES[@]} -gt 0 ]; then
+        timings_forget_study_nodes "${CAL_NODES[@]}" || exit 1
+    elif [ ${#FORGET_TAGS[@]} -eq 0 ]; then
         timings_forget || exit 1
     else
         for _t in "${FORGET_TAGS[@]}"; do timings_forget "$_t" || exit 1; done
@@ -1134,6 +1170,7 @@ if [ "$TAGGED_SUITE" -eq 1 ]; then
             ;;
         clean)
             suite_clean || exit 1
+            timings_clean_model_step || exit 1
             ;;
         delete-tags)
             suite_delete_tags "${DELETE_TAGS[@]}" || exit 1
@@ -1179,6 +1216,7 @@ fi
 
 if [ "$COMMAND" == "clean" ]; then
     clean_generated_data || exit 1
+    timings_clean_model_step || exit 1
     rm -f "$SCRIPT_BACKUP"
     exit 0
 fi
