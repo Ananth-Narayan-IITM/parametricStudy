@@ -43,7 +43,7 @@ test_help_covers_every_option() {
                --delete-tags --delete-cases --terminate --reason --rerun --case --renumber \
                --renumber-tags --start --unlist --purge --merge-tags --tag \
                --dry-run --yes --check --export --history --version \
-               --plan --calibrate --load --node --repeat --schedule --show-timings --forget-timings \
+               --plan --calibrate --node --repeat --schedule --show-timings --forget-timings \
                --help --completion; do
         assert_contains "$help" -- "$opt" "help mentions $opt"
     done

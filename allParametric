@@ -49,15 +49,11 @@ HISTORY_COUNT=""
 REMOVE_TAG_DIRS=0
 UNLIST_TAGS=0
 SCHEDULE_OPT=""
-CAL_DO_CASE=0
-CAL_DO_LOAD=0
 CAL_CASES=()
-CAL_LOADS=()
 CAL_NODES=()
 CAL_REPEAT=""
 CAL_DEFAULT=0
 CLEAN_MODEL=0
-CASE_WORDS=()
 FORGET_TAGS=()
 DRY_RUN=0
 CLEAN_YES=0
@@ -115,11 +111,12 @@ Taking a node away from a RUNNING suite (somebody else needs it; the next run us
 
 Scheduling (cases are placed by what earlier runs took; see README)
   -P, --plan              Show which case would run where and when; starts nothing
-  -C, --calibrate         Measure what the scheduler builds on (needs --case and/or --load):
-      --case C...           node speed: the same case(s) on every node at the same time (ranking)
-      --load C...           slowdown under load: 1, 2, 3 ... copies of the case(s) at once on every
-                            node (never more than its safe ranks); the scheduler uses the curves
+  -C, --calibrate [C...]  Measure the nodes for the scheduler with the benchmark case(s) C (names as
+                          -P shows them; default: the cheapest finished case of every tag): the case
+                          alone on every node (node speed) and 1, 2, 3 ... copies at once up to the
+                          node's safe ranks, never more (slowdown under load); full ladder, hours
       --node N...           only these nodes (a new node); the others keep what they have
+                            (the fastest known node runs the case alone, as the yardstick)
       --repeat N            runs per level (default 2)
       --default             store the result in the default model of this PC (core/model/: every
                             study on this PC starts from it; a node's row is replaced or added)
@@ -340,12 +337,10 @@ parse_args() {
                 seen_opt rerun; curList=RERUN_CASES
                 ;;
             --case|-c)
-                # a command by itself (show one case), the benchmark list of --calibrate:
-                # decided in validate_args
-                seen_opt case-long; curList=CASE_WORDS
-                ;;
-            --load)
-                seen_opt load; CAL_DO_LOAD=1; curList=CAL_LOADS
+                set_command case "$arg" || return 1
+                takeValue || return 1
+                CASE_QUERY=$value
+                curList=""
                 ;;
             --node|--nodes)
                 seen_opt node; curList=CAL_NODES
@@ -440,7 +435,7 @@ parse_args() {
                 ;;
             --calibrate|-C)
                 set_command calibrate "$arg" || return 1
-                curList=""
+                seen_opt calibrate; curList=CAL_CASES
                 ;;
             --show-timings)
                 set_command show-timings "$arg" || return 1
@@ -531,8 +526,7 @@ positional() {
         TERMINATE_CASES) TERMINATE_CASES+=("$word") ;;
         TAG_FILTER)     TAG_FILTER+=("$word") ;;
         FORGET_TAGS)    FORGET_TAGS+=("$word") ;;
-        CASE_WORDS)     CASE_WORDS+=("$word") ;;
-        CAL_LOADS)      CAL_LOADS+=("$word") ;;
+        CAL_CASES)      CAL_CASES+=("$word") ;;
         CAL_NODES)      CAL_NODES+=("$word") ;;
         STOP_NODES)     STOP_NODES+=("$word") ;;
         START_NODES)    START_NODES+=("$word") ;;
@@ -578,47 +572,14 @@ validate_args() {
         fi
     fi
 
-    # --case: a command by itself (show one case), the benchmark list of --calibrate
-    if has_opt case-long; then
-        if [ "$COMMAND" == "calibrate" ]; then
-            CAL_DO_CASE=1
-            CAL_CASES=("${CASE_WORDS[@]}")
-        elif [ -z "$COMMAND_OPT" ]; then
-            # the same name twice is one name
-            local -a uniq=() w u
-            for w in "${CASE_WORDS[@]}"; do
-                for u in "${uniq[@]}"; do [ "$u" == "$w" ] && continue 2; done
-                uniq+=("$w")
-            done
-            if [ ${#uniq[@]} -eq 0 ]; then
-                die "--case requires a value (a case name)"
-                return 1
-            elif [ ${#uniq[@]} -ne 1 ]; then
-                die "--case requires exactly one case name (several names only work with --calibrate)"
-                return 1
-            fi
-            COMMAND=case; COMMAND_OPT=--case; CASE_QUERY=${uniq[0]}
-        else
-            die "Cannot combine --case with $COMMAND_OPT (it works alone or with --calibrate)"
-            return 1
-        fi
-    fi
     cmd=$COMMAND
     shown=${COMMAND_OPT:---run}
 
-    if [ "$cmd" == "calibrate" ]; then
-        if [ "$CAL_DO_CASE" -eq 0 ] && [ "$CAL_DO_LOAD" -eq 0 ]; then
-            die "--calibrate needs --case <cases> (node speed) and/or --load <cases> (slowdown under load); e.g.  allParametric --calibrate --case h0R21v14"
+    if [ "$cmd" != "calibrate" ]; then
+        if has_opt repeat; then
+            die "--repeat only applies to --calibrate (-C)"
             return 1
         fi
-    else
-        local o
-        for o in load repeat; do
-            if has_opt "$o"; then
-                die "--$o only applies to --calibrate (-C)"
-                return 1
-            fi
-        done
         if has_opt node && [ "$cmd" != "forget-timings" ]; then
             die "--node only applies to --calibrate (-C) and --forget-timings"
             return 1
@@ -887,7 +848,7 @@ fi
 
 # Test hook: report how the command line was understood and stop.
 if [ -n "${PARAMETRIC_PARSE_ONLY:-}" ]; then
-    echo "PARSE_OK command=$COMMAND mode=${MODE:-none} tags=${TAG_FILTER[*]:-} delete-tags=${DELETE_TAGS[*]:-} cases=${RERUN_CASES[*]:-}${DELETE_CASES[*]:-} start=$RENUMBER_START dry=$DRY_RUN yes=$CLEAN_YES unlist=$UNLIST_TAGS purge=$REMOVE_TAG_DIRS schedule=$SCHEDULE_OPT calibrate=${CAL_DO_CASE}${CAL_DO_LOAD} case=${CAL_CASES[*]:-} load=${CAL_LOADS[*]:-} nodes=${CAL_NODES[*]:-} repeat=${CAL_REPEAT:-} default=$CAL_DEFAULT model=$CLEAN_MODEL forget=${FORGET_TAGS[*]:-} stop-node=${STOP_NODES[*]:-} start-node=${START_NODES[*]:-} stop-terminate=$STOP_TERMINATE"
+    echo "PARSE_OK command=$COMMAND mode=${MODE:-none} tags=${TAG_FILTER[*]:-} delete-tags=${DELETE_TAGS[*]:-} cases=${RERUN_CASES[*]:-}${DELETE_CASES[*]:-} start=$RENUMBER_START dry=$DRY_RUN yes=$CLEAN_YES unlist=$UNLIST_TAGS purge=$REMOVE_TAG_DIRS schedule=$SCHEDULE_OPT calibrate=${CAL_CASES[*]:-} nodes=${CAL_NODES[*]:-} repeat=${CAL_REPEAT:-} default=$CAL_DEFAULT model=$CLEAN_MODEL forget=${FORGET_TAGS[*]:-} stop-node=${STOP_NODES[*]:-} start-node=${START_NODES[*]:-} stop-terminate=$STOP_TERMINATE"
     exit 0
 fi
 

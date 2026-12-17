@@ -640,3 +640,22 @@ timings_clean_model_step() {
     if [ "${CAL_DEFAULT:-0}" -eq 1 ]; then timings_forget_default || return 1; fi
     return 0
 }
+
+# Seconds that a benchmark case takes on a node of speed 1.0: the median of wall x speed over the
+# nodes that were calibrated (the study's own measurement first, then the default model of this PC).
+# It is the time scale of a case that nobody has measured yet.  Empty when nothing is stored.
+timings_prior_ref() {
+    local own def myhost
+    own=$(timings_speed_file); [ -f "$own" ] || own=/dev/null
+    def=$(timings_default_speed_file); [ -f "$def" ] || def=/dev/null
+    myhost=$(timings_my_host)
+    awk -F, -v own="$own" -v myhost="$myhost" '
+        function sortn(a, n,    i, j, t) { for (i = 2; i <= n; i++) { t = a[i]; for (j = i - 1; j >= 1 && a[j] > t; j--) a[j + 1] = a[j]; a[j + 1] = t } }
+        /^#/ || $1 == "node" || $1 == "" { next }
+        {
+            if (FILENAME == own) { sp = $2 + 0; w = $6 + 0; seen[$1] = 1 }
+            else { if (($1 in seen) || ($3 != "" && tolower($3) != myhost)) next; sp = $2 + 0; w = $4 + 0 }
+            if (sp > 0 && w > 0) v[++n] = sp * w
+        }
+        END { if (n > 0) { sortn(v, n); printf "%.0f", (n % 2) ? v[(n + 1) / 2] : (v[n / 2] + v[n / 2 + 1]) / 2 } }' "$own" "$def"
+}

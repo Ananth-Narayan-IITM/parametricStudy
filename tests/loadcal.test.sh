@@ -1,6 +1,6 @@
 #!/bin/bash
 # Load of the nodes: the "load" column of the history, the slowdown curves of
-# --calibrate --load, their use by the estimator and the planner.
+# --calibrate, their use by the estimator and the planner.
 #
 # The fake solver slows down with the number of copies that run on the same node
 # (progress per second = 1 / (1 + F * others), F = 0.5 on nodeA, 0.25 on nodeB),
@@ -162,33 +162,38 @@ test_slow_a_run_records_the_load_of_every_case() {
     assert_rc 0 $? "mean load of the cases is between 1 and 2 other ranks (got $mean)"
 }
 
-# --------------------------------------------------------------- --calibrate --load
+# --------------------------------------------------------------- --calibrate
 
-test_calibrate_load_options() {
+test_calibrate_options() {
     new_suite ok
     local out
-    out=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" --calibrate --load c1 c2 --repeat 3 2>&1)
+    out=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" --calibrate c1 c2 --repeat 3 2>&1)
     assert_contains "$out" "command=calibrate" "a command"
-    assert_contains "$out" "load=c1 c2" "with its cases"
+    assert_contains "$out" "calibrate=c1 c2" "with its cases"
     assert_contains "$out" "repeat=3" "and the repeats"
+    out=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" --calibrate 2>&1)
+    assert_contains "$out" "command=calibrate" "without names: the cheapest finished case of every tag"
     out=$("$ENGINE" "$W" --repeat 2 -l 2>&1 </dev/null)
     assert_contains "$out" "--repeat only applies to --calibrate" "repeat alone is refused"
-    out=$("$ENGINE" "$W" --calibrate --load --repeat 0 2>&1 </dev/null)
+    out=$("$ENGINE" "$W" --calibrate c1 --repeat 0 2>&1 </dev/null)
     assert_contains "$out" "must be an integer from 1 to 9" "a bad count"
-    out=$("$ENGINE" "$W" --calibrate --load -x 2>&1 </dev/null)
+    out=$("$ENGINE" "$W" --calibrate c1 -x 2>&1 </dev/null)
     assert_contains "$out" "Cannot combine" "one command per run"
+    out=$("$ENGINE" "$W" --load c1 2>&1 </dev/null)
+    assert_contains "$out" "Unknown option: --load" "there is no --load any more"
     out=$("$ENGINE" -h 2>&1)
-    assert_contains "$out" "--load C..." "help lists it"
-    assert_contains "$("$ENGINE" --completion)" "--load" "completion offers it"
+    assert_contains "$out" "-C, --calibrate [C...]" "help lists it"
+    assert_contains "$("$ENGINE" --completion)" "--calibrate" "completion offers it"
 }
 
 test_slow_calibrate_load_measures_the_slowdown() {
     lc_suite "6 7 8"
     eng -d -y
     assert_rc_out 0 "$RC" "a first run gives finished cases to name"
-    eng --calibrate --load alpha/c1 --repeat 2 -y
+    eng --calibrate alpha/c1 --repeat 2 -y
     assert_rc_out 0 "$RC" "load calibration"
-    assert_contains "$OUT" "Load calibration" "section"
+    assert_contains "$OUT" "Calibration" "section"
+    assert_contains "$OUT" "Node ranking" "the node speed comes out of the same runs"
     assert_contains "$OUT" "Slowdown under load: nodeA" "report of nodeA"
     assert_contains "$OUT" "Slowdown under load: nodeB" "report of nodeB"
     local f="$W/paramTimings/contention.csv"
@@ -213,16 +218,16 @@ test_slow_calibrate_load_measures_the_slowdown() {
 
 test_slow_calibrate_load_dry_run_and_refusals() {
     lc_suite "6 7 8"
-    eng --calibrate --load alpha/c1 -n
+    eng --calibrate alpha/c1 -n
     assert_rc_out 0 "$RC" "before any run: the case is named as the paramDict would name it"
     assert_contains "$OUT" "M=6 T=1" "with its values"
     eng -d -y
-    eng --calibrate --load alpha/c1 -n
+    eng --calibrate alpha/c1 -n
     assert_rc_out 0 "$RC" "dry run"
     assert_contains "$OUT" "Dry run; nothing was started" "message"
     assert_contains "$OUT" "b0x1 b0x2 b0x3" "levels of the benchmark (1, 2, 3 copies; nothing above the safe ranks)"
     assert_missing "$W/paramTimings/contention.csv" "nothing was measured"
-    eng --calibrate --load alpha/nosuch -n
+    eng --calibrate alpha/nosuch -n
     assert_rc 1 "$RC" "unknown case"
     assert_contains "$OUT" "was not found" "says so"
 }
@@ -231,7 +236,7 @@ test_slow_calibrate_load_dry_run_and_refusals() {
 
 test_slow_calibrate_case_before_any_run_and_with_several_cases() {
     lc_suite "6 8"
-    eng --calibrate --case c1 c2 --repeat 1 -y
+    eng --calibrate c1 c2 --repeat 1 -y
     assert_rc_out 0 "$RC" "node speed from two named cases, before any run"
     assert_contains "$OUT" "Benchmark 1" "first benchmark"
     assert_contains "$OUT" "Benchmark 2" "second benchmark"
@@ -245,15 +250,15 @@ test_slow_calibrate_case_before_any_run_and_with_several_cases() {
 
 test_slow_calibrate_node_measures_a_new_node_against_a_stored_one() {
     lc_suite "6 8"
-    eng --calibrate --case c1 --repeat 1 -y
+    eng --calibrate c1 --repeat 1 -y
     assert_rc_out 0 "$RC" "full calibration"
     local f="$W/paramTimings/nodeSpeed.csv" a0 b0 a1 b1
     a0=$(awk -F, '$1 == "nodeA" { print $2 }' "$f"); b0=$(awk -F, '$1 == "nodeB" { print $2 }' "$f")
     # make the stored numbers recognisable, then measure nodeB only: nodeA is the reference
     sed -i 's/^nodeA,[0-9.]*,/nodeA,2.0000,/; s/^nodeB,[0-9.]*,/nodeB,9.9000,/' "$f"
-    eng --calibrate --case c1 --node nodeB --repeat 1 -y
+    eng --calibrate c1 --node nodeB --repeat 1 -y
     assert_rc_out 0 "$RC" "calibration of one node"
-    assert_contains "$OUT" "reference: nodeA" "the other node is the yardstick"
+    assert_contains "$OUT" "yardstick: nodeA" "the other node is the yardstick"
     a1=$(awk -F, '$1 == "nodeA" { print $2 }' "$f"); b1=$(awk -F, '$1 == "nodeB" { print $2 }' "$f")
     assert_eq "2.0000" "$a1" "nodeA keeps its stored speed"
     near "$b1" "$(awk -v a=2.0 -v r="$b0" -v s="$a0" 'BEGIN { printf "%.4f", a * r / s }')" 0.2 "nodeB is measured against nodeA's stored speed (got $b1)"
@@ -261,10 +266,10 @@ test_slow_calibrate_node_measures_a_new_node_against_a_stored_one() {
 
 test_calibrate_node_needs_a_ranking_to_compare_with() {
     lc_suite "6 8"
-    eng --calibrate --case c1 --node nodeB -n
+    eng --calibrate c1 --node nodeB -n
     assert_rc_out 1 "$RC" "no stored speed for nodeA"
     assert_contains "$OUT" "No ranking to compare" "says so"
-    eng --calibrate --case c1 --node nodeZ -n
+    eng --calibrate c1 --node nodeZ -n
     assert_rc 1 "$RC" "a node that is not in nodes.conf"
     assert_contains "$OUT" "Unknown node 'nodeZ'" "named"
     assert_contains "$OUT" "nodeA nodeB" "with the nodes that exist"
@@ -273,13 +278,13 @@ test_calibrate_node_needs_a_ranking_to_compare_with() {
 test_slow_calibrate_load_for_one_node_keeps_the_others() {
     lc_suite "6 7 8"
     eng -d -y
-    eng --calibrate --load alpha/c1 --repeat 1 -y
+    eng --calibrate alpha/c1 --repeat 1 -y
     assert_rc_out 0 "$RC" "all nodes"
     local f="$W/paramTimings/contention.csv"
     sed -i 's/^\([0-9]*\),nodeA,/\1,nodeA,/' "$f"
     local before
     before=$(grep -c ',nodeA,' "$f")
-    eng --calibrate --load alpha/c1 --node nodeB --repeat 1 -y
+    eng --calibrate alpha/c1 --node nodeB --repeat 1 -y
     assert_rc_out 0 "$RC" "one node"
     assert_eq "$before" "$(grep -c ',nodeA,' "$f")" "nodeA's rows are kept"
     assert_contains "$(grep ',nodeB,' "$f")" "alpha/c1" "nodeB has rows"
@@ -358,7 +363,7 @@ test_slow_calibrate_default_stores_in_the_default_model() {
     lc_suite "6 8"
     local m=$T_ROOT/model
     export PARAMETRIC_MODEL_DIR="$m"
-    eng --calibrate --case c1 c2 --repeat 1 --default -y
+    eng --calibrate c1 c2 --repeat 1 --default -y
     assert_rc_out 0 "$RC" "speed calibration into the default model"
     assert_contains "$OUT" "Saved in the default model of this PC" "says where"
     assert_eq "1" "$(grep -c '^nodeA,[0-9.]*,' "$m/nodeSpeed.csv")" "nodeA has one row in the default model (the fastest node is 1.0; here the two are equal)"
@@ -367,7 +372,7 @@ test_slow_calibrate_default_stores_in_the_default_model() {
     assert_contains "$(history_top)" "the default model" "the history says where it went"
     # another run for one node replaces its row and keeps the other
     sed -i 's/^nodeA,[0-9.]*,/nodeA,7.7000,/; s/^nodeB,[0-9.]*,/nodeB,5.5000,/' "$m/nodeSpeed.csv"
-    eng --calibrate --case c1 --node nodeB --repeat 1 --default -y
+    eng --calibrate c1 --node nodeB --repeat 1 --default -y
     assert_rc_out 0 "$RC" "one node, again"
     assert_file_contains "$m/nodeSpeed.csv" "nodeA,7.7000," "the other node keeps its row"
     assert_eq "1" "$(grep -c '^nodeB,' "$m/nodeSpeed.csv")" "the row of the measured node is replaced, not added twice"
@@ -382,13 +387,13 @@ test_slow_calibrate_load_default_stores_in_the_default_model() {
     lc_suite "6 7 8"
     local m=$T_ROOT/model
     export PARAMETRIC_MODEL_DIR="$m"
-    eng --calibrate --load alpha/c1 --repeat 1 --default -y
+    eng --calibrate alpha/c1 --repeat 1 --default -y
     assert_rc_out 0 "$RC" "load calibration into the default model"
     assert_file_contains "$m/contention.csv" "nodeA,alpha/c1" "curve rows in the default model"
     assert_missing "$W/paramTimings/contention.csv" "none in the study"
     local before
     before=$(grep -c ',nodeA,' "$m/contention.csv")
-    eng --calibrate --load alpha/c1 --node nodeB --repeat 1 --default -y
+    eng --calibrate alpha/c1 --node nodeB --repeat 1 --default -y
     assert_eq "$before" "$(grep -c ',nodeA,' "$m/contention.csv")" "nodeA's rows are kept when only nodeB is measured"
     assert_eq "1" "$(head -1 "$m/contention.csv" | grep -c ',host$')" "the file has the host column"
     eng --show-timings
@@ -399,7 +404,7 @@ test_slow_calibrate_load_default_stores_in_the_default_model() {
 test_the_default_model_must_be_writable() {
     lc_suite "6 8"
     export PARAMETRIC_MODEL_DIR="/proc/nonexistent/model"
-    eng --calibrate --case c1 --repeat 1 --default -y
+    eng --calibrate c1 --repeat 1 --default -y
     unset PARAMETRIC_MODEL_DIR
     assert_rc 1 "$RC" "refused"
     assert_contains "$OUT" "The default model cannot be written" "says so"
@@ -523,11 +528,11 @@ test_calibrate_names_cases_across_tags_like_the_plan() {
     sed -i 's/^tagCases .*/tagCases (alpha beta);/' "$W/system/paramDict"
     printf 'all\nall\n' > "$W/system/tagNodes.conf"
     sed -i "s/^M (.*/M (11 12);/; s/^T (.*/T (1);/" "$W/tags/beta/system/paramDict"
-    eng --calibrate --case c4 -n
+    eng --calibrate c4 -n
     assert_rc_out 0 "$RC" "a case of the second tag, before any run"
     assert_contains "$OUT" "beta/c4" "named as the plan names it"
     assert_contains "$OUT" "M=11 T=1" "with its values"
-    eng --calibrate --case beta/c2 -n
+    eng --calibrate beta/c2 -n
     assert_rc 1 "$RC" "beta has c4 and c5 only"
 }
 
@@ -545,4 +550,81 @@ test_show_timings_lists_the_ranking_without_any_history() {
     assert_match "$OUT" "nodeA +0.6000 +default model +engine" "the default model ranks nodeA anyway"
     assert_contains "$OUT" "Slowdown under load" "and its curve is listed"
     assert_match "$OUT" "nodeB +1.0000 +default" "a node the model does not know stays at 1.0"
+}
+
+# --------------------------------------------------------------- no history: the model of the nodes decides
+
+test_plan_uses_the_neutral_time_scale_when_no_case_has_an_estimate() {
+    local f=$T_ROOT/p.in
+    printf 'CFG\torder\tmodel\nCFG\tneutral\t200\nN\tfast\t1\t1.0\t1\t0\t0\t8\nN\tslow\t1\t0.5\t1\t0\t1\t8\n' > "$f"
+    printf 'C\t1\t1\t0\t0\t*\t-\t0\t0\nC\t2\t1\t0\t0\t*\t-\t0\t0\nC\t3\t1\t0\t0\t*\t-\t0\t0\n' >> "$f"
+    awk -f "$CORE/contention.awk" -f "$CORE/plan.awk" "$f" > "$f.out"
+    # 200 s on the fast node, 400 s on the slow one: two cases on the fast node (200 + 200 = 400 s) and one on the slow node
+    near "$(awk -F'\t' '$1 == "T" { print $2 }' "$f.out")" 400 0.02 "the plan ends after 400 s with the scale of 200 s"
+    assert_eq "fast" "$(awk -F'\t' '$1 == "A" && $2 == 1 { print $3 }' "$f.out")" "the first case goes to the fast node"
+    assert_eq "2" "$(awk -F'\t' '$1 == "A" && $3 == "fast" { n++ } END { print n + 0 }' "$f.out")" "two of the three cases are on the fast node"
+}
+
+test_the_prior_time_scale_comes_from_the_stored_calibration() {
+    new_suite ok
+    local m=$T_ROOT/model me
+    me=$(hostname -s | tr 'A-Z' 'a-z')
+    mkdir -p "$m"
+    # wall x speed: 100 x 1.0, 200 x 0.5, 300 x 0.3 -> 100, 100, 90 (a node of another host is ignored)
+    printf 'node,speed,host,wall,benchmark\nnodeA,1.0,,100,x\nnodeB,0.5,,200,x\nnodeC,0.3,,300,x\nnodeD,1.0,elsewhere,5000,x\n' > "$m/nodeSpeed.csv"
+    local out
+    out=$(CASE_DIR="$W" PARAMETRIC_CORE_DIR="$CORE" PARAMETRIC_MODEL_DIR="$m" bash -c "parametric_node_label() { echo me@$me; }; source '$CORE/timings.sh'; timings_prior_ref")
+    assert_eq "100" "$out" "the median of wall x speed (100, 100, 90)"
+    out=$(CASE_DIR="$W" PARAMETRIC_CORE_DIR="$CORE" PARAMETRIC_MODEL_DIR="$T_ROOT/none" bash -c "parametric_node_label() { echo me@$me; }; source '$CORE/timings.sh'; timings_prior_ref")
+    assert_eq "" "$out" "nothing stored: no prior"
+}
+
+test_slow_without_history_the_model_places_the_cases() {
+    lc_suite "6 7 8 9 10 11"
+    sed -i 's/^scheduling .*/scheduling auto;/' "$W/system/paramDict"
+    local m=$T_ROOT/model
+    mkdir -p "$m"
+    printf 'node,speed,host,wall,benchmark\nnodeA,1.0000,,10,x\nnodeB,0.2500,,40,x\n' > "$m/nodeSpeed.csv"
+    export PARAMETRIC_MODEL_DIR="$m"
+    eng -P
+    assert_rc_out 0 "$RC" "plan from the model alone"
+    assert_contains "$OUT" "by the model of the nodes" "says what decides"
+    assert_contains "$OUT" "no timing history yet" "and that the durations are unknown"
+    assert_not_contains "$OUT" "first come, first served" "it is not first come, first served"
+    eng -d -y
+    assert_rc_out 0 "$RC" "the run"
+    assert_contains "$OUT" "queue order; the model of the nodes decides" "the run says the same"
+    local first
+    first=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | grep -m1 'Launching' )
+    assert_contains "$first" "on nodeA" "the first case goes to the fast node"
+    local onA onB
+    onA=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | grep -c 'Launching .* on nodeA')
+    onB=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | grep -c 'Launching .* on nodeB')
+    awk -v a="$onA" -v b="$onB" 'BEGIN { exit !(a > b) }'
+    assert_rc 0 $? "the fast node got more cases than the slow one ($onA against $onB)"
+    assert_eq "6" "$(count_archives "$W" alpha)" "every case ran"
+    unset PARAMETRIC_MODEL_DIR
+}
+
+test_slow_without_history_and_without_a_model_it_stays_first_come() {
+    lc_suite "6 7 8"
+    sed -i 's/^scheduling .*/scheduling auto;/' "$W/system/paramDict"
+    export PARAMETRIC_MODEL_DIR="$T_ROOT/none"
+    eng -P
+    unset PARAMETRIC_MODEL_DIR
+    assert_rc_out 0 "$RC" "plan"
+    assert_contains "$OUT" "first come, first served" "no model, no history"
+    assert_contains "$OUT" "--calibrate" "and the way out is named"
+}
+
+test_scheduling_fifo_ignores_the_model() {
+    lc_suite "6 7 8"
+    local m=$T_ROOT/model
+    mkdir -p "$m"
+    printf 'node,speed,host,wall,benchmark\nnodeA,1.0000,,10,x\nnodeB,0.2500,,40,x\n' > "$m/nodeSpeed.csv"
+    export PARAMETRIC_MODEL_DIR="$m"
+    eng -P --schedule fifo
+    unset PARAMETRIC_MODEL_DIR
+    assert_rc_out 0 "$RC" "plan with fifo"
+    assert_contains "$OUT" "first come, first served" "fifo is first come, first served"
 }

@@ -626,18 +626,13 @@ test_cli_new_options_parse() {
     assert_contains "$out" "schedule=fifo" "--schedule fifo"
     out=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" --schedule=longestFirst -d 2>&1 </dev/null)
     assert_contains "$out" "schedule=longestFirst" "--schedule=value form"
-    out=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" -C --case alpha/c1 c2 --node n1 n2 --repeat 4 2>&1 </dev/null)
+    out=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" -C alpha/c1 c2 --node n1 n2 --repeat 4 2>&1 </dev/null)
     assert_contains "$out" "command=calibrate" "-C is --calibrate"
-    assert_contains "$out" "calibrate=10" "--case: node speed"
-    assert_contains "$out" "case=alpha/c1 c2" "with its cases"
+    assert_contains "$out" "calibrate=alpha/c1 c2" "-C takes the benchmark cases"
     assert_contains "$out" "nodes=n1 n2" "--node takes node names"
     assert_contains "$out" "repeat=4" "--repeat"
-    out=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" --calibrate --load c1 c2 --repeats 3 2>&1 </dev/null)
-    assert_contains "$out" "calibrate=01" "--load: slowdown under load"
-    assert_contains "$out" "load=c1 c2" "with its cases"
+    out=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" --calibrate --repeats 3 -n 2>&1 </dev/null)
     assert_contains "$out" "repeat=3" "--repeats is accepted too"
-    out=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" --calibrate --case a --load b 2>&1 </dev/null)
-    assert_contains "$out" "calibrate=11" "both measurements in one command"
     out=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" --case c3 2>&1 </dev/null)
     assert_contains "$out" "command=case" "--case alone still shows a case"
     out=$(PARAMETRIC_PARSE_ONLY=1 "$ENGINE" "$W" -P 2>&1 </dev/null)
@@ -652,12 +647,9 @@ test_cli_new_option_mistakes() {
     o=$("$ENGINE" "$W" --schedule sideways 2>&1 </dev/null); assert_contains "$o" "--schedule must be" "bad --schedule word"
     o=$("$ENGINE" "$W" --schedule 2>&1 </dev/null);          assert_contains "$o" "requires a value" "--schedule without a word"
     o=$("$ENGINE" "$W" -x --schedule fifo 2>&1 </dev/null);  assert_contains "$o" "--schedule only applies" "--schedule with -x"
-    o=$("$ENGINE" "$W" -m --load a 2>&1 </dev/null);          assert_contains "$o" "--load only applies to --calibrate" "--load with -m"
     o=$("$ENGINE" "$W" -m --node n1 2>&1 </dev/null);         assert_contains "$o" "--node only applies to --calibrate" "--node with -m"
     o=$("$ENGINE" "$W" -m --repeat 2 2>&1 </dev/null);        assert_contains "$o" "--repeat only applies to --calibrate" "--repeat with -m"
-    o=$("$ENGINE" "$W" -C 2>&1 </dev/null);                   assert_contains "$o" "--calibrate needs --case" "--calibrate alone says what it needs"
-    o=$("$ENGINE" "$W" -C --case a --repeat 0 2>&1 </dev/null); assert_contains "$o" "must be an integer from 1 to 9" "a bad repeat count"
-    o=$("$ENGINE" "$W" --case a b 2>&1 </dev/null);           assert_contains "$o" "requires exactly one case name" "several names without --calibrate"
+    o=$("$ENGINE" "$W" -C a --repeat 0 2>&1 </dev/null); assert_contains "$o" "must be an integer from 1 to 9" "a bad repeat count"
     o=$("$ENGINE" "$W" -P -C 2>&1 </dev/null);               assert_contains "$o" "Cannot combine" "two commands"
     o=$("$ENGINE" "$W" -d -P 2>&1 </dev/null);               assert_contains "$o" "only applies to a run" "a run mode with --plan"
     o=$("$ENGINE" "$W" -P -S 3 2>&1 </dev/null);             assert_contains "$o" "--start only applies" "a modifier of another command"
@@ -666,7 +658,7 @@ test_cli_new_option_mistakes() {
 test_cli_help_documents_scheduling() {
     local help opt
     help=$("$ENGINE" -h 2>&1)
-    for opt in --plan --calibrate --load --node --repeat --schedule --show-timings --forget-timings nodeSpeed.conf "-P," "-C,"; do
+    for opt in --plan --calibrate --node --repeat --schedule --show-timings --forget-timings nodeSpeed.conf "-P," "-C,"; do
         assert_contains "$help" -- "$opt" "help mentions $opt"
     done
 }
@@ -674,7 +666,7 @@ test_cli_help_documents_scheduling() {
 test_cli_completion_knows_the_new_options() {
     local c
     c=$("$ENGINE" --completion)
-    for o in --plan --calibrate --load --node --repeat --schedule --show-timings --forget-timings longestFirst; do
+    for o in --plan --calibrate --node --repeat --schedule --show-timings --forget-timings longestFirst; do
         assert_contains "$c" -- "$o" "completion offers $o"
     done
 }
@@ -1118,7 +1110,7 @@ test_slow_failed_case_is_not_learned_from() {
 
 test_calibrate_needs_distributed() {
     new_suite empty
-    eng -C --case
+    eng -C
     assert_rc_out 1 "$RC" "one machine: nothing to compare"
     assert_contains "$OUT" "runs on one machine" "clear message"
 }
@@ -1126,7 +1118,7 @@ test_calibrate_needs_distributed() {
 test_calibrate_dry_run_changes_nothing() {
     sched_suite "3"
     hist_add "$W" alpha nodeA 1 "M=3;T=1:10"
-    eng -C --case -n
+    eng -C -n
     assert_rc_out 0 "$RC" "dry run"
     assert_contains "$OUT" "Benchmark 1" "the benchmark is named (the cheapest finished case of the tag)"
     assert_contains "$OUT" "M=3 T=1" "with its values"
@@ -1136,7 +1128,7 @@ test_calibrate_dry_run_changes_nothing() {
 
 test_calibrate_unknown_case_is_refused() {
     sched_suite "3"
-    eng -C --case alpha/c77
+    eng -C alpha/c77
     assert_rc_out 1 "$RC" "a case that does not exist"
     assert_contains "$OUT" "was not found in the tags" "message"
 }
@@ -1144,7 +1136,7 @@ test_calibrate_unknown_case_is_refused() {
 test_slow_calibrate_ranks_the_nodes() {
     sched_suite "3" 4
     hist_add "$W" alpha nodeA 1 "M=3;T=1:10"
-    eng -C --case
+    eng -C
     assert_rc_out 0 "$RC" "calibration runs"
     assert_contains "$OUT" "Node ranking" "prints the ranking"
     assert_file_contains "$W/paramTimings/nodeSpeed.csv" "nodeA,1.0000" "the fastest node is 1.0"
@@ -1156,7 +1148,8 @@ test_slow_calibrate_ranks_the_nodes() {
     assert_missing "$W/paramTimings/calibration.run" "the temporary copies are removed"
     assert_missing "$W/parametricStudy" "no result of the study was touched"
     assert_missing "$W/tags/alpha/parametricStudy" "nor in the tag"
-    assert_contains "$(history_top)" "Node calibration" "recorded in the history"
+    assert_contains "$(history_text)" "Node calibration" "the ranking is recorded in the history"
+    assert_contains "$(history_text)" "Load calibration" "and so are the curves"
     eng --show-timings
     assert_match "$OUT" "nodeA +1.0000 +calibration" "the ranking is used from now on"
     printf 'nodeB 2.5\n' > "$W/system/nodeSpeed.conf"
@@ -1168,7 +1161,7 @@ test_slow_calibrate_uses_a_named_case() {
     sched_suite "3 2" 4
     mkdir -p "$W/tags/alpha/paramDatabase"
     printf 'caseName,M,T\nc7,2,1\n' > "$W/tags/alpha/paramDatabase/caseMatrix.csv"
-    eng -C --case alpha/c7
+    eng -C alpha/c7
     assert_rc_out 0 "$RC" "calibration with a named case"
     assert_contains "$OUT" "alpha/c7" "the benchmark is the case you named"
     assert_contains "$OUT" "M=2 T=1" "with the values of c7"
@@ -1180,10 +1173,10 @@ test_calibrate_case_from_the_merged_matrix() {
     sched_suite "3 2"
     mkdir -p "$W/paramDatabase"
     printf 'caseName,tag,M,T\nc7,alpha,2,1\nc8,beta,3,1\n' > "$W/paramDatabase/caseMatrix.csv"
-    eng -C -n --case alpha/c7
+    eng -C alpha/c7 -n
     assert_rc_out 0 "$RC" "found in the merged matrix"
     assert_contains "$OUT" "M=2 T=1" "with the values of c7"
-    eng -C -n --case c7
+    eng -C c7 -n
     assert_rc_out 0 "$RC" "a bare case name is found too"
 }
 
@@ -1191,11 +1184,11 @@ test_calibrate_case_that_the_paramdict_no_longer_makes() {
     sched_suite "3"
     mkdir -p "$W/tags/alpha/paramDatabase"
     printf 'caseName,M,T\nc7,2,1\n' > "$W/tags/alpha/paramDatabase/caseMatrix.csv"
-    eng -C --case alpha/c7
+    eng -C alpha/c7
     assert_rc_out 1 "$RC" "refused"
     assert_contains "$OUT" "are not produced by the current paramDict" "says why"
     hist_add "$W" alpha nodeA 1 "M=9;T=1:10"
-    eng -C --case -n
+    eng -C -n
     assert_rc_out 0 "$RC" "a stale cheapest case falls back to the first case"
     assert_contains "$OUT" "is not in the current parameter lists" "with a warning"
     assert_contains "$OUT" "M=3 T=1" "and the first case of the tag is used"
@@ -1205,7 +1198,7 @@ test_slow_calibrate_reports_a_node_that_fails() {
     sched_suite "3" 1
     hist_add "$W" alpha nodeA 1 "M=3;T=1:10"
     export FAKE_SSH_DOWN="nodeB"
-    eng -C --case
+    eng -C
     local rc=$RC
     unset FAKE_SSH_DOWN
     assert_contains "$OUT" "Node nodeB failed" "the failed node is named"

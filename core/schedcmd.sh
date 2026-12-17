@@ -106,7 +106,9 @@ sched_plan_command() {
     if [ "$SCHED_MODE_CFG" == "fifo" ]; then
         ui_kv "Scheduling" "first come, first served (scheduling fifo)"
     elif [ "$SCHED_MODE" == "fifo" ]; then
-        ui_kv "Scheduling" "first come, first served (no timing history for these cases yet)"
+        ui_kv "Scheduling" "first come, first served (no timing history for these cases yet and no model of the nodes: --calibrate)"
+    elif [ "$SCHED_MODE" == "model" ]; then
+        ui_kv "Scheduling" "by the model of the nodes (speeds and slowdown under load); no timing history yet, so every case is assumed to take about $(sched_fmt "$SCHED_NEUTRAL_REF") on a node of speed 1.0"
     else
         ui_kv "Scheduling" "$SCHED_MODE estimated case first; $SCHED_KNOWN of $n estimated"
     fi

@@ -21,7 +21,7 @@
 # private run of the engine on the node, in a private copy of the study, so the results of
 # the study are never touched.
 #
-# Set by the option parser: CAL_DO_CASE CAL_DO_LOAD CAL_CASES CAL_LOADS CAL_NODES CAL_REPEAT CAL_DEFAULT
+# Set by the option parser: CAL_CASES CAL_NODES CAL_REPEAT CAL_DEFAULT
 # --------------------------------------------------
 
 # every node of nodes.conf, and the nodes that take part
@@ -155,7 +155,7 @@ calibrate_resolve_benchmarks() {
     fi
     if [ ${#CL_TAG[@]} -eq 0 ]; then
         ui_error "No benchmark case could be determined"
-        ui_info "Name cases:  allParametric --calibrate --case h0R21v5 h0R21v14"
+        ui_info "Name cases (as  allParametric -P  shows them):  allParametric --calibrate h0R21v5 h0R21v14"
         return 1
     fi
     return 0
@@ -264,7 +264,6 @@ calibrate_run_workers() {
 # --------------------------------------------------
 
 sched_calibrate_command() {
-    local rc=0
     sched_command_setup "--calibrate" || return 1
     if ! distributed_enabled; then
         ui_error "--calibrate compares nodes, but this study runs on one machine"
@@ -277,15 +276,7 @@ sched_calibrate_command() {
         ui_warn "Some nodes did not pass the check (see above); a node that cannot run its benchmark is reported as failed"
     fi
     sched_load_config
-
-    if [ "${CAL_DO_CASE:-0}" -eq 1 ]; then
-        calibrate_speed_run || rc=$?
-        [ "$rc" -eq 0 ] || return "$rc"
-    fi
-    if [ "${CAL_DO_LOAD:-0}" -eq 1 ]; then
-        calibrate_load_run || rc=$?
-    fi
-    return "$rc"
+    calibrate_run
 }
 
 # levels of the speed calibration: one copy of every benchmark that fits the cores of the node
@@ -298,96 +289,111 @@ calibrate_alone_levels() {
     done
 }
 
-calibrate_speed_run() {
-    local repeats=${CAL_REPEAT:-2} calDir i b node ref="" refRaw="" total_runs=0 tagList="" tg
-    local -a runNames=() runTrans=() runLines=()
+calibrate_run() {
+    local repeats=${CAL_REPEAT:-2} calDir i b node ref="" refRaw="" total_runs=0 tagList="" tg rc id plan total copies nl desc safe cores
+    local -a selNames=() selTrans=() selLines=()
 
     calibrate_resolve_benchmarks "${CAL_CASES[@]}" || return 1
 
-    # a node list: the others keep the ranking they have; the new nodes are measured against a reference node
+    # The nodes asked for (all of nodes.conf by default) run the whole ladder.  With --node the
+    # others keep what they have: the fastest node with a stored speed runs the case alone as the
+    # yardstick, so that the new node's speed is relative to the ranking that exists.
+    selNames=("${CN_NAME[@]}"); selTrans=("${CN_TRANS[@]}"); selLines=("${CN_LINE[@]}")
     if [ ${#CAL_NODES[@]} -gt 0 ] && [ ${#CN_NAME[@]} -lt ${#AN_NAME[@]} ]; then
         local bestRaw="" cand raw
         for ((i=0;i<${#AN_NAME[@]};i++)); do
             cand=${AN_NAME[$i]}
-            case " ${CN_NAME[*]} " in *" $cand "*) continue ;; esac
+            case " ${selNames[*]} " in *" $cand "*) continue ;; esac
             raw=$(timings_calibrated_speed_of "$cand")
             [ -n "$raw" ] || continue
             if [ -z "$bestRaw" ] || awk -v a="$raw" -v b="$bestRaw" 'BEGIN { exit !(a > b) }'; then bestRaw=$raw; ref=$cand; refRaw=$raw; fi
         done
         if [ -z "$ref" ]; then
             ui_error "No ranking to compare the new node(s) with: none of the other nodes has a stored speed"
-            ui_info "Run  allParametric --calibrate --case <cases>  without --node once (all nodes), or add the default model"
+            ui_info "Calibrate all nodes once (without --node), or store their speeds in the default model (--default)"
             return 1
         fi
-    fi
-
-    runNames=("${CN_NAME[@]}"); runTrans=("${CN_TRANS[@]}"); runLines=("${CN_LINE[@]}")
-    local refAdded=0
-    if [ -n "$ref" ]; then
         for ((i=0;i<${#AN_NAME[@]};i++)); do
-            if [ "${AN_NAME[$i]}" == "$ref" ]; then
-                runNames+=("$ref"); runTrans+=("${AN_TRANS[$i]}"); runLines+=("${AN_LINE[$i]}"); refAdded=1
-            fi
+            if [ "${AN_NAME[$i]}" == "$ref" ]; then CN_NAME+=("$ref"); CN_TRANS+=("${AN_TRANS[$i]}"); CN_LINE+=("${AN_LINE[$i]}"); fi
         done
     fi
-    # the run set replaces CN_* for the helpers (restored at the end)
-    local -a keepName=("${CN_NAME[@]}") keepTrans=("${CN_TRANS[@]}") keepLine=("${CN_LINE[@]}")
-    CN_NAME=("${runNames[@]}"); CN_TRANS=("${runTrans[@]}"); CN_LINE=("${runLines[@]}")
 
-    ui_section "Speed calibration"
+    ui_section "Calibration"
     for ((b=0;b<${#CL_TAG[@]};b++)); do
         ui_kv "Benchmark $((b + 1))" "${CL_NAME[$b]}  ($(suite_case_parameters "${CL_TAG[$b]}" "${CL_VALUES[$b]}"), ${CL_RANKS[$b]} ranks)"
     done
-    ui_kv "Nodes" "${keepName[*]}${ref:+  (reference: $ref, its stored speed $refRaw)}"
-    ui_kv "Runs" "$repeats per benchmark and node, all nodes at the same time; no limit on the run time"
+    ui_kv "Repeats" "$repeats per level (every second time in reverse order)"
+    ui_kv "Nodes" "${selNames[*]}${ref:+  (yardstick: $ref, stored speed $refRaw, alone only)}"
+    ui_kv "Levels" "the case alone, then 2, 3 ... copies at the same time, up to the safe rank budget of the node (never more), and a mix"
+    ui_kv "Result" "node speed (from the alone runs) and slowdown under load (from the rest)"
+    ui_kv "Order" "all nodes at the same time; no limit on the run time; a level waits (at most ${CALLOAD_WAIT:-900}s) for free CPUs"
 
     calDir="$(timings_dir)/calibration.run"
-    mkdir -p "$(timings_dir)" || { CN_NAME=("${keepName[@]}"); CN_TRANS=("${keepTrans[@]}"); CN_LINE=("${keepLine[@]}"); return 1; }
-    rm -rf "$calDir" "$(timings_dir)/calibration.logs"
+    if ! mkdir -p "$(timings_dir)"; then CN_NAME=("${selNames[@]}"); CN_TRANS=("${selTrans[@]}"); CN_LINE=("${selLines[@]}"); return 1; fi
+    rm -rf "$calDir" "$(timings_dir)/calibration.logs" "$(timings_dir)/calibration.load.run"
     mkdir -p "$calDir/seq" || return 1
+
+    printf '\n  %-14s %-6s %-6s %s\n' "Node" "Cores" "Safe" "Levels (copies of each benchmark)"
     for ((i=0;i<${#CN_NAME[@]};i++)); do
         node=${CN_NAME[$i]}
-        calibrate_alone_levels "$node" "${DIST_NODE_CORES[$node]:-1000}" "$calDir/seq/$node.levels"
+        safe=${DIST_NODE_SAFE_RANKS[$node]:-1}; cores=${DIST_NODE_CORES[$node]:-1}
+        if [ "$node" == "$ref" ]; then
+            calibrate_alone_levels "$node" "$cores" "$calDir/seq/$node.levels"
+        else
+            loadcal_levels "$node" "$safe" "$cores" "$calDir/seq/$node.levels"
+        fi
+        nl=$(wc -l < "$calDir/seq/$node.levels")
+        total_runs=$((total_runs + nl * repeats))
+        desc=""
+        while IFS=$'\t' read -r id plan total copies; do desc+="${desc:+ }$id"; done < "$calDir/seq/$node.levels"
+        [ "$nl" -eq 0 ] && desc="(no benchmark fits this node)"
+        printf '  %-14s %-6s %-6s %s\n' "$node$([ "$node" == "$ref" ] && echo ' (yardstick)')" "$cores" "$safe" "$(ui_fit "$desc" 70)"
         calibrate_make_seq "$calDir/seq/$node.levels" "$calDir/seq/$node.seq" "$repeats"
-        total_runs=$((total_runs + $(wc -l < "$calDir/seq/$node.seq")))
-        [ -s "$calDir/seq/$node.levels" ] || ui_warn "No benchmark fits the cores of node $node; it is not ranked"
     done
-    ui_kv "Engine runs" "$total_runs in total"
+    echo
+    ui_kv "Engine runs" "$total_runs in total (each starts its own containers and may compile first)"
 
+    local restore='CN_NAME=("${selNames[@]}"); CN_TRANS=("${selTrans[@]}"); CN_LINE=("${selLines[@]}")'
     if [ "${DRY_RUN:-0}" -eq 1 ]; then
         rm -rf "$calDir"
-        CN_NAME=("${keepName[@]}"); CN_TRANS=("${keepTrans[@]}"); CN_LINE=("${keepLine[@]}")
+        eval "$restore"
         ui_info "Dry run; nothing was started"
         return 0
     fi
-
-    suite_lock || { rm -rf "$calDir"; CN_NAME=("${keepName[@]}"); CN_TRANS=("${keepTrans[@]}"); CN_LINE=("${keepLine[@]}"); return 1; }
-    for tg in "${CL_TAG[@]}"; do case " $tagList " in *" $tg "*) ;; *) tagList+="${tagList:+ }$tg" ;; esac; done
-    if ! calibrate_prepare_private "$calDir" "$tagList"; then
-        rm -rf "$calDir"; suite_unlock
-        CN_NAME=("${keepName[@]}"); CN_TRANS=("${keepTrans[@]}"); CN_LINE=("${keepLine[@]}")
-        return 1
+    if [ "${CLEAN_YES:-0}" -ne 1 ] && [ -t 0 ]; then
+        local ans
+        read -r -p "  Start the calibration? [y/N] " ans
+        case "${ans,,}" in y|yes) ;; *) ui_info "Cancelled; nothing was started"; rm -rf "$calDir"; eval "$restore"; return 1 ;; esac
     fi
 
-    calibrate_run_workers "$calDir" "$total_runs" "Speed calibration"
-    local rc=$?
+    suite_lock || { rm -rf "$calDir"; eval "$restore"; return 1; }
+    for tg in "${CL_TAG[@]}"; do case " $tagList " in *" $tg "*) ;; *) tagList+="${tagList:+ }$tg" ;; esac; done
+    if ! calibrate_prepare_private "$calDir" "$tagList"; then
+        rm -rf "$calDir"; suite_unlock; eval "$restore"; return 1
+    fi
+
+    calibrate_run_workers "$calDir" "$total_runs" "Calibration"
+    rc=$?
     if [ "$rc" -ne 0 ]; then
-        ui_warn "Calibration interrupted; the ranking was not changed"
+        ui_warn "Calibration interrupted; nothing was changed"
         loadcal_keep_logs "$calDir"
         rm -rf "$calDir" 2>/dev/null
         suite_unlock
-        CN_NAME=("${keepName[@]}"); CN_TRANS=("${keepTrans[@]}"); CN_LINE=("${keepLine[@]}")
+        eval "$restore"
         return "$rc"
     fi
 
-    calibrate_speed_aggregate "$calDir" "$ref" "$refRaw"
-    rc=$?
+    # speed from the alone runs (the yardstick is not ranked again), curves of the nodes asked for
+    local rcs=0 rcl=0
+    calibrate_speed_aggregate "$calDir" "$ref" "$refRaw" || rcs=$?
+    loadcal_aggregate "$calDir" "${selNames[@]}" || rcl=$?
     loadcal_keep_logs "$calDir"
     rm -rf "$calDir" 2>/dev/null
     [ -d "$calDir" ] && ui_warn "Could not remove $calDir; delete it by hand"
     suite_unlock
-    CN_NAME=("${keepName[@]}"); CN_TRANS=("${keepTrans[@]}"); CN_LINE=("${keepLine[@]}")
-    return "$rc"
+    eval "$restore"
+    [ "$rcs" -eq 0 ] && [ "$rcl" -eq 0 ] && return 0
+    return 1
 }
 
 # results of the nodes -> nodeSpeed.csv and calibration.csv
@@ -537,83 +543,6 @@ calibrate_speed_aggregate() {
         ui_info "Future runs use this ranking; override a node in system/nodeSpeed.conf (name factor)"
     fi
     return 0
-}
-
-
-# --------------------------------------------------
-# --calibrate --load
-# --------------------------------------------------
-
-calibrate_load_run() {
-    local repeats=${CAL_REPEAT:-2} calDir i b node total_runs=0 tagList="" tg id plan total copies nl desc rc
-    local safe cores
-
-    calibrate_resolve_benchmarks "${CAL_LOADS[@]}" || return 1
-
-    ui_section "Load calibration"
-    for ((b=0;b<${#CL_TAG[@]};b++)); do
-        ui_kv "Benchmark $((b + 1))" "${CL_NAME[$b]}  ($(suite_case_parameters "${CL_TAG[$b]}" "${CL_VALUES[$b]}"), ${CL_RANKS[$b]} ranks)"
-    done
-    ui_kv "Repeats" "$repeats per level"
-    ui_kv "Nodes" "${CN_NAME[*]}"
-    ui_kv "Levels" "1, 2, 3 ... copies of a benchmark at the same time, up to the safe rank budget of the node (never more)"
-    ui_kv "Order" "all nodes at the same time; no limit on the run time; a level waits (at most ${CALLOAD_WAIT:-900}s) for free CPUs"
-
-    calDir="$(timings_dir)/calibration.load.run"
-    mkdir -p "$(timings_dir)" || return 1
-    rm -rf "$calDir"
-    mkdir -p "$calDir/seq" || return 1
-
-    printf '\n  %-14s %-6s %-6s %s\n' "Node" "Cores" "Safe" "Levels (copies of each benchmark)"
-    for ((i=0;i<${#CN_NAME[@]};i++)); do
-        node=${CN_NAME[$i]}
-        safe=${DIST_NODE_SAFE_RANKS[$node]:-1}; cores=${DIST_NODE_CORES[$node]:-1}
-        loadcal_levels "$node" "$safe" "$cores" "$calDir/seq/$node.levels"
-        nl=$(wc -l < "$calDir/seq/$node.levels")
-        total_runs=$((total_runs + nl * repeats))
-        desc=""
-        while IFS=$'\t' read -r id plan total copies; do desc+="${desc:+ }$id"; done < "$calDir/seq/$node.levels"
-        [ "$nl" -eq 0 ] && desc="(no benchmark fits this node)"
-        printf '  %-14s %-6s %-6s %s\n' "$node" "$cores" "$safe" "$(ui_fit "$desc" 70)"
-        calibrate_make_seq "$calDir/seq/$node.levels" "$calDir/seq/$node.seq" "$repeats"
-    done
-    echo
-    ui_kv "Engine runs" "$total_runs in total (each starts its own containers and may compile first)"
-
-    if [ "${DRY_RUN:-0}" -eq 1 ]; then
-        rm -rf "$calDir"
-        ui_info "Dry run; nothing was started"
-        return 0
-    fi
-    if [ "${CLEAN_YES:-0}" -ne 1 ] && [ -t 0 ]; then
-        local ans
-        read -r -p "  Start the load calibration? [y/N] " ans
-        case "${ans,,}" in y|yes) ;; *) ui_info "Cancelled; nothing was started"; rm -rf "$calDir"; return 1 ;; esac
-    fi
-
-    suite_lock || { rm -rf "$calDir"; return 1; }
-    for tg in "${CL_TAG[@]}"; do case " $tagList " in *" $tg "*) ;; *) tagList+="${tagList:+ }$tg" ;; esac; done
-    if ! calibrate_prepare_private "$calDir" "$tagList"; then
-        rm -rf "$calDir"; suite_unlock; return 1
-    fi
-
-    calibrate_run_workers "$calDir" "$total_runs" "Load calibration"
-    rc=$?
-    if [ "$rc" -ne 0 ]; then
-        ui_warn "Load calibration interrupted; the stored curves were not changed"
-        loadcal_keep_logs "$calDir"
-        rm -rf "$calDir" 2>/dev/null
-        suite_unlock
-        return "$rc"
-    fi
-
-    loadcal_aggregate "$calDir" "${CN_NAME[@]}"
-    rc=$?
-    loadcal_keep_logs "$calDir"
-    rm -rf "$calDir" 2>/dev/null
-    [ -d "$calDir" ] && ui_warn "Could not remove $calDir; delete it by hand"
-    suite_unlock
-    return $rc
 }
 
 
@@ -782,11 +711,12 @@ loadcal_aggregate() {
     local ranksList=""
     for ((b=0;b<${#CL_RANKS[@]};b++)); do ranksList+="${ranksList:+;}${CL_RANKS[$b]}"; done
 
-    awk -F'\t' -v OFS=, -v names="$nameList" -v rks="$ranksList" -v now="$(date +%s)" '
+    awk -F'\t' -v OFS=, -v names="$nameList" -v rks="$ranksList" -v now="$(date +%s)" -v only="${nodes[*]}" '
         function sortn(a, n,    i, j, t) { for (i = 2; i <= n; i++) { t = a[i]; for (j = i - 1; j >= 1 && a[j] > t; j--) a[j + 1] = a[j]; a[j + 1] = t } }
         function med(a, n,    t, i) { for (i = 1; i <= n; i++) t[i] = a[i]; sortn(t, n); return (n % 2) ? t[(n + 1) / 2] : (t[n / 2] + t[n / 2 + 1]) / 2 }
-        BEGIN { nb = split(names, bname, ";"); split(rks, brank, ";") }
-        $8 == "DONE" && $4 ~ /^[0-9]+$/ && $6 + 0 > 0 {
+        BEGIN { nb = split(names, bname, ";"); split(rks, brank, ";"); no2 = split(only, ow, " "); for (i = 1; i <= no2; i++) want[ow[i]] = 1 }
+        # only the nodes that were asked for (the yardstick node ran the case alone for the speed only)
+        $8 == "DONE" && $4 ~ /^[0-9]+$/ && $6 + 0 > 0 && ($1 in want) {
             nd = $1; id = $3; b = $4 + 1
             key = nd SUBSEP id SUBSEP b
             if (!(key in seen)) { seen[key] = 1; order[++no] = key; knode[key] = nd; kid[key] = id; kb[key] = b }

@@ -4,7 +4,8 @@
 # Portable awk (mawk and gawk).  Pure function of its input, no side effects.
 # Input records, tab separated:
 #
-#   CFG order <longest|shortest>     order of the ordinary cases
+#   CFG order <longest|shortest|model>   order of the ordinary cases (anything but shortest = longest first)
+#   CFG neutral <sec>                time scale of a case without an estimate when no case has one
 #   N <name> <safeRanks> <speed> <online 0|1> <memMB> <orderIndex> <cores>
 #   H <node> <curve>      slowdown of the node under load (contention.awk)
 #   R <node> <ranks> <remainingSec> <memKB> [smoke 0|1]   a case that is running now
@@ -37,6 +38,7 @@ BEGIN {
 
 $1 == "CFG" {
     if ($2 == "order") order = $3
+    else if ($2 == "neutral") neutralCfg = $3 + 0
     next
 }
 $1 == "N" {
@@ -214,7 +216,7 @@ END {
     # neutral estimate for cases without history: the mean of the known ones
     sum = 0; cnt = 0
     for (c = 1; c <= nc; c++) if (cKnown[c] && cRef[c] > 0) { sum += cRef[c]; cnt++ }
-    neutral = (cnt > 0) ? sum / cnt : 1
+    neutral = (cnt > 0) ? sum / cnt : ((neutralCfg > 0) ? neutralCfg : 1)
     for (c = 1; c <= nc; c++) cRefEff[c] = (cKnown[c] && cRef[c] > 0) ? cRef[c] : neutral
 
     # priority order: smoke cases first (input order), then by size

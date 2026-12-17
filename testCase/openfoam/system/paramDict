@@ -36,7 +36,7 @@ FoamFile
 //   -l  status          -R  rerun cases         -D  delete cases
 //   -x  clean           --renumber-tags         -n  dry run   -y  yes
 //   -k  check everything (parameters, nodes, disk) before a long run
-//   -P  plan: which case runs where and when      -C  calibrate (--case, --load): rank the nodes
+//   -P  plan: which case runs where and when      -C  calibrate: speed and load of the nodes
 //   --show-timings  what the scheduler has learned
 //
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
@@ -128,8 +128,8 @@ terminateWait       120;        // allParametric -X creates the file ABORT in th
                                 // case; the controlDict must make OpenFOAM write and stop when it
                                 // appears.  -X waits this many seconds for the solver to end.
 // Your own ranking of the nodes: system/nodeSpeed.conf (one line per node: name factor).
-// Measure them with  allParametric --calibrate --case <cases>  (the same case on every node);
-// the slowdown of a busy node:  allParametric --calibrate --load <cases>.  Add --default to keep the result for every study on this PC.
+// Measure the nodes with  allParametric --calibrate <cases>  (the case alone on every node = speed,
+// and 1, 2, 3 ... copies at once = slowdown of a busy node).  Add --default to keep the result for every study on this PC.
 
 // ==========================================================================
 // 6. DISTRIBUTED LOAD GUARD

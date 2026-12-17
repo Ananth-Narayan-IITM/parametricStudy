@@ -277,13 +277,38 @@ sched_resolve() {
     done
     SCHED_KNOWN=$known
     SCHED_NEUTRAL_REF=1
-    [ "$known" -gt 0 ] && SCHED_NEUTRAL_REF=$(awk -v s="$sum" -v k="$known" 'BEGIN { printf "%.3f", s / k }')
+    if [ "$known" -gt 0 ]; then
+        SCHED_NEUTRAL_REF=$(awk -v s="$sum" -v k="$known" 'BEGIN { printf "%.3f", s / k }')
+    else
+        # nobody has measured these cases: the time scale of the calibration benchmark
+        local prior
+        prior=$(timings_prior_ref)
+        SCHED_NEUTRAL_REF=${prior:-600}
+    fi
 
     case "$SCHED_MODE_CFG" in
         fifo) SCHED_MODE=fifo ;;
-        auto) if [ "$known" -gt 0 ]; then SCHED_MODE=longest; else SCHED_MODE=fifo; fi ;;
+        auto)
+            if [ "$known" -gt 0 ]; then SCHED_MODE=longest
+            elif sched_model_available; then SCHED_MODE=model
+            else SCHED_MODE=fifo; fi
+            ;;
         *)    SCHED_MODE=$SCHED_MODE_CFG ;;
     esac
+}
+
+# 0 when the nodes are known well enough to place cases without any timing history:
+# several nodes, and a speed (yours, calibrated or from the default model) or a slowdown
+# curve for at least one of them
+sched_model_available() {
+    local node n=0 informed=0
+    [ "${DIST_ENABLED:-0}" -eq 1 ] || return 1
+    for node in $(sched_nodes); do
+        n=$((n + 1))
+        case "${SCHED_SPEED_SRC[$node]:-default}" in default|history) ;; *) informed=1 ;; esac
+        [ -n "${SCHED_H[$node]:-}" ] && informed=1
+    done
+    [ "$n" -gt 1 ] && [ "$informed" -eq 1 ]
 }
 
 # --------------------------------------------------
@@ -315,7 +340,7 @@ sched_begin() {
     sched_resolve
 
     if [ "$SCHED_MODE" == "fifo" ]; then
-        ui_info "Scheduling: first come, first served (no timing history for these cases yet; this run is recorded for the next one)"
+        ui_info "Scheduling: first come, first served (no timing history for these cases yet and no model of the nodes: see --calibrate; this run is recorded for the next one)"
         return 0
     fi
 
@@ -329,8 +354,13 @@ sched_begin() {
     case "$SCHED_MODE" in
         longest)  ui_kv "Order" "longest estimated case first" ;;
         shortest) ui_kv "Order" "shortest estimated case first" ;;
+        model)    ui_kv "Order" "queue order; the model of the nodes decides where each case runs" ;;
     esac
-    ui_kv "Estimates" "$SCHED_KNOWN of ${#SUITE_Q_TAG[@]} cases (from earlier runs; the rest use the average)"
+    if [ "$SCHED_MODE" == "model" ]; then
+        ui_kv "Estimates" "none yet (no finished cases); every case is assumed to take about $(sched_fmt "$SCHED_NEUTRAL_REF") on a node of speed 1.0, corrected as cases finish"
+    else
+        ui_kv "Estimates" "$SCHED_KNOWN of ${#SUITE_Q_TAG[@]} cases (from earlier runs; the rest use the average)"
+    fi
     for node in $(sched_nodes); do
         parts+="${parts:+, }$node ${SCHED_SPEED[$node]:-1.0000} (${SCHED_SPEED_SRC[$node]:-default})"
     done
@@ -349,31 +379,34 @@ sched_begin() {
 # estimate (a loaded node, shared memory bandwidth or other users make cases there
 # slower than the calibration, which ran one case alone).
 sched_live_learn() {
-    local key=$1 state=$2 node est el
+    local key=$1 state=$2 node est el lo=0.8 hi=6
     [ "$state" == "DONE" ] || return 0
     node=${SCHED_RUN_NODE[$key]:-}; est=${SCHED_RUN_EST[$key]:-0}
     [ -n "$node" ] && [ "$est" -gt 0 ] || return 0
     el=$(( $(date +%s) - ${SCHED_RUN_T0[$key]:-0} ))
     [ "$el" -ge 20 ] || return 0
-    SCHED_LIVE_F[$node]=$(awk -v old="${SCHED_LIVE_F[$node]:-}" -v el="$el" -v est="$est" 'BEGIN {
+    # without estimates the time scale itself is a guess: one factor for all nodes, wide limits
+    if [ "$SCHED_MODE" == "model" ]; then node="*"; lo=0.05; hi=50; fi
+    SCHED_LIVE_F[$node]=$(awk -v old="${SCHED_LIVE_F[$node]:-}" -v el="$el" -v est="$est" -v lo="$lo" -v hi="$hi" 'BEGIN {
         r = el / est
         if (old == "") f = r; else f = 0.5 * old + 0.5 * r
-        if (f < 0.8) f = 0.8
-        if (f > 6) f = 6
+        if (f < lo) f = lo
+        if (f > hi) f = hi
         printf "%.3f", f }')
 }
 
 # The factor to apply to the estimates on a node right now: what finished cases of
 # this run showed, and at least what the cases that are running there already show.
 sched_live_factor() {
-    local node=$1 key now el est f
+    local node=$1 key now el est f any=0 hi=6
     now=$(date +%s)
+    if [ "$SCHED_MODE" == "model" ]; then any=1; node="*"; hi=50; fi
     f=${SCHED_LIVE_F[$node]:-1}
     for key in "${!SCHED_RUN_NODE[@]}"; do
-        [ "${SCHED_RUN_NODE[$key]}" == "$node" ] || continue
+        [ "$any" -eq 1 ] || [ "${SCHED_RUN_NODE[$key]}" == "$node" ] || continue
         est=${SCHED_RUN_EST[$key]:-0}; [ "$est" -gt 0 ] || continue
         el=$((now - ${SCHED_RUN_T0[$key]}))
-        f=$(awk -v f="$f" -v el="$el" -v est="$est" 'BEGIN { r = el / est; if (r > f) f = r; if (f > 6) f = 6; printf "%.3f", f }')
+        f=$(awk -v f="$f" -v el="$el" -v est="$est" -v hi="$hi" 'BEGIN { r = el / est; if (r > f) f = r; if (f > hi) f = hi; printf "%.3f", f }')
     done
     printf '%s' "$f"
 }
@@ -512,6 +545,7 @@ sched_write_plan_input() {
     now=$(date +%s)
     {
         printf 'CFG\torder\t%s\n' "$SCHED_MODE"
+        printf 'CFG\tneutral\t%s\n' "${SCHED_NEUTRAL_REF:-1}"
         for node in "${!SCHED_H[@]}"; do printf 'H\t%s\t%s\n' "$node" "${SCHED_H[$node]}"; done
         for node in $(sched_nodes); do
             if [ "${DIST_ENABLED:-0}" -eq 1 ]; then
@@ -888,6 +922,10 @@ sched_report() {
 # Lines for the history entry of a finished run (empty when scheduling was plain)
 sched_history_lines() {
     [ "$SCHED_ACTIVE" -eq 1 ] || return 0
-    printf 'Scheduling: %s first (%s of %s cases estimated)\n' "$SCHED_MODE" "${SCHED_KNOWN:-0}" "${#SUITE_Q_TAG[@]}"
+    if [ "$SCHED_MODE" == "model" ]; then
+        printf 'Scheduling: by the model of the nodes (no timing history for these cases)\n'
+    else
+        printf 'Scheduling: %s first (%s of %s cases estimated)\n' "$SCHED_MODE" "${SCHED_KNOWN:-0}" "${#SUITE_Q_TAG[@]}"
+    fi
     [ -n "${SCHED_RESULT_TEXT:-}" ] && printf '%s' "$SCHED_RESULT_TEXT"
 }

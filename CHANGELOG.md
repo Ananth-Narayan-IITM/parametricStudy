@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-18 — One calibration command, and the model schedules a study without history
+
+- **`allParametric --calibrate [cases] [--node N...] [--repeat N] [--default]`** replaces
+  `--calibrate --case` and `--calibrate --load`: one run per node gives both the node speed (from the
+  alone runs) and the slowdown under load (from the 2, 3 ... copies), always the full ladder, also with
+  `--node` (the fastest node with a stored speed runs the case alone as the yardstick).  The names are the
+  ones `-P` shows; no case has to be run first.  `--case C` is again only "show one case"; `--load` is gone.
+  The results of the calibration cases are not kept.
+- **A study without history is scheduled by the model of the nodes.**  With no estimates yet (fewer than 5
+  finished cases per tag) but speeds or curves for the nodes (yours, calibrated, or the default model of
+  this PC) the planner places the cases by the node speeds and slowdown curves, in queue order, with the smoke
+  test.  Every case is assumed to take as long as the calibration benchmark (`~` in the launch lines); one
+  global factor corrects that time scale while the first cases finish.  Without any model it is first come,
+  first served as before; `scheduling fifo` / `--schedule fifo` switch it off.
+
 ## 2026-12-17 — The default model belongs to the PC, not to the engine
 
 - **The engine ships without node data.**  `core/model/` holds only a README; `core/model/*.csv`

@@ -1,13 +1,13 @@
 # Default model of this PC
 
-The engine ships **without** data about nodes.  `allParametric --calibrate ... --default`
+The engine ships **without** data about nodes.  `allParametric --calibrate <cases> --default`
 stores what it measures here, in the two files below, for this PC only; every study run
 from this PC then starts from it (nothing has to be calibrated again for a new study).
 
 | File | Content | Written by |
 |---|---|---|
-| `nodeSpeed.csv` | speed of every node (1.0 = fastest); columns `node,speed,host,wall,benchmark` | `--calibrate --case ... --default` |
-| `contention.csv` | slowdown of every node under load | `--calibrate --load ... --default` |
+| `nodeSpeed.csv` | speed of every node (1.0 = fastest); columns `node,speed,host,wall,benchmark` | `--calibrate <cases> --default` (the alone runs) |
+| `contention.csv` | slowdown of every node under load | `--calibrate <cases> --default` (the copies) |
 
 * A node's row is **replaced** when the node is measured again and **added** when it is new;
   the rows of the other nodes are not touched (`--node N...` measures only some nodes).
