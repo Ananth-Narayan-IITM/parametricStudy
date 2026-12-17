@@ -598,7 +598,7 @@ timings_forget_default() {
         timings_drop_node_rows "$f1" 1 "$@"
         timings_drop_node_rows "$f2" 2 "$@"
     fi
-    history_log "Default model forgotten" "Folder: $d" "Nodes: $label"
+    timings_default_log "Default model forgotten" "Nodes: $label"
     ui_ok "Forgot the default model ($label)"
     return 0
 }
@@ -658,4 +658,24 @@ timings_prior_ref() {
             if (sp > 0 && w > 0) v[++n] = sp * w
         }
         END { if (n > 0) { sortn(v, n); printf "%.0f", (n % 2) ? v[(n + 1) / 2] : (v[n / 2] + v[n / 2 + 1]) / 2 } }' "$own" "$def"
+}
+
+# What was done to the default model (the study's history is for the study, not for this PC)
+timings_default_log() {
+    local title=$1 line
+    shift
+    timings_default_prepare >/dev/null 2>&1 || return 0
+    {
+        printf '%s  %s@%s  %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "${USER:-user}" "$(timings_my_host)" "$title"
+        for line in "$@"; do [ -n "$line" ] && printf '    %s\n' "$line"; done
+    } >> "$(timings_default_dir)/model.log" 2>/dev/null
+    return 0
+}
+
+# finished (DONE) cases of a tag in the history
+timings_done_count() {
+    local tag=$1 f
+    f=$(timings_obs_file)
+    [ -f "$f" ] || { printf '0'; return 0; }
+    awk -F, -v t="$tag" 'NR > 1 && $2 == t && $11 == "DONE" { n++ } END { print n + 0 }' "$f"
 }

@@ -11,6 +11,8 @@ from this PC then starts from it (nothing has to be calibrated again for a new s
 
 * A node's row is **replaced** when the node is measured again and **added** when it is new;
   the rows of the other nodes are not touched (`--node N...` measures only some nodes).
+* `model.log` records what was done to the default model (calibrations, forgetting); a calibration with
+  `--default` leaves nothing in the study.
 * The files are not part of the engine: git ignores them (`.gitignore`), `copyToNodes` neither
   copies nor deletes them, and the engine copy staged on the workers does not contain them.
 * A row with a `host` (the node named `local`, the master itself) applies only on that master.

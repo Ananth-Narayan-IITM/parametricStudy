@@ -587,9 +587,10 @@ The engine remembers how long every finished case took and uses that to decide
   calibrated, `--calibrate`; see below) the cases start in queue order and the model decides
   *where* each one runs: the faster nodes get more cases, no node is packed beyond what its
   slowdown curve allows, and the two first cases run as a smoke test.  Nobody knows yet how long
-  a case takes, so every case is assumed to take as long as the calibration benchmark
-  (`Estimates: none yet ...` in the output, `~` in the launch lines); that time scale is corrected
-  while the first cases finish.  The run is recorded and the next one is planned by history.
+  a case takes, so **no times are shown**: `-P` lists the node of each case and whether it starts at
+  once or when a slot is free, with no estimate, start, end or predicted end, and the launch lines
+  carry no `est`.  The run is recorded; the next run (`-a`, `-r`, `-d`) is planned by history for
+  every tag that has at least 5 finished cases.  The estimates are made when a run starts, not during it.
 - **Without either** (no history, no model) the cases start in queue order, first come, first served.
 - `scheduling fifo` (paramDict) or `--schedule fifo` switches all of it off for a run.
 
@@ -615,12 +616,33 @@ and `-x`):
 | `observations.csv` | One row per finished case: tag, node, ranks, wall seconds, cells, peak memory, **load** (mean ranks of the other cases on the node while it ran), parameters, status |
 | `model.csv` | What was learned from estimate errors: a penalty per tag and a speed multiplier per node |
 | `nodeSpeed.csv` | Speed of each node from `--calibrate` (the alone runs) |
-| `calibration.csv` | The raw calibration measurements |
+| `calibration.csv` | The raw alone runs of a calibration kept in the study (not written with `--default`) |
 | `contention.csv` | Slowdown of each node under load, from `--calibrate` (the copies) |
 
 At the first run the tag tables of earlier runs are imported, so an existing study
 has history from day one.  Failed and manually terminated cases are recorded but
 never used for estimates.
+
+The history is in the study, not in `core/model/`: `observations.csv` holds the rows of
+all tags (the history of a tag is its rows), and no fitted model is stored: the estimate is
+computed from the rows every time a run starts.  `model.csv` appears after the first finished
+case that had an estimate.  The columns of `observations.csv`:
+
+| Column | Meaning |
+|---|---|
+| `epoch` | When the case ended, in seconds since 1970-01-01 00:00 UTC (Unix time; `date -d @1797432867` prints it).  Newer cases weigh more (half-life `timingHalfLife`, 90 days); it also keeps a case from being recorded twice. |
+| `tag`, `case`, `solver` | Which case; the solver of the tag |
+| `node`, `ranks` | Where it ran, with how many ranks |
+| `cells` | Mesh cells, when the case has a mesh before it runs (used as an extra estimate input) |
+| `wall`, `peakKB` | Wall seconds and peak memory |
+| `load` | Mean ranks of the other cases on the node while it ran (0 = alone) |
+| `status`, `est`, `engine` | DONE, FAILED or TERMINATED; the estimate made at launch; the engine version |
+| `params` | `name=value;name=value`: the parameters of the case |
+
+The history does not depend on the case data: delete the results (`-x`, `-d`, `-t`) and the same
+parameters get the same estimates, because the estimate comes from these rows.  Estimates are per tag:
+a new tag name starts without history, and when the parameter names of a tag change the old rows
+do not describe the new cases (use `--forget-timings <tag>` or a new tag name).
 
 **The estimate.**  Every finished case is turned into *work*: wall time x ranks x
 speed of its node (seconds on one rank of a speed-1.0 node).  A new case is
@@ -742,7 +764,9 @@ when the node is measured again and **added** when it is new; the other rows sta
 are not part of the engine: git ignores them, `copyToNodes` neither copies nor deletes them, and
 the engine copy that the master stages on the workers does not contain them.  A row with a
 `host` (the node `local`, the master itself) applies only on that master.  The default model
-needs a writable engine folder (or `PARAMETRIC_MODEL_DIR=<folder>`).
+needs a writable engine folder (or `PARAMETRIC_MODEL_DIR=<folder>`).  A calibration with `--default`
+leaves nothing in the study (no `paramTimings/`, no history entry); `core/model/model.log` records
+what was done to the default model.
 
 Order of precedence for the speed of a node: your `system/nodeSpeed.conf`, the study's own
 `paramTimings/nodeSpeed.csv`, the default model, what the history taught (nodes without any

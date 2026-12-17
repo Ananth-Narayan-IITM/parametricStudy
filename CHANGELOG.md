@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-18 — No times without history; one wait message; nothing in the study with `--default`
+
+- **Model mode shows no times.**  A study without history (fewer than 5 finished cases per tag) is placed by
+  the model of the nodes; the times it showed came from a single placeholder and were misleading.  `-P` now
+  lists node and "starts at once / when a slot is free" (no estimate, start, end, predicted end or load),
+  the launch lines carry no `est`, and a line says how many finished cases each tag has.  Placement is
+  unchanged.
+- **The wait message is printed once per held case** ("Holding <case> for <node>: it finishes earliest there
+  ..."), not every minute while the hold lasts.
+- **`--calibrate ... --default` leaves nothing in the study**: no `calibration.csv`, no `paramTimings/`, no
+  `parametricSuite/`, no history entry (dry runs neither).  The default model keeps its own `model.log`
+  (git ignores it, `copyToNodes` and the worker staging leave it alone).
+- Tests: the estimates of a study come from `observations.csv`, not from the results.
+
 ## 2026-12-18 — One calibration command, and the model schedules a study without history
 
 - **`allParametric --calibrate [cases] [--node N...] [--repeat N] [--default]`** replaces

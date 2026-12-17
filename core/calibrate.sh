@@ -289,7 +289,31 @@ calibrate_alone_levels() {
     done
 }
 
+# A calibration with --default leaves nothing of its own in the study: the activity goes to
+# model.log of the default model, not to the study's history.
+calibrate_log() {
+    if [ "${CAL_DEFAULT:-0}" -eq 1 ]; then timings_default_log "$@"; else history_log "$@"; fi
+}
+
+# The folders and logs that the run needed in the study are removed again when they were not there before
 calibrate_run() {
+    local hadSuite=0 hadTimings=0 before rc d
+    [ -d "$SUITE_ROOT" ] && hadSuite=1
+    [ -d "$(timings_dir)" ] && hadTimings=1
+    before=$(mktemp "${TMPDIR:-/tmp}/allParametric.dirs.XXXXXX") || before=""
+    [ -n "$before" ] && find "$CASE_DIR" -maxdepth 3 -type d 2>/dev/null | sort > "$before"
+    calibrate_run_inner
+    rc=$?
+    [ "$hadSuite" -eq 0 ] && rm -rf "$SUITE_ROOT"
+    [ "$hadTimings" -eq 0 ] && rmdir "$(timings_dir)" 2>/dev/null
+    if [ -n "$before" ]; then
+        find "$CASE_DIR" -maxdepth 3 -type d 2>/dev/null | sort | comm -13 "$before" - | sort -r | while IFS= read -r d; do rmdir "$d" 2>/dev/null; done
+        rm -f "$before"
+    fi
+    return $rc
+}
+
+calibrate_run_inner() {
     local repeats=${CAL_REPEAT:-2} calDir i b node ref="" refRaw="" total_runs=0 tagList="" tg rc id plan total copies nl desc safe cores
     local -a selNames=() selTrans=() selLines=()
 
@@ -450,10 +474,10 @@ calibrate_speed_aggregate() {
     local speedFile calFile tmp now
     now=$(date +%s)
     speedFile=$(timings_speed_file); calFile=$(timings_calib_file)
-    [ -f "$calFile" ] || echo "epoch,node,repeat,wall,peakKB,status,tag,values" > "$calFile"
 
-    # raw runs (kept with the study; the default model keeps only the result)
+    # raw runs (kept with the study; the default model keeps only the result: no file in the study)
     if [ "${CAL_DEFAULT:-0}" -ne 1 ]; then
+        [ -f "$calFile" ] || echo "epoch,node,repeat,wall,peakKB,status,tag,values" > "$calFile"
         while IFS=$'\t' read -r node repeat id b ranks wall load st peak; do
             [ "$st" == "DONE" ] && [[ "$b" =~ ^[0-9]+$ ]] || continue
             [[ "$id" =~ ^b[0-9]+x1$ ]] || continue
@@ -516,7 +540,7 @@ calibrate_speed_aggregate() {
             !($1 == "speed" && ($2 in drop))' "$(timings_model_file)" > "$tmp" && mv "$tmp" "$(timings_model_file)"
     fi
 
-    history_log "Node calibration" "Benchmarks: ${CL_NAME[*]}" \
+    calibrate_log "Node calibration" "Benchmarks: ${CL_NAME[*]}" \
         "Stored in: $([ "${CAL_DEFAULT:-0}" -eq 1 ] && echo "the default model ($(timings_default_dir))" || echo "the study (paramTimings)")" \
         "Ranking: $(for node in "${CN_NAME[@]}"; do [ -n "${spd[$node]:-}" ] && printf '%s %s; ' "$node" "${spd[$node]}"; done)" \
         "${ref:+Reference node: $ref (stored speed $refRaw)}"
@@ -790,7 +814,7 @@ loadcal_aggregate() {
     rm -f "$rows"
 
     loadcal_report "$file" "${nodes[@]}"
-    history_log "Load calibration" \
+    calibrate_log "Load calibration" \
         "Benchmarks: ${CL_NAME[*]}" \
         "Nodes: ${nodes[*]}" \
         "Stored in: $([ "${CAL_DEFAULT:-0}" -eq 1 ] && echo "the default model ($(timings_default_dir))" || echo "the study (paramTimings)")" \

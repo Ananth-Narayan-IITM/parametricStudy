@@ -789,7 +789,7 @@ distributed_sync_node() {
             return 1
         fi
         # (the default model of this PC stays here: the workers do not plan)
-        if ! rsync -a --delete --exclude='model/*.csv' "$engineRoot/core/" "$node:$temp/engine/core/"; then
+        if ! rsync -a --delete --exclude='model/*.csv' --exclude='model/*.log' "$engineRoot/core/" "$node:$temp/engine/core/"; then
             ui_error "Node $node: failed to synchronize core/"
             return 1
         fi
@@ -798,7 +798,7 @@ distributed_sync_node() {
             ui_error "Node $node: cannot reset remote engine directory"
             return 1
         fi
-        if ! tar -C "$engineRoot" --exclude='core/model/*.csv' -cf - allParametric core | \
+        if ! tar -C "$engineRoot" --exclude='core/model/*.csv' --exclude='core/model/*.log' -cf - allParametric core | \
             distributed_ssh "$node" "tar -C '$temp/engine' -xf -"; then
             ui_error "Node $node: failed to synchronize engine with tar"
             return 1

@@ -319,6 +319,7 @@ sync_engine_root() {
     --exclude='.git/' \
     --exclude='Archive/' \
     --exclude='core/model/*.csv' \
+    --exclude='core/model/*.log' \
     --exclude='parametricStudy/' \
     --exclude='paramDatabase/' \
     --exclude='parametricWork/' \
@@ -363,7 +364,7 @@ sync_distributed_target() {
     return 1
   fi
   # (the default model of a PC is not part of the engine: neither copied nor deleted)
-  if ! rsync -a --delete --exclude='model/*.csv' "$SOURCE_DIR/core/" "$name:$temp/engine/core/"; then
+  if ! rsync -a --delete --exclude='model/*.csv' --exclude='model/*.log' "$SOURCE_DIR/core/" "$name:$temp/engine/core/"; then
     return 1
   fi
 

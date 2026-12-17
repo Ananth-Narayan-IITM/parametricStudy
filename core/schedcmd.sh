@@ -108,7 +108,7 @@ sched_plan_command() {
     elif [ "$SCHED_MODE" == "fifo" ]; then
         ui_kv "Scheduling" "first come, first served (no timing history for these cases yet and no model of the nodes: --calibrate)"
     elif [ "$SCHED_MODE" == "model" ]; then
-        ui_kv "Scheduling" "by the model of the nodes (speeds and slowdown under load); no timing history yet, so every case is assumed to take about $(sched_fmt "$SCHED_NEUTRAL_REF") on a node of speed 1.0"
+        ui_kv "Scheduling" "by the model of the nodes (speeds and slowdown under load); no timing history yet, so placement only: no times are shown"
     else
         ui_kv "Scheduling" "$SCHED_MODE estimated case first; $SCHED_KNOWN of $n estimated"
     fi
@@ -143,6 +143,33 @@ sched_plan_command() {
         local names=""
         for i in "${SCHED_PLAN_ORDER[@]}"; do [ -n "${SCHED_SMOKE_SET[$i]:-}" ] && names+="${names:+, }${SUITE_Q_CASE[$i]}"; done
         ui_kv "Smoke test" "$names first (the cheapest), the rest follows when one has finished fine (or after ${SCHED_SMOKE_WAIT}s)"
+    fi
+
+    if [ "$SCHED_MODE" == "model" ]; then
+        # nobody knows how long these cases take: where each one goes, no times
+        printf '\n  %-4s %-10s %-14s %-24s %-10s %-16s %s\n' "No." "Tag" "Case" "Parameters" "Node" "Starts" "Note"
+        local km=0 idm notem startm
+        for idm in "${SCHED_PLAN_ORDER[@]}"; do
+            km=$((km + 1))
+            node=${SCHED_PLAN_NODE[$idm]:--}
+            notem=""
+            [ -n "${SCHED_SMOKE_SET[$idm]:-}" ] && notem="smoke test"
+            [ "${SCHED_PLAN_OVER[$idm]:-0}" -eq 1 ] && notem="${notem:+$notem, }overflow"
+            if [ "$node" == "-" ]; then
+                printf '  %-4s %-10s %-14s %-24s %-10s %-16s %s\n' "$km" "$(ui_fit "${SUITE_Q_TAG[$idm]}" 10)" "${SUITE_Q_CASE[$idm]}" \
+                    "$(ui_fit "$(suite_case_parameters "${SUITE_Q_TAG[$idm]}" "${SUITE_Q_VALUES[$idm]}")" 24)" "-" "-" "no node can run it"
+                continue
+            fi
+            startm="at once"
+            [ "${SCHED_PLAN_START_MS[$idm]:-0}" -gt 500 ] && startm="when a slot is free"
+            printf '  %-4s %-10s %-14s %-24s %-10s %-16s %s\n' "$km" "$(ui_fit "${SUITE_Q_TAG[$idm]}" 10)" "${SUITE_Q_CASE[$idm]}" \
+                "$(ui_fit "$(suite_case_parameters "${SUITE_Q_TAG[$idm]}" "${SUITE_Q_VALUES[$idm]}")" 24)" "$(ui_fit "$node" 10)" "$startm" "$notem"
+        done
+        echo
+        ui_info "Placement only: how long these cases take is not known yet, so no times or predicted end are shown"
+        sched_history_hint
+        ui_info "Case names are those of a normal run: the old results are backed up first, so the numbering starts at 1"
+        return $rc
     fi
 
     printf '\n  %-4s %-10s %-14s %-24s %-9s %-10s %-8s %-8s %s\n' \
@@ -188,7 +215,21 @@ sched_plan_command() {
     ui_kv "Predicted load" "$line"
     ui_info "Case names are those of a normal run: the old results are backed up first, so the numbering starts at 1"
     ui_info "~ = no history for that case yet (the average is used); the real run re-plans whenever a case ends"
+    sched_history_hint
     return $rc
+}
+
+# which tags have enough finished cases for estimates (the estimates are made once, when a run starts)
+sched_history_hint() {
+    local tag n line="" short=0
+    for tag in "${SUITE_TAGS[@]}"; do
+        n=$(timings_done_count "$tag")
+        line+="${line:+, }$tag $n"
+        [ "$n" -lt "$SCHED_MIN_SAMPLES" ] && short=1
+    done
+    if [ "$short" -eq 1 ]; then
+        ui_info "Finished cases per tag: $line  (estimates need at least $SCHED_MIN_SAMPLES per tag; they are used from the next run on)"
+    fi
 }
 
 # --------------------------------------------------

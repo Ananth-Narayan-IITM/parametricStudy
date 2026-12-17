@@ -59,7 +59,7 @@ SCHED_PLAN_T0_MS=0
 SCHED_PLAN_END=0
 SCHED_PLAN_ORDER=()
 SCHED_HOLDING=0
-SCHED_LAST_HOLD_MSG=0
+SCHED_LAST_HOLD_KEY=""
 SCHED_NEUTRAL_REF=0
 SCHED_EST_TEXT=""
 SCHED_PICK_IDX=-1
@@ -324,7 +324,7 @@ sched_begin() {
     SCHED_HOLDING=0
     SCHED_RUN_NODE=(); SCHED_RUN_RANKS=(); SCHED_RUN_EST=(); SCHED_RUN_T0=(); SCHED_RUN_MEM=(); SCHED_RUN_SMOKE=(); SCHED_LIVE_F=()
     lt_reset
-    SCHED_SMOKE_SET=(); SCHED_PEAK_KB=(); SCHED_WARNED=(); SCHED_RESULT_TEXT=""
+    SCHED_SMOKE_SET=(); SCHED_PEAK_KB=(); SCHED_WARNED=(); SCHED_RESULT_TEXT=""; SCHED_LAST_HOLD_KEY=""
     rm -f "$SUITE_ROOT/estimates.tsv" 2>/dev/null
 
     sched_load_config
@@ -357,7 +357,7 @@ sched_begin() {
         model)    ui_kv "Order" "queue order; the model of the nodes decides where each case runs" ;;
     esac
     if [ "$SCHED_MODE" == "model" ]; then
-        ui_kv "Estimates" "none yet (no finished cases); every case is assumed to take about $(sched_fmt "$SCHED_NEUTRAL_REF") on a node of speed 1.0, corrected as cases finish"
+        ui_kv "Estimates" "none: no finished cases of these tags yet (at least $SCHED_MIN_SAMPLES per tag are needed); placement only, no times are shown"
     else
         ui_kv "Estimates" "$SCHED_KNOWN of ${#SUITE_Q_TAG[@]} cases (from earlier runs; the rest use the average)"
     fi
@@ -464,6 +464,8 @@ sched_note_launch() {
         printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$tag" "$caseName" "$node" "$est" "$ref" "${SCHED_CONF[$idx]}" \
             "${SCHED_RHO[$tag]:-1}" "${SCHED_MULT[$node]:-1}" >> "$SUITE_ROOT/estimates.tsv"
         SCHED_EST_TEXT="$(sched_fmt "$est")"
+    elif [ "$SCHED_MODE" == "model" ]; then
+        SCHED_EST_TEXT=""     # nobody knows how long this case takes: no time is shown
     else
         SCHED_EST_TEXT="~$(sched_fmt "$est")"
     fi
@@ -813,16 +815,21 @@ sched_pick_next() {
         SCHED_HOLDING=1
     elif [ "$firstPending" -ge 0 ] && [ "${#SCHED_RUN_NODE[@]}" -gt 0 ]; then
         SCHED_HOLDING=1
-        local now
-        now=$(date +%s)
         # (with a single node there is nothing to choose, so nothing to explain)
-        if [ "${DIST_ENABLED:-0}" -eq 1 ] && [ "${#DIST_RANK_ORDER[@]}" -gt 1 ] && \
-           [ $((now - SCHED_LAST_HOLD_MSG)) -ge 60 ]; then
+        if [ "${DIST_ENABLED:-0}" -eq 1 ] && [ "${#DIST_RANK_ORDER[@]}" -gt 1 ]; then
             node=${SCHED_PLAN_NODE[$firstPending]:--}
             startMs=${SCHED_PLAN_START_MS[$firstPending]:--1}
             if [ "$node" != "-" ] && [ "$startMs" -gt 0 ]; then
-                ui_info "Waiting for $node: ${SUITE_Q_TAG[$firstPending]}/${SUITE_Q_CASE[$firstPending]} finishes earliest there (free in about $(sched_fmt $((startMs / 1000))))"
-                SCHED_LAST_HOLD_MSG=$now
+                # said once for each case that is held for a node, not again while the same hold lasts
+                local holdKey="$node|${SUITE_Q_TAG[$firstPending]}/${SUITE_Q_CASE[$firstPending]}"
+                if [ "$holdKey" != "$SCHED_LAST_HOLD_KEY" ]; then
+                    SCHED_LAST_HOLD_KEY=$holdKey
+                    if [ "$SCHED_MODE" == "model" ]; then
+                        ui_info "Holding ${SUITE_Q_TAG[$firstPending]}/${SUITE_Q_CASE[$firstPending]} for $node: the model of the nodes places it there; it starts when a slot is free"
+                    else
+                        ui_info "Holding ${SUITE_Q_TAG[$firstPending]}/${SUITE_Q_CASE[$firstPending]} for $node: it finishes earliest there (the node is free in about $(sched_fmt $((startMs / 1000))); another node would end later)"
+                    fi
+                fi
             fi
         fi
     fi

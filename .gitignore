@@ -45,3 +45,4 @@ testCase/container/tags/*/dynamicCode/
 
 # The default model of a PC (allParametric --calibrate ... --default) is local data, not code
 core/model/*.csv
+core/model/*.log

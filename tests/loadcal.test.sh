@@ -221,6 +221,8 @@ test_slow_calibrate_load_dry_run_and_refusals() {
     eng --calibrate alpha/c1 -n
     assert_rc_out 0 "$RC" "before any run: the case is named as the paramDict would name it"
     assert_contains "$OUT" "M=6 T=1" "with its values"
+    assert_missing "$W/parametricSuite" "a dry run leaves no folder in the study"
+    assert_missing "$W/paramTimings" "nor a timing folder"
     eng -d -y
     eng --calibrate alpha/c1 -n
     assert_rc_out 0 "$RC" "dry run"
@@ -369,8 +371,11 @@ test_slow_calibrate_default_stores_in_the_default_model() {
     assert_contains "$OUT" "Saved in the default model of this PC" "says where"
     assert_eq "1" "$(grep -c '^nodeA,[0-9.]*,' "$m/nodeSpeed.csv")" "nodeA has one row in the default model (the fastest node is 1.0; here the two are equal)"
     assert_file_contains "$m/nodeSpeed.csv" "nodeB," "both nodes"
-    assert_missing "$W/paramTimings/nodeSpeed.csv" "the study's own folder stays clean"
-    assert_contains "$(history_top)" "the default model" "the history says where it went"
+    assert_missing "$W/paramTimings" "no timing folder appears in the study"
+    assert_missing "$W/parametricSuite" "nor a suite folder"
+    assert_missing "$W/parametricHistory.txt" "nor a history file"
+    assert_contains "$(cat "$m/model.log")" "Node calibration" "the default model keeps its own log"
+    assert_contains "$(cat "$m/model.log")" "Load calibration" "of both measurements"
     # another run for one node replaces its row and keeps the other
     sed -i 's/^nodeA,[0-9.]*,/nodeA,7.7000,/; s/^nodeB,[0-9.]*,/nodeB,5.5000,/' "$m/nodeSpeed.csv"
     eng --calibrate c1 --node nodeB --repeat 1 --default -y
@@ -391,7 +396,7 @@ test_slow_calibrate_load_default_stores_in_the_default_model() {
     eng --calibrate alpha/c1 --repeat 1 --default -y
     assert_rc_out 0 "$RC" "load calibration into the default model"
     assert_file_contains "$m/contention.csv" "nodeA,alpha/c1" "curve rows in the default model"
-    assert_missing "$W/paramTimings/contention.csv" "none in the study"
+    assert_missing "$W/paramTimings" "nothing in the study"
     local before
     before=$(grep -c ',nodeA,' "$m/contention.csv")
     eng --calibrate alpha/c1 --node nodeB --repeat 1 --default -y
@@ -592,9 +597,19 @@ test_slow_without_history_the_model_places_the_cases() {
     assert_contains "$OUT" "by the model of the nodes" "says what decides"
     assert_contains "$OUT" "no timing history yet" "and that the durations are unknown"
     assert_not_contains "$OUT" "first come, first served" "it is not first come, first served"
+    assert_contains "$OUT" "Placement only" "the plan says that it shows placement only"
+    assert_contains "$OUT" "Starts" "the table says when a case starts: at once or when a slot is free"
+    assert_not_contains "$OUT" "Predicted end" "no predicted end"
+    assert_not_contains "$OUT" "Predicted load" "no predicted load"
+    assert_not_contains "$OUT" "Estimate" "no estimate column"
+    assert_not_contains "$OUT" "~" "no placeholder times"
+    assert_contains "$OUT" "Finished cases per tag: alpha 0" "and says how many finished cases each tag has"
     eng -d -y
     assert_rc_out 0 "$RC" "the run"
     assert_contains "$OUT" "queue order; the model of the nodes decides" "the run says the same"
+    assert_contains "$OUT" "placement only, no times are shown" "and that no times are shown"
+    assert_not_contains "$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | grep 'Launching')" " est " "launch lines carry no estimate"
+    assert_not_contains "$OUT" "free in about" "and no wait message with a made-up time"
     local first
     first=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | grep -m1 'Launching' )
     assert_contains "$first" "on nodeA" "the first case goes to the fast node"

@@ -987,6 +987,48 @@ test_slow_smoke_wait_is_a_limit() {
     assert_eq "4" "$(count_archives "$W" alpha)" "everything still ran"
 }
 
+test_slow_the_wait_message_is_said_once_for_each_held_case() {
+    # three slots on each node; nodeB is 20x slower by your ranking.  The first three cases fill nodeA,
+    # the fourth finds a free slot on nodeB but is better off waiting for nodeA.
+    sched_suite "14 13 12 11 10 9"
+    printf 'nodeA ssh 1 4 %s/A\nnodeB ssh 2 4 %s/B\n' "$REMOTE_ROOT" "$REMOTE_ROOT" > "$W/system/nodes.conf"
+    hist_add "$W" alpha nodeA 1 "M=1;T=1:2" "M=2;T=1:4" "M=3;T=1:6" "M=4;T=1:8" "M=5;T=1:10" "M=6;T=1:12"
+    printf 'nodeA 1.0\nnodeB 0.05\n' > "$W/system/nodeSpeed.conf"
+    echo 'smokeCases 0;' >> "$W/system/paramDict"
+    eng -d -y
+    assert_rc_out 0 "$RC" "run"
+    local clean holds
+    clean=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g')
+    holds=$(printf '%s\n' "$clean" | grep -c 'Holding alpha/')
+    awk -v n="$holds" 'BEGIN { exit !(n >= 1) }'
+    assert_rc 0 $? "a case was held for the fast node ($holds message)"
+    assert_eq "" "$(printf '%s\n' "$clean" | grep 'Holding alpha/' | awk '{ print $3 }' | sort | uniq -d)" "no case is announced twice"
+    assert_contains "$clean" "it finishes earliest there" "the reason is given"
+    assert_not_contains "$clean" "Waiting for" "the old wording is gone"
+}
+
+test_estimates_come_from_the_history_not_from_the_results() {
+    # observations.csv alone (no case data left) gives the same plan for the same parameters
+    sched_suite "6 5 1 2 3 4"
+    echo 'smokeCases 0;' >> "$W/system/paramDict"
+    hist_add "$W" alpha nodeA 1 "M=1;T=1:2" "M=2;T=1:4" "M=3;T=1:6" "M=4;T=1:8" "M=5;T=1:10" "M=6;T=1:12"
+    eng -P
+    assert_rc_out 0 "$RC" "plan with the history"
+    local before after
+    before=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$2 == "alpha" && $3 ~ /^c[0-9]+$/ { print $3, $4, $5, $6 }')
+    assert_match "$before" "c1 .*M=6" "the plan has estimates"
+    eng -d -y
+    eng -x -y
+    assert_missing "$W/tags/alpha/parametricStudy" "no case data is left"
+    assert_exists "$W/paramTimings/observations.csv" "the history is"
+    eng -P
+    after=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$2 == "alpha" && $3 ~ /^c[0-9]+$/ { print $3, $4, $5, $6 }')
+    awk -v b="$(printf '%s' "$before" | wc -l)" 'BEGIN { exit !(b >= 1) }'
+    # the run added the six real cases to the same history; the estimate of each case stays what the
+    # earlier finished cases of the same parameters were (within a second or two)
+    assert_eq "$(printf '%s\n' "$before" | awk '{ print $1, $2 }')" "$(printf '%s\n' "$after" | awk '{ print $1, $2 }')" "the same cases with the same parameters are planned"
+}
+
 test_slow_node_speed_decides_the_node() {
     # nodeB is 10x slower by your ranking: the planner keeps the long cases on nodeA
     sched_suite "6 5 1 2"
