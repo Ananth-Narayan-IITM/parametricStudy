@@ -437,6 +437,7 @@ timings_forget() {
 
     if [ -n "$tag" ]; then
         n=$(awk -F, -v t="$tag" 'NR > 1 && $2 == t { c++ } END { print c + 0 }' "$(timings_obs_file)" 2>/dev/null)
+        n=${n:-0}
         ui_section "Forget timings"
         ui_kv "Tag" "$tag"
         ui_kv "Observations" "$n"
@@ -457,6 +458,7 @@ timings_forget() {
     fi
 
     n=$(awk 'NR > 1 { c++ } END { print c + 0 }' "$(timings_obs_file)" 2>/dev/null)
+    n=${n:-0}
     ui_section "Forget timings"
     ui_kv "Folder" "$dir"
     ui_kv "Observations" "$n"
@@ -568,7 +570,8 @@ timings_drop_node_rows() {
     tmp="$f.tmp.$$"
     awk -F, -v col="$col" -v nodes="$*" 'BEGIN { n = split(nodes, a, " "); for (i = 1; i <= n; i++) drop[a[i]] = 1 }
         /^#/ || NR == 1 { print; next } !($col in drop) { print }' "$f" > "$tmp" && mv "$tmp" "$f"
-    if ! awk -F, 'NR > 1 && !/^#/ { found = 1 } END { exit !found }' "$f"; then rm -f "$f"; fi
+    # nothing but comments and the header left: remove the file
+    if ! awk -F, '/^#/ { next } !hdr { hdr = 1; next } NF { found = 1 } END { exit !found }' "$f"; then rm -f "$f"; fi
     return 0
 }
 
@@ -577,8 +580,8 @@ timings_forget_default() {
     local d f1 f2 n1 n2 label="all nodes"
     d=$(timings_default_dir)
     f1=$(timings_default_speed_file); f2=$(timings_default_contention_file)
-    n1=$([ -f "$f1" ] && awk -F, '!/^#/ && NR > 1 && $1 != "" { c++ } END { print c + 0 }' "$f1" || echo 0)
-    n2=$([ -f "$f2" ] && awk -F, '!/^#/ && NR > 1 { c++ } END { print c + 0 }' "$f2" || echo 0)
+    n1=$([ -f "$f1" ] && awk -F, '/^#/ { next } !hdr { hdr = 1; next } NF { c++ } END { print c + 0 }' "$f1" || echo 0)
+    n2=$([ -f "$f2" ] && awk -F, '/^#/ { next } !hdr { hdr = 1; next } NF { c++ } END { print c + 0 }' "$f2" || echo 0)
     [ $# -gt 0 ] && label="$*"
     ui_section "Forget the default model"
     ui_kv "Folder" "$d"

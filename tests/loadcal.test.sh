@@ -484,6 +484,12 @@ test_forget_timings_nodes_and_default() {
     assert_not_contains "$(cat "$DM/nodeSpeed.csv")" "nodeA," "nodeA is out of the default model"
     assert_contains "$(cat "$DM/nodeSpeed.csv")" "nodeB," "nodeB stays"
     assert_not_contains "$(cat "$DM/contention.csv")" ",nodeA," "its curve too"
+    # removing the last rows removes the files
+    eng --forget-timings --default --node nodeB -y
+    assert_missing "$DM/nodeSpeed.csv" "no node left: the file is gone"
+    assert_missing "$DM/contention.csv" "curves too"
+    printf 'node,speed,host,wall,benchmark\nnodeA,0.9000,,10,x\nnodeB,0.5000,,20,x\n' > "$DM/nodeSpeed.csv"
+    printf 'epoch,node,benchmark,ranks,x,slowdown,wall,runs,spread,copies,host\n1,nodeA,b,1,1.00,1.5000,10,2,0.01,2,\n' > "$DM/contention.csv"
     eng --forget-timings --default -y
     assert_rc_out 0 "$RC" "--forget-timings --default"
     assert_missing "$DM/nodeSpeed.csv" "the whole default model is gone"

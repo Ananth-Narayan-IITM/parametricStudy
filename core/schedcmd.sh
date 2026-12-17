@@ -199,7 +199,7 @@ sched_show_node_ranking() {
     local node speed src
     ui_section "Node ranking (speed 1.0 = fastest)"
     mapfile -t nodes < <(sched_nodes_conf | cut -f1)
-    printf '  %-16s %-8s %-13s %s\n' "Node" "Speed" "Source" "Calibrated"
+    printf '  %-16s %-8s %-15s %s\n' "Node" "Speed" "Source" "Calibrated"
     while IFS=$'\t' read -r node speed src; do
         local when=""
         if [ -f "$(timings_speed_file)" ]; then
@@ -207,7 +207,7 @@ sched_show_node_ranking() {
             [ -n "$when" ] && when=$(date -d "@$when" '+%Y-%m-%d' 2>/dev/null)
         fi
         [ "$src" == "default model" ] && when="engine"
-        printf '  %-16s %-8s %-13s %s\n' "$node" "$speed" "$src" "${when:--}"
+        printf '  %-16s %-8s %-15s %s\n' "$node" "$speed" "$src" "${when:--}"
     done < <(timings_node_speeds "${nodes[@]}")
     local hl hk hn hc
     hl=$(timings_contention_lines "${nodes[@]}")
