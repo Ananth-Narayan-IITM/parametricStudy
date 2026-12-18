@@ -36,6 +36,7 @@ solver or second machine is needed.
 | `cli.test.sh` | help, version, every option and alias, bundles, `--x=y`, conflicts, missing/invalid values, misplaced modifiers, case directory handling, static `bash -n` |
 | `combos.test.sh` | every command x every modifier, every pair of commands, run-mode exclusivity, list/flag/value parsing |
 | `tags.test.sh` | `-t`: one, several, **last**, all tags; no backup; `--purge`; unknown/duplicate names; `tagCases` formats; positional `tagNodes.conf`; unlisted folders; locks; merged results; history |
+| `append.test.sh` | `--append-from`: numbering after the highest, tags and `--tag`, duplicates (keep/skip/ask), model conflicts (ask, `--prefer-model`), history rows, tables merged by column (mawk/gawk), flat and merged layouts, dry run, bad input, locks, path traversal, crash rollback |
 | `renumber.test.sh` | `--renumber-tags` and `-N`: two-phase rename, overlaps, cross-tag collisions, running cases, logs/status/work/mesh files, rollback, `--force`, history mapping |
 | `resume.test.sh` | `-r`: regression for the swallowed completion messages and needless reruns, finalize-only, stale files, `-s`, `-T`, plain studies, `-R` |
 | `interrupt.test.sh` | Ctrl-C / SIGTERM, recovery of partial files (local and SSH nodes), SSH runs, failed remote cases, unreachable node |

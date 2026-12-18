@@ -19,6 +19,16 @@
 #   A <idx> <node> <startSec> <finishSec> <smoke> <overflow>   one per case
 #   T <makespanSec>                                            end of the plan
 #   U <node> <busyRankSec> <utilPercent>                       planned load
+#   S <idx> <node> <startSec> <finishSec>                      the same case replayed in time (see below)
+#   V <makespanSec>                                            end of the replay
+#
+# The planner sizes the slowdown of a case from the cases placed BEFORE it; a case placed later on
+# the same node slows the earlier ones down without lengthening their reservation, so A / T are a
+# little optimistic.  The replay (S / V) runs every node over time with the same assignment: all
+# cases that are active at a moment share the node, each one progresses at 1 / (1 + slowdown of the
+# others' ranks).  It decides nothing (placement, order and waiting come from A); it only gives the
+# times that are SHOWN and the estimate recorded at launch.  A node without a slowdown curve keeps
+# the planned times.
 #
 # Method: cases are taken in priority order (smoke cases first, then longest
 # first); each goes to the node where it would FINISH earliest, counting the
@@ -212,6 +222,98 @@ function plan_pass(    oi, c, i, nd, dur, s, fin, bestNode, bestFin, bestStart, 
     for (i = 1; i <= nr; i++) if (rRem[i] > makespan) makespan = rRem[i]
 }
 
+# Replay of one node: the planned cases start at their planned time, or later when the ranks are not free
+# yet; all active cases slow each other down by the curve of the node.  Sets simStart / simFin per case
+# and returns the time at which the node is empty.
+function simulate_node(nd,    k, c, i, j, m, na, np, t, used, x0, lim, steps, changed, bestDt, d, rate, dt, nxt, tmp, ord) {
+    na = 0; np = 0
+    delete aId; delete aR; delete aW; delete pId; delete pS; delete pR; delete pW; delete pDone; delete rateOf
+    x0 = 0
+    for (k = 1; k <= nr; k++) if (rNode[k] == nd) x0 += rRanks[k]
+    for (k = 1; k <= nr; k++) if (rNode[k] == nd) {
+        na++; aId[na] = -k; aR[na] = rRanks[k]
+        aW[na] = ((rRem[k] > 0.001) ? rRem[k] : 0.001) / (1 + hcurve(nd, x0 - rRanks[k]))
+    }
+    for (c = 1; c <= nc; c++) if (pNode[c] == nd) {
+        np++; pId[np] = c; pS[np] = pStart[c]; pR[np] = cRanks[c]; pW[np] = cRefEff[c] / nSpeed[nd]
+    }
+    # by planned start (stable)
+    for (i = 2; i <= np; i++) {
+        tmp = pId[i]; m = pS[i]; ord = pR[i]; x0 = pW[i]
+        for (j = i - 1; j >= 1 && pS[j] > m + 1e-9; j--) { pId[j + 1] = pId[j]; pS[j + 1] = pS[j]; pR[j + 1] = pR[j]; pW[j + 1] = pW[j] }
+        pId[j + 1] = tmp; pS[j + 1] = m; pR[j + 1] = ord; pW[j + 1] = x0
+    }
+    t = 0; steps = 0
+    while ((na > 0 || np > 0) && steps++ < 100000) {
+        # start what may start now (the ranks must be free; later cases may fill a gap)
+        changed = 1
+        while (changed) {
+            changed = 0
+            used = 0
+            for (i = 1; i <= na; i++) used += aR[i]
+            for (j = 1; j <= np; j++) {
+                if (pDone[j]) continue
+                if (pS[j] > t + 1e-9) break
+                lim = (nSafe[nd] < pR[j]) ? pR[j] : nSafe[nd]
+                if (used + pR[j] <= lim || na == 0) {
+                    na++; aId[na] = pId[j]; aR[na] = pR[j]; aW[na] = pW[j]
+                    simStart[pId[j]] = t
+                    pDone[j] = 1; used += pR[j]; changed = 1
+                }
+            }
+        }
+        if (na == 0) {
+            nxt = -1
+            for (j = 1; j <= np; j++) if (!pDone[j]) { nxt = pS[j]; break }
+            if (nxt < 0) break
+            if (nxt > t) t = nxt
+            else {
+                # cannot happen (an empty node takes a case); do not loop for ever
+                pDone[j] = 1; simStart[pId[j]] = t; na++; aId[na] = pId[j]; aR[na] = pR[j]; aW[na] = pW[j]
+            }
+            continue
+        }
+        used = 0
+        for (i = 1; i <= na; i++) used += aR[i]
+        bestDt = BIG
+        for (i = 1; i <= na; i++) {
+            rate = 1 / (1 + hcurve(nd, used - aR[i]))
+            rateOf[i] = rate
+            d = aW[i] / rate
+            if (d < bestDt) bestDt = d
+        }
+        for (j = 1; j <= np; j++) if (!pDone[j] && pS[j] > t + 1e-9) { if (pS[j] - t < bestDt) bestDt = pS[j] - t; break }
+        if (bestDt < 1e-6) bestDt = 1e-6
+        dt = bestDt
+        t += dt
+        m = 0
+        for (i = 1; i <= na; i++) {
+            aW[i] -= rateOf[i] * dt
+            if (aW[i] <= 1e-6) { if (aId[i] > 0) simFin[aId[i]] = t; continue }
+            m++
+            aId[m] = aId[i]; aR[m] = aR[i]; aW[m] = aW[i]
+        }
+        na = m
+        # pending cases are compacted by pDone flags, nothing to do
+    }
+    return t
+}
+
+function simulate(    i, nd, c, tEnd) {
+    simMake = 0
+    for (c = 1; c <= nc; c++) { simStart[c] = pStart[c]; simFin[c] = pFin[c] }
+    for (i = 1; i <= nn; i++) {
+        nd = nName[i]
+        if ((nd in hn) && hn[nd] >= 1) {
+            tEnd = simulate_node(nd)
+            if (tEnd > simMake) simMake = tEnd
+        } else {
+            for (c = 1; c <= nc; c++) if (pNode[c] == nd && pFin[c] > simMake) simMake = pFin[c]
+            for (c = 1; c <= nr; c++) if (rNode[c] == nd && rRem[c] > simMake) simMake = rRem[c]
+        }
+    }
+}
+
 END {
     # neutral estimate for cases without history: the mean of the known ones
     sum = 0; cnt = 0
@@ -238,6 +340,7 @@ END {
     }
 
     plan_pass()
+    simulate()
 
     for (oi = 1; oi <= nc; oi++) {
         c = ordIdx[oi]
@@ -245,6 +348,11 @@ END {
         else printf "A\t%s\t%s\t%.3f\t%.3f\t%d\t%d\n", cIdx[c], pNode[c], pStart[c], pFin[c], cSmoke[c], pOver[c]
     }
     printf "T\t%.3f\n", makespan
+    for (oi = 1; oi <= nc; oi++) {
+        c = ordIdx[oi]
+        if (pNode[c] != "") printf "S\t%s\t%s\t%.3f\t%.3f\n", cIdx[c], pNode[c], simStart[c], simFin[c]
+    }
+    printf "V\t%.3f\n", simMake
 
     for (i = 1; i <= nn; i++) {
         nd = nName[i]

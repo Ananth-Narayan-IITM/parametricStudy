@@ -40,6 +40,24 @@ sched_nodes_conf() {
 # --plan : what a run would do, nothing is started
 # --------------------------------------------------
 
+# The number of a case is the one in its name (h0R21v17 -> 17), the number every other command shows.
+# "Order" is only the place in the plan.
+sched_case_no() {
+    local n
+    n=${SUITE_Q_CASE[$1]#"$SUITE_PREFIX"}
+    if [[ "$n" =~ ^[0-9]+$ ]]; then printf '%s' "$n"; else printf '%s' "-"; fi
+}
+
+sched_numbering_note() {
+    local highest
+    highest=$(suite_highest_number "$SUITE_PREFIX")
+    if [ "$MODE" == "--append" ]; then
+        ui_info "No. is the case number: append mode (-a) continues after ${SUITE_PREFIX}${highest}"
+    elif [ "${highest:-0}" -gt 0 ]; then
+        ui_info "No. is the case number of a run that starts afresh (-b, -d): the numbers start at 1; for a run with -a the numbers continue after ${SUITE_PREFIX}${highest}: use  -P -a"
+    fi
+}
+
 sched_plan_command() {
     local tag next number caseName values maxN i node n rc=0
     local -a pending=()
@@ -114,12 +132,13 @@ sched_plan_command() {
     fi
 
     if [ "$SCHED_MODE" == "fifo" ]; then
-        printf '\n  %-4s %-10s %-14s %s\n' "No." "Tag" "Case" "Parameters"
+        printf '\n  %-5s %-6s %-10s %-14s %s\n' "No." "Order" "Tag" "Case" "Parameters"
         for ((i=0;i<n;i++)); do
-            printf '  %-4s %-10s %-14s %s\n' "$((i + 1))" "$(ui_fit "${SUITE_Q_TAG[$i]}" 10)" "${SUITE_Q_CASE[$i]}" \
+            printf '  %-5s %-6s %-10s %-14s %s\n' "$(sched_case_no "$i")" "$((i + 1))" "$(ui_fit "${SUITE_Q_TAG[$i]}" 10)" "${SUITE_Q_CASE[$i]}" \
                 "$(suite_case_parameters "${SUITE_Q_TAG[$i]}" "${SUITE_Q_VALUES[$i]}")"
         done
         ui_info "The cases start in this order as capacity allows; every finished case is recorded for the next plan"
+        sched_numbering_note
         return 0
     fi
 
@@ -147,7 +166,7 @@ sched_plan_command() {
 
     if [ "$SCHED_MODE" == "model" ]; then
         # nobody knows how long these cases take: where each one goes, no times
-        printf '\n  %-4s %-10s %-14s %-24s %-10s %-16s %s\n' "No." "Tag" "Case" "Parameters" "Node" "Starts" "Note"
+        printf '\n  %-5s %-6s %-10s %-14s %-24s %-10s %-16s %s\n' "No." "Order" "Tag" "Case" "Parameters" "Node" "Starts" "Note"
         local km=0 idm notem startm
         for idm in "${SCHED_PLAN_ORDER[@]}"; do
             km=$((km + 1))
@@ -156,24 +175,24 @@ sched_plan_command() {
             [ -n "${SCHED_SMOKE_SET[$idm]:-}" ] && notem="smoke test"
             [ "${SCHED_PLAN_OVER[$idm]:-0}" -eq 1 ] && notem="${notem:+$notem, }overflow"
             if [ "$node" == "-" ]; then
-                printf '  %-4s %-10s %-14s %-24s %-10s %-16s %s\n' "$km" "$(ui_fit "${SUITE_Q_TAG[$idm]}" 10)" "${SUITE_Q_CASE[$idm]}" \
+                printf '  %-5s %-6s %-10s %-14s %-24s %-10s %-16s %s\n' "$(sched_case_no "$idm")" "$km" "$(ui_fit "${SUITE_Q_TAG[$idm]}" 10)" "${SUITE_Q_CASE[$idm]}" \
                     "$(ui_fit "$(suite_case_parameters "${SUITE_Q_TAG[$idm]}" "${SUITE_Q_VALUES[$idm]}")" 24)" "-" "-" "no node can run it"
                 continue
             fi
             startm="at once"
             [ "${SCHED_PLAN_START_MS[$idm]:-0}" -gt 500 ] && startm="when a slot is free"
-            printf '  %-4s %-10s %-14s %-24s %-10s %-16s %s\n' "$km" "$(ui_fit "${SUITE_Q_TAG[$idm]}" 10)" "${SUITE_Q_CASE[$idm]}" \
+            printf '  %-5s %-6s %-10s %-14s %-24s %-10s %-16s %s\n' "$(sched_case_no "$idm")" "$km" "$(ui_fit "${SUITE_Q_TAG[$idm]}" 10)" "${SUITE_Q_CASE[$idm]}" \
                 "$(ui_fit "$(suite_case_parameters "${SUITE_Q_TAG[$idm]}" "${SUITE_Q_VALUES[$idm]}")" 24)" "$(ui_fit "$node" 10)" "$startm" "$notem"
         done
         echo
         ui_info "Placement only: how long these cases take is not known yet, so no times or predicted end are shown"
         sched_history_hint
-        ui_info "Case names are those of a normal run: the old results are backed up first, so the numbering starts at 1"
+        sched_numbering_note
         return $rc
     fi
 
-    printf '\n  %-4s %-10s %-14s %-24s %-9s %-10s %-8s %-8s %s\n' \
-        "No." "Tag" "Case" "Parameters" "Estimate" "Node" "Start" "End" "Note"
+    printf '\n  %-5s %-6s %-10s %-14s %-24s %-9s %-10s %-8s %-8s %s\n' \
+        "No." "Order" "Tag" "Case" "Parameters" "Estimate" "Node" "Start" "End" "Note"
     local k=0 idx est sp note
     for idx in "${SCHED_PLAN_ORDER[@]}"; do
         k=$((k + 1))
@@ -182,7 +201,7 @@ sched_plan_command() {
         if sched_usable "$idx"; then
             if [ "$node" != "-" ]; then
                 # planned duration: includes the slowdown of the node under the planned load
-                est=$(sched_fmt $(( (${SCHED_PLAN_FIN_MS[$idx]} - ${SCHED_PLAN_START_MS[$idx]} + 500) / 1000 )))
+                est=$(sched_fmt $(( ($(sched_view_fin_ms "$idx") - $(sched_view_start_ms "$idx") + 500) / 1000 )))
             else
                 est=$(sched_fmt "$(awk -v r="${SCHED_REF[$idx]}" -v s="$sp" 'BEGIN { printf "%.0f", r / s }')")
             fi
@@ -194,26 +213,26 @@ sched_plan_command() {
         [ "${SCHED_PLAN_OVER[$idx]:-0}" -eq 1 ] && note="${note:+$note, }overflow"
         sched_usable "$idx" || note="${note:+$note, }no history"
         if [ "$node" == "-" ]; then
-            printf '  %-4s %-10s %-14s %-24s %-9s %-10s %-8s %-8s %s\n' "$k" "$(ui_fit "${SUITE_Q_TAG[$idx]}" 10)" \
+            printf '  %-5s %-6s %-10s %-14s %-24s %-9s %-10s %-8s %-8s %s\n' "$(sched_case_no "$idx")" "$k" "$(ui_fit "${SUITE_Q_TAG[$idx]}" 10)" \
                 "${SUITE_Q_CASE[$idx]}" "$(ui_fit "$(suite_case_parameters "${SUITE_Q_TAG[$idx]}" "${SUITE_Q_VALUES[$idx]}")" 24)" \
                 "$est" "-" "-" "-" "no node can run it"
         else
-            printf '  %-4s %-10s %-14s %-24s %-9s %-10s %-8s %-8s %s\n' "$k" "$(ui_fit "${SUITE_Q_TAG[$idx]}" 10)" \
+            printf '  %-5s %-6s %-10s %-14s %-24s %-9s %-10s %-8s %-8s %s\n' "$(sched_case_no "$idx")" "$k" "$(ui_fit "${SUITE_Q_TAG[$idx]}" 10)" \
                 "${SUITE_Q_CASE[$idx]}" "$(ui_fit "$(suite_case_parameters "${SUITE_Q_TAG[$idx]}" "${SUITE_Q_VALUES[$idx]}")" 24)" \
-                "$est" "$(ui_fit "$node" 10)" "$(sched_fmt $(( (${SCHED_PLAN_START_MS[$idx]} + 500) / 1000 )))" \
-                "$(sched_fmt $(( (${SCHED_PLAN_FIN_MS[$idx]} + 500) / 1000 )))" "$note"
+                "$est" "$(ui_fit "$node" 10)" "$(sched_fmt $(( ($(sched_view_start_ms "$idx") + 500) / 1000 )))" \
+                "$(sched_fmt $(( ($(sched_view_fin_ms "$idx") + 500) / 1000 )))" "$note"
         fi
     done
 
     echo
-    ui_kv "Predicted end" "$(sched_fmt "$SCHED_PLAN_END") after the start"
+    ui_kv "Predicted end" "$(sched_fmt "$(sched_view_end)") after the start"
     local line="" util
     for node in $(sched_nodes); do
         util=${SCHED_PLAN_UTIL[$node]:-0}
         line+="${line:+, }$node ${util%%.*}%"
     done
     ui_kv "Predicted load" "$line"
-    ui_info "Case names are those of a normal run: the old results are backed up first, so the numbering starts at 1"
+    sched_numbering_note
     ui_info "~ = no history for that case yet (the average is used); the real run re-plans whenever a case ends"
     sched_history_hint
     return $rc
@@ -297,6 +316,12 @@ sched_show_timings() {
     in=$(mktemp "${TMPDIR:-/tmp}/allParametric.timings.XXXXXX") || return 1
     {
         printf 'CFG\tnow\t%s\nCFG\tminsamples\t%s\nCFG\thalflife\t%s\nCFG\treport\t1\n' "$(date +%s)" "$SCHED_MIN_SAMPLES" "$SCHED_HALFLIFE"
+        # the same node speeds the planner uses: a case that ran on a slow node is not an expensive case
+        local allNodes spN spV spS
+        allNodes=$({ sched_nodes_conf | cut -f1; awk -F, 'NR > 1 && $5 != "" { print $5 }' "$obs"; } | awk '!seen[$0]++' | tr '\n' ' ')
+        while IFS=$'\t' read -r spN spV spS; do
+            [ -n "$spN" ] && printf 'S\t%s\t%s\n' "$spN" "$spV"
+        done < <(timings_node_speeds $allNodes)
         timings_contention_lines
         sed 1d "$obs" | sed 's/^/O\t/'
     } > "$in"

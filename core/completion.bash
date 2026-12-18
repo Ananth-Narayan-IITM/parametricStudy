@@ -48,7 +48,7 @@ _allParametric() {
         -m --metadata -l --status -r --resume -x --clean
         -t --delete-tags -D --delete-cases -X --terminate -W --reason -R --rerun -c --case
         --renumber-tags -S --start --unlist --purge
-        -M --merge-tags -T --tag
+        -M --merge-tags -T --tag --append-from --on-duplicate --prefer-model
         --stop-node --start-node -P --plan -C --calibrate --node --repeat --default --model --schedule --show-timings --forget-timings
         -n --dry-run -y --yes
         -k --check -e --export -H --history -V --version -h --help --completion"
@@ -87,6 +87,19 @@ _allParametric() {
             ;;
         --schedule)
             COMPREPLY=($(compgen -W "auto fifo longestFirst shortestFirst" -- "$cur"))
+            return 0
+            ;;
+        --on-duplicate)
+            COMPREPLY=($(compgen -W "keep skip" -- "$cur"))
+            return 0
+            ;;
+        --prefer-model)
+            COMPREPLY=($(compgen -W "existing incoming" -- "$cur"))
+            return 0
+            ;;
+        --append-from)
+            COMPREPLY=($(compgen -d -- "$cur"))
+            compopt -o filenames 2>/dev/null
             return 0
             ;;
         -S|--start|-H|--history|-W|--reason)

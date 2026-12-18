@@ -39,7 +39,7 @@ test_help_and_version() {
 test_help_covers_every_option() {
     local opt help
     help=$("$ENGINE" -h 2>&1)
-    for opt in --append --backup --delete --metadata --status --resume --clean \
+    for opt in --append --append-from --on-duplicate --prefer-model --backup --delete --metadata --status --resume --clean \
                --delete-tags --delete-cases --terminate --reason --rerun --case --renumber \
                --renumber-tags --start --unlist --purge --merge-tags --tag \
                --dry-run --yes --check --export --history --version \

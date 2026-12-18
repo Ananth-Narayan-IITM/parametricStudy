@@ -38,6 +38,10 @@ declare -gA SCHED_RHO=()
 declare -gA SCHED_WARNED=()
 declare -gA SCHED_MULT=()
 declare -gA SCHED_PLAN_FIN_MS=()
+# the same plan replayed in time (plan.awk S / V records): the times that are shown
+declare -gA SCHED_SIM_START_MS=()
+declare -gA SCHED_SIM_FIN_MS=()
+SCHED_SIM_END=""
 declare -gA SUITE_CASE_NODE
 
 # SCHEDULE_OPT is set by the option parser (allParametric) before this file is sourced
@@ -315,6 +319,9 @@ sched_model_available() {
 # Start of a run
 # --------------------------------------------------
 
+SCHED_OBS_ROWS=0
+SCHED_REFRESH_AT=0
+
 sched_begin() {
     local node k i parts=""
     SCHED_ACTIVE=0
@@ -338,6 +345,9 @@ sched_begin() {
     sched_load_contention
     sched_estimate_queue
     sched_resolve
+    SCHED_OBS_ROWS=$(wc -l < "$(timings_obs_file)" 2>/dev/null | tr -d ' ')
+    SCHED_OBS_ROWS=${SCHED_OBS_ROWS:-0}
+    SCHED_REFRESH_AT=$(date +%s)
 
     if [ "$SCHED_MODE" == "fifo" ]; then
         ui_info "Scheduling: first come, first served (no timing history for these cases yet and no model of the nodes: see --calibrate; this run is recorded for the next one)"
@@ -424,7 +434,89 @@ sched_registry_refresh() {
     done
 }
 
+# --------------------------------------------------
+# Estimates during the run
+#
+# Cases that finish add rows to the history and teach the study (penalty per tag, speed per node).  When
+# a case of the run has finished since the last look (at most every PARAMETRIC_REFRESH_SECONDS, 30),
+# the estimates of the cases that are still waiting are made again from the new history:
+#   * a tag that reaches its minimum of finished cases gets estimates from then on (said once);
+#   * a run that placed cases by the model alone switches to planning by estimates;
+#   * cases that run already get an estimate too, so the plan knows when their node is free;
+#   * the live factor starts again at the switch (it measured the placeholder time scale).
+# Nothing is held back to wait for estimates.
+# --------------------------------------------------
+
+sched_refresh_estimates() {
+    local f rows now gap i tag key idx caseName node ref sp hx est
+    local oldMode=$SCHED_MODE oldKnown=$SCHED_KNOWN
+    local -A was=() said=()
+
+    [ "$SCHED_ACTIVE" -eq 1 ] || return 0
+    [ "$SCHED_SMOKE_PHASE" -ne 1 ] || return 0
+    f=$(timings_obs_file)
+    [ -f "$f" ] || return 0
+    rows=$(wc -l < "$f" 2>/dev/null | tr -d ' ')
+    rows=${rows:-0}
+    [ "$rows" -ne "$SCHED_OBS_ROWS" ] || return 0
+    gap=${PARAMETRIC_REFRESH_SECONDS:-30}
+    [[ "$gap" =~ ^[0-9]+$ ]] || gap=30
+    now=$(date +%s)
+    [ $((now - SCHED_REFRESH_AT)) -ge "$gap" ] || return 0
+    SCHED_OBS_ROWS=$rows
+    SCHED_REFRESH_AT=$now
+
+    for ((i=0;i<${#SUITE_Q_TAG[@]};i++)); do
+        sched_usable "$i" && was[${SUITE_Q_TAG[$i]}]=1
+    done
+
+    sched_load_speeds
+    sched_load_contention
+    sched_estimate_queue
+    sched_resolve
+
+    for ((i=0;i<${#SUITE_Q_TAG[@]};i++)); do
+        tag=${SUITE_Q_TAG[$i]}
+        if sched_usable "$i" && [ -z "${was[$tag]:-}" ] && [ -z "${said[$tag]:-}" ]; then
+            said[$tag]=1
+            ui_info "Estimates are available for tag $tag now ($(timings_done_count "$tag") finished cases): the rest of the plan uses them"
+        fi
+    done
+
+    if [ "$oldMode" == "model" ] && [ "$SCHED_MODE" != "model" ]; then
+        ui_info "Scheduling by timing history from here on (before: placement by the model of the nodes alone)"
+        SCHED_LIVE_F=()
+    elif [ "$oldMode" != "model" ] && [ "$SCHED_MODE" == "model" ]; then
+        SCHED_MODE=$oldMode        # cannot go back: estimates only get better
+    fi
+
+    # the cases that run already: an estimate, so the plan knows when their node is free
+    if [ "$SCHED_MODE" != "model" ]; then
+        for key in "${!SCHED_RUN_NODE[@]}"; do
+            tag=${key%%|*}; caseName=${key#*|}; node=${SCHED_RUN_NODE[$key]}
+            for ((i=0;i<${#SUITE_Q_TAG[@]};i++)); do
+                [ "${SUITE_Q_TAG[$i]}" == "$tag" ] && [ "${SUITE_Q_CASE[$i]}" == "$caseName" ] || continue
+                sched_usable "$i" || break
+                ref=${SCHED_REF[$i]}; sp=${SCHED_SPEED[$node]:-1}
+                hx=$(sched_h_at "$node" "$(lt_busy_ranks "$node")")
+                est=$(awk -v r="$ref" -v s="$sp" -v h="$hx" 'BEGIN { printf "%.0f", r / s * (1 + h) }')
+                [ "$est" -ge 1 ] && SCHED_RUN_EST[$key]=$est
+                break
+            done
+        done
+    fi
+    SCHED_PLAN_DIRTY=1
+    return 0
+}
+
 sched_mark_dirty() { SCHED_PLAN_DIRTY=1; }
+
+# Times of a case as they are SHOWN and recorded at launch: the replay of the plan (it includes what
+# later cases on the node cost the earlier ones), else the plan itself.  Decisions (where, in which
+# order, whether to wait) always use SCHED_PLAN_*.
+sched_view_start_ms() { printf '%s' "${SCHED_SIM_START_MS[$1]:-${SCHED_PLAN_START_MS[$1]:--1}}"; }
+sched_view_fin_ms()   { printf '%s' "${SCHED_SIM_FIN_MS[$1]:-${SCHED_PLAN_FIN_MS[$1]:--1}}"; }
+sched_view_end()      { printf '%s' "${SCHED_SIM_END:-$SCHED_PLAN_END}"; }
 
 # Called right after a case was started on a node
 sched_note_launch() {
@@ -437,11 +529,12 @@ sched_note_launch() {
     local hx planDur=""
     # The plan knows which cases will share the node with this one later; a case that
     # starts first meets an empty node and would be estimated far too short otherwise.
-    if [ "${SCHED_PLAN_NODE[$idx]:-}" == "$node" ] && [ "${SCHED_PLAN_START_MS[$idx]:--1}" -ge 0 ] && \
-       [ "${SCHED_PLAN_FIN_MS[$idx]:--1}" -gt "${SCHED_PLAN_START_MS[$idx]:--1}" ]; then
+    local vs vf
+    vs=$(sched_view_start_ms "$idx"); vf=$(sched_view_fin_ms "$idx")
+    if [ "${SCHED_PLAN_NODE[$idx]:-}" == "$node" ] && [ "$vs" -ge 0 ] && [ "$vf" -gt "$vs" ]; then
         # (the plan already includes the live correction of the node: take it out again, it is
         # applied separately to the running cases)
-        planDur=$(awk -v f="${SCHED_PLAN_FIN_MS[$idx]}" -v s="${SCHED_PLAN_START_MS[$idx]}" -v lf="$(sched_live_factor "$node")" \
+        planDur=$(awk -v f="$vf" -v s="$vs" -v lf="$(sched_live_factor "$node")" \
             'BEGIN { l = (lf > 0) ? lf : 1; printf "%.0f", (f - s) / 1000 / l }')
     fi
     if [ "$known" -eq 1 ] && [ -n "$planDur" ] && [ "$planDur" -ge 1 ]; then
@@ -606,6 +699,7 @@ sched_run_plan() {
     sched_write_plan_input "$pendName" "$in"
     SCHED_PLAN_ORDER=()
     SCHED_PLAN_NODE=(); SCHED_PLAN_START_MS=(); SCHED_PLAN_FIN_MS=(); SCHED_PLAN_OVER=(); SCHED_PLAN_UTIL=()
+    SCHED_SIM_START_MS=(); SCHED_SIM_FIN_MS=(); SCHED_SIM_END=""
     SCHED_PLAN_END=0
 
     if ! awk -f "$PARAMETRIC_CORE_DIR/contention.awk" -f "$PARAMETRIC_CORE_DIR/plan.awk" "$in" > "$out" 2>/dev/null; then
@@ -629,6 +723,13 @@ sched_run_plan() {
                 SCHED_PLAN_OVER[$a]=${f:-0}
                 ;;
             T) s=${a/./}; SCHED_PLAN_END=$(( (10#$s + 500) / 1000 )) ;;
+            S)
+                if [[ "$c" =~ ^[0-9]+\.[0-9]+$ ]] && [[ "$d" =~ ^[0-9]+\.[0-9]+$ ]]; then
+                    s=${c/./}; SCHED_SIM_START_MS[$a]=$((10#$s))
+                    s=${d/./}; SCHED_SIM_FIN_MS[$a]=$((10#$s))
+                fi
+                ;;
+            V) if [[ "$a" =~ ^[0-9]+\.[0-9]+$ ]]; then s=${a/./}; SCHED_SIM_END=$(( (10#$s + 500) / 1000 )); fi ;;
             U) SCHED_PLAN_UTIL[$a]="$c" ;;
         esac
     done < "$out"
@@ -739,6 +840,8 @@ sched_pick_next() {
         if [ "$st" -eq 2 ]; then return 2; fi
         if [ "$st" -eq 1 ]; then SCHED_SMOKE_PHASE=2; SCHED_PLAN_DIRTY=1; fi
     fi
+
+    sched_refresh_estimates
 
     if [ "$SCHED_PLAN_DIRTY" -eq 1 ] || [ $(( $(date +%s) - SCHED_PLAN_AT )) -ge 20 ]; then
         if ! sched_run_plan "$pendName"; then

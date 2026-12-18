@@ -64,13 +64,20 @@ while time.time() < deadline:
             ans = seq[min(n - 1, len(seq) - 1)]
             os.write(fd, (ans + '\n').encode())
             buf += '#'
+        elif re.search(r'Your choice \[\w/\w\]: $', buf):
+            # --append-from questions: mode "choose:k,i" gives one letter per question, in order
+            # (an empty letter = just Enter, which cancels)
+            seq = mode.split(':', 1)[1].split(',') if mode.startswith('choose:') else ['']
+            n = len(re.findall(r'Your choice \[\w/\w\]: ', buf))
+            os.write(fd, (seq[min(n - 1, len(seq) - 1)] + '\n').encode())
+            buf += '#'
         elif buf.endswith('Enter alone cancels): ') and 'r' not in answered:
             answered.add('r')
             ans = {'empty': ''}.get(mode, 'residuals are diverging')
             os.write(fd, (ans + '\n').encode())
         elif buf.rstrip().endswith('[y/N]') and 'y' not in answered:
             answered.add('y')
-            os.write(fd, (('y' if mode == 'yes' else 'n') + '\n').encode())
+            os.write(fd, (('y' if (mode == 'yes' or mode.startswith('choose:')) else 'n') + '\n').encode())
         elif re.search(r'Choose \[1/2\] \(default 2\): $', buf) and 'c' not in answered:
             answered.add('c')
             os.write(fd, b'2\n' if mode != 'whole' else b'1\n')

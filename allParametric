@@ -55,6 +55,9 @@ CAL_REPEAT=""
 CAL_DEFAULT=0
 CLEAN_MODEL=0
 FORGET_TAGS=()
+APPEND_SRC=""
+APPEND_DUP=""
+APPEND_PREFER=""
 DRY_RUN=0
 CLEAN_YES=0
 SEEN_OPTS=" "
@@ -102,6 +105,13 @@ Tags and numbering
       --renumber-tags T...  Renumber the cases of the given tags in order
   -S, --start N           First number for --renumber-tags (default 1)
   -M, --merge-tags        Copy tag results into the main result tree
+      --append-from DIR   Add the cases of another study folder (other PC, HPC) to this one: they get
+                          the next free numbers, with their tables, logs and timing history
+                          [--tag T] [-n] [-y]
+      --on-duplicate keep|skip      With --append-from: a case with the same tag and parameters exists here:
+                                    keep it under a new number, or skip it (else you are asked)
+      --prefer-model existing|incoming  With --append-from: both models have the entry, with different
+                                    values: keep this study's or the folder's (else you are asked)
 
 Taking a node away from a RUNNING suite (somebody else needs it; the next run uses nodes.conf)
       --stop-node N...    No new case goes to these nodes; running cases there finish; asks for a comment
@@ -110,7 +120,8 @@ Taking a node away from a RUNNING suite (somebody else needs it; the next run us
       --start-node N...   Give the nodes back; the scheduler plans with them again
 
 Scheduling (cases are placed by what earlier runs took; see README)
-  -P, --plan              Show which case would run where and when; starts nothing
+  -P, --plan              Show which case would run where and when; starts nothing (add -a, -b or -d to see the
+                          case numbers of that run mode)
   -C, --calibrate [C...]  Measure the nodes for the scheduler with the benchmark case(s) C (names as
                           -P shows them; default: the cheapest finished case of every tag): the case
                           alone on every node (node speed) and 1, 2, 3 ... copies at once up to the
@@ -391,6 +402,32 @@ parse_args() {
                 set_command merge-tags "$arg" || return 1
                 curList=""
                 ;;
+            --append-from)
+                set_command append-from "$arg" || return 1
+                takeValue || return 1
+                # relative to where the command is typed (the engine changes into the study folder later)
+                case "$value" in
+                    /*) APPEND_SRC=$value ;;
+                    *)  APPEND_SRC=$PWD/$value ;;
+                esac
+                seen_opt append-from; curList=""
+                ;;
+            --on-duplicate)
+                takeValue || return 1
+                case "${value,,}" in
+                    keep|skip) APPEND_DUP=${value,,} ;;
+                    *) die "--on-duplicate must be keep or skip (got '$value')"; return 1 ;;
+                esac
+                seen_opt on-duplicate; curList=""
+                ;;
+            --prefer-model)
+                takeValue || return 1
+                case "${value,,}" in
+                    existing|incoming) APPEND_PREFER=${value,,} ;;
+                    *) die "--prefer-model must be existing or incoming (got '$value')"; return 1 ;;
+                esac
+                seen_opt prefer-model; curList=""
+                ;;
             --reset-sequence)
                 set_command reset-sequence "$arg" || return 1
                 curList=""
@@ -585,6 +622,12 @@ validate_args() {
             return 1
         fi
     fi
+    if has_opt on-duplicate || has_opt prefer-model; then
+        if [ "$cmd" != "append-from" ]; then
+            die "--on-duplicate and --prefer-model only apply to --append-from"
+            return 1
+        fi
+    fi
     if has_opt model && [ "$cmd" != "clean" ]; then
         die "--model only applies to -x (clean): it removes the model of the study as well"
         return 1
@@ -610,7 +653,7 @@ validate_args() {
 
 
     # Run modes only make sense for a run.
-    if [ -n "$MODE" ] && [ "$cmd" != "run" ]; then
+    if [ -n "$MODE" ] && [ "$cmd" != "run" ] && [ "$cmd" != "plan" ]; then
         die "$MODE_OPT only applies to a run, not to $shown"
         return 1
     fi
@@ -667,6 +710,11 @@ validate_args() {
             ;;
     esac
 
+    if [ "$cmd" == "append-from" ] && [ -z "$APPEND_SRC" ]; then
+        die "--append-from needs the folder to read"
+        return 1
+    fi
+
     if has_opt tag && [ ${#TAG_FILTER[@]} -eq 0 ]; then
         die "--tag needs at least one tag name"
         return 1
@@ -707,7 +755,7 @@ validate_args() {
     fi
     if has_opt tag; then
         case "$cmd" in
-            run|clean|rerun-unfinished|merge-tags|check|plan|calibrate) ;;
+            run|clean|rerun-unfinished|merge-tags|check|plan|calibrate|append-from) ;;
             delete-tags|renumber-tags)
                 die "--tag does not apply to $shown; name the tags directly (e.g. -t coarse fine)"
                 return 1
@@ -721,7 +769,7 @@ validate_args() {
 
     if [ "$DRY_RUN" -eq 1 ]; then
         case "$cmd" in
-            delete-cases|delete-tags|renumber-tags|rerun|rerun-unfinished|clean|terminate|calibrate|forget-timings|stop-node|start-node) ;;
+            delete-cases|delete-tags|renumber-tags|rerun|rerun-unfinished|clean|terminate|calibrate|forget-timings|stop-node|start-node|append-from) ;;
             *) die "--dry-run does not apply to $shown"; return 1 ;;
         esac
     fi
@@ -956,6 +1004,7 @@ source "$PARAMETRIC_CORE_DIR/schedule.sh"
 source "$PARAMETRIC_CORE_DIR/schedcmd.sh"
 source "$PARAMETRIC_CORE_DIR/calibrate.sh"
 source "$PARAMETRIC_CORE_DIR/nodestop.sh"
+source "$PARAMETRIC_CORE_DIR/append.sh"
 
 handle_failed_run() {
 
@@ -1101,6 +1150,11 @@ if [ "$COMMAND" == "forget-timings" ]; then
     else
         for _t in "${FORGET_TAGS[@]}"; do timings_forget "$_t" || exit 1; done
     fi
+    exit 0
+fi
+
+if [ "$COMMAND" == "append-from" ]; then
+    append_command || exit 1
     exit 0
 fi
 

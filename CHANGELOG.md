@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-19 — `--append-from`; `-P` numbers; estimates during the run; realistic planned times
+
+- **`--append-from <folder>`** adds the cases of another study folder (other PC, HPC) to this one: next free
+  numbers (c1..c8 after c64 become c65..c72), result folders, logs, caseMatrix/paramTable rows, timing
+  history and the learned model, merged by column name.  `--tag T` names the target tag; duplicates (same tag
+  and parameter values) are kept under new numbers or skipped (`--on-duplicate`, else asked); contradicting
+  model entries are shown and one side is chosen (`--prefer-model`, else asked).  The folder is only read; the
+  plan is shown first (`-n` stops there); replaced tables are backed up, a failure rolls back, a crash is
+  rolled back by the next import.  Names that could leave the folder are ignored.
+- **`-P` numbers like the run.**  `No.` is the case number, `Order` the place in the plan; `-P -a` shows the
+  numbers of an appending run.
+- **Estimates during the run.**  When cases finish, the estimates of the waiting cases are made again (at most
+  every 30 s): a tag that reaches 5 finished cases gets estimates, a model-only run switches to planning by
+  history, running cases get an estimate, the live factor restarts.  Nothing waits for it.
+- **Planned times count later arrivals.**  After the plan, every node is replayed over time with the slowdown
+  curves; `-P` shows the replay's times and the estimate recorded at launch comes from it.  Decisions are
+  unchanged.  (The learned penalties, which had absorbed the optimism, settle back over the next runs.)
+- **`--show-timings`** applies the node speeds, so the typical error is no longer inflated by slow nodes.
+
 ## 2026-12-18 — No times without history; one wait message; nothing in the study with `--default`
 
 - **Model mode shows no times.**  A study without history (fewer than 5 finished cases per tag) is placed by

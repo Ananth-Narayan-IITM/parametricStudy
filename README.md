@@ -594,6 +594,26 @@ The engine remembers how long every finished case took and uses that to decide
 - **Without either** (no history, no model) the cases start in queue order, first come, first served.
 - `scheduling fifo` (paramDict) or `--schedule fifo` switches all of it off for a run.
 
+- **`-P` numbers like the run.**  The `No.` column is the case number (`h0R21v17` -> 17), the number
+  every other command shows; `Order` is only the place in the plan.  `-P` takes the run mode:
+  `-P -a` shows the numbers an appending run will give (they continue after the highest case),
+  `-P` alone (or with `-b`, `-d`) the numbers of a run that starts afresh.
+- **Estimates arrive during the run.**  Every finished case adds a row to the history.  When at least one
+  case finished since the last look (and 30 s have passed, `PARAMETRIC_REFRESH_SECONDS`), the cases that
+  still wait are estimated again: a tag that reaches 5 finished cases gets estimates from then on (one
+  message per tag), a run that placed cases by the model alone switches to planning by estimates
+  ("Scheduling by timing history from here on"), the cases that run get an estimate too, and the live
+  factor starts again.  Nothing is held back to wait for estimates, so this only helps cases that are
+  still waiting: a study with more cases than free slots, a held case, a `-r` resume.
+- **The times shown count what later cases cost.**  The planner places a case with the slowdown caused by
+  the cases placed before it; a case placed later on the same node slows the earlier ones too.  After the
+  plan is made, each node is replayed over time with the same assignment and the slowdown curves.  The
+  replay decides nothing (where, in which order and whether to wait come from the plan); its times are
+  the ones shown in `-P` (start, end, predicted end) and recorded as the estimate at launch.  A node
+  without a slowdown curve keeps the planned times.
+- **`--show-timings` uses the node speeds** of the planner, so a case that ran on a slow node is not an
+  expensive case: the "typical error" is that of the estimator, not of the nodes.
+
 - **The plan follows what really happens.**  `--calibrate` times a case alone on a
   node as well as with others beside it; a node that runs several cases at once is slower than that (shared memory
   bandwidth, other users).  During the run the scheduler compares every finished case
@@ -1058,6 +1078,38 @@ intermediate case leaves the next number unchanged.  The number is recomputed
 from the results on disk for every command, so nothing has to be "reset";
 `-l` shows the next case.  (`--reset-sequence` is kept only to print that
 notice.)
+
+### Adding the cases of another study (`--append-from`)
+
+The same study can be run in two places (this PC and the HPC): each folder has its own cases,
+tables and history, and both start at `c1`.  Copy the other folder next to this study (or mount it)
+and add its cases:
+
+```bash
+allParametric --append-from /data/hpcRun                 # tags of the folder = tags of this study
+allParametric --append-from /data/hpcRun --tag coarse    # everything into the tag "coarse" of this study
+allParametric --append-from /data/hpcRun -n              # show the plan, change nothing
+```
+
+(`--append` / `-a` is the run mode "keep the results"; the import has its own name.)
+
+What happens:
+
+| Step | Rule |
+|---|---|
+| Numbers | The cases get the next free numbers of **this** study, in the order of their old numbers: this study ends at `c64`, the folder has `c1`..`c8` -> `c65`..`c72`. |
+| Tags | Without `--tag` a tag of the folder goes to the tag of the same name here (it must exist here; names are yours to choose). With `--tag T` all cases go to `T`, which is needed when the folder has no tags and this study has. A study without tags takes the cases into its main folder (`--tag` does not apply). |
+| What follows a case | Result folder, logs, the rows of `caseMatrix.csv` and `paramTable.csv` (with the new name also in the job id), the timing history rows (`paramTimings/observations.csv`, with the tag of the target). The tables are merged by column name: a parameter only one side has is empty on the other side's rows. |
+| Same parameters | A case with the same tag and the same parameter values as one that exists here is a duplicate. `--on-duplicate keep` keeps it as a new case with the next number, `skip` leaves it out; without the option you are asked (with `-y`: keep). Several cases of the folder with equal parameters are not duplicates of each other. |
+| The model | `model.csv` (penalty per tag, speed per node), `nodeSpeed.csv` and `contention.csv` of the folder are merged into the model of this study. An entry only one side has is added. When both have the same entry with values that differ (more than 0.5 %) both are shown and you choose which to keep: `--prefer-model existing` (this study) or `incoming` (the folder); without the option you are asked (with `-y`: existing). A tag that was not imported brings no learned value. The default model of this PC is never touched. |
+| Safety | The folder is only read (and refused while a study runs there). This study is locked. Nothing changes before the plan is shown; `-n` stops there. The replaced tables are copied to `parametricImport/<time>/backup/`, `map.tsv` there lists old -> new names, and the history records the import. A failure undoes everything; a crash (power cut) is undone by the next `--append-from`. |
+
+Results land where the target tag keeps its results: in `tags/<tag>/` (not merged yet) or, for a study
+that merges its tags (`tagMerge true`, or the tag has been merged with `-M`), in the main
+`parametricStudy/` and `paramDatabase/` with the tag column.  Afterwards `-l`, `-m`, `-c`, `-R`, `-M`
+and `-P -a` see the new cases like any other.  Nodes of the other machine that this study does not know
+have speed 1.0 in the history; rank them in `system/nodeSpeed.conf` (or calibrate them) for estimates
+that mean something.
 
 ### Suite commands
 
@@ -3805,6 +3857,9 @@ after a list.
 | `-S N` | `--start` | First number for `--renumber-tags` (default 1) |
 |  | `--purge` | With `-t`: `--unlist` and delete the tag folder |
 | `-M` | `--merge-tags` | Copy tag results into the main result tree |
+|  | `--append-from DIR` | Add the cases of another study folder to this one (next numbers, tables, logs, history, model); see "Adding the cases of another study" |
+|  | `--on-duplicate keep\|skip` | With `--append-from`: what to do with a case that exists here already |
+|  | `--prefer-model existing\|incoming` | With `--append-from`: which value to keep when both models have the entry |
 | `-x` | `--clean` | Remove generated results (the model is kept) |
 |  | `--model` | With `-x`: also remove the study's model (`paramTimings/`); with `--default` also the default model of this PC |
 | `-b` | `--backup` | Run mode (default): back up previous results |
@@ -3857,11 +3912,12 @@ Removed or renamed (old spellings keep working unless noted):
 | `-t T...` | at least one tag | `--unlist`, `--purge`, `-n`, `-y` |
 | `--renumber-tags T...` | at least one tag | `-S`, `-n`, `-y` |
 | `-M` | | `-T`, `-y` |
+| `--append-from DIR` | the folder | `--tag` (one), `--on-duplicate`, `--prefer-model`, `-n`, `-y` |
 | `-x` | | `-T`, `--model` (and with it `--default`), `-n`, `-y` |
 | `-k` | | `-T`, `-y` |
 | `--stop-node N...` | at least one node | `--terminate`, `-W`, `-n`, `-y` |
 | `--start-node N...` | at least one node | `-W`, `-n`, `-y` |
-| `-P` | | `-T`, `--schedule`, `-y` |
+| `-P` | | `-T`, `--schedule`, `-a` `-b` `-d` (the numbers of that run), `-y` |
 | `-C [C...]` | benchmark cases (optional) | `--node`, `--repeat`, `--default`, `-T`, `-n`, `-y` |
 | `--show-timings` | | `-y` only (read-only) |
 | `--forget-timings [T...]` | | `--node`, `--default` (not together with tags), `-n`, `-y` |

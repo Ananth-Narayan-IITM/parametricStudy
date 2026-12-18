@@ -136,6 +136,68 @@ test_plan_without_a_curve_is_as_before() {
     assert_eq "100.000" "$(awk -F'\t' '$1 == "T" { print $2 }' "$f.out")" "three cases side by side take 100 s"
 }
 
+test_plan_replay_counts_what_later_cases_cost_the_earlier_ones() {
+    local f=$T_ROOT/p.in
+    printf 'CFG\torder\tlongest\nH\tn1\t1:0.5,2:1.0\nN\tn1\t3\t1.0\t1\t0\t0\t8\n' > "$f"
+    printf 'C\t1\t1\t100\t1\t*\t-\t0\t0\nC\t2\t1\t100\t1\t*\t-\t0\t0\nC\t3\t1\t100\t1\t*\t-\t0\t0\n' >> "$f"
+    awk -f "$CORE/contention.awk" -f "$CORE/plan.awk" "$f" > "$f.out"
+    # the plan itself is as before: the first case was placed on an empty node
+    near "$(awk -F'\t' '$1 == "A" && $2 == 1 { print $5 }' "$f.out")" 100 0.01 "the plan: the first case ends at 100 s (decisions are unchanged)"
+    # the replay: all three run together, each slowed by the other two (curve at 2 other ranks: 2x)
+    near "$(awk -F'\t' '$1 == "S" && $2 == 1 { print $5 }' "$f.out")" 200 0.01 "the replay: the first case really takes 200 s"
+    near "$(awk -F'\t' '$1 == "V" { print $2 }' "$f.out")" 200 0.01 "the replay ends at 200 s"
+    local planned
+    planned=$(awk -F'\t' '$1 == "T" { print $2 }' "$f.out")
+    awk -v t="$planned" 'BEGIN { exit !(t < 190) }'
+    assert_rc 0 $? "the plan alone said $planned s: too optimistic"
+}
+
+test_plan_replay_equals_the_plan_without_a_curve() {
+    local f=$T_ROOT/p.in
+    printf 'CFG\torder\tlongest\nN\tn1\t3\t1.0\t1\t0\t0\t8\n' > "$f"
+    printf 'C\t1\t1\t100\t1\t*\t-\t0\t0\nC\t2\t1\t60\t1\t*\t-\t0\t0\nC\t3\t1\t100\t1\t*\t-\t0\t0\n' >> "$f"
+    awk -f "$CORE/contention.awk" -f "$CORE/plan.awk" "$f" > "$f.out"
+    assert_eq "$(awk -F'\t' '$1 == "T" { print $2 }' "$f.out")" "$(awk -F'\t' '$1 == "V" { print $2 }' "$f.out")" "same end"
+    assert_eq "$(awk -F'\t' '$1 == "A" { print $2, $4, $5 }' "$f.out" | sort)" "$(awk -F'\t' '$1 == "S" { print $2, $4, $5 }' "$f.out" | sort)" "same times for every case"
+}
+
+test_plan_replay_waits_for_ranks_and_keeps_the_order() {
+    local f=$T_ROOT/p.in
+    # room for two 1-rank cases; the third waits for the first to end; slowdown 2x when two run together
+    printf 'CFG\torder\tlongest\nH\tn1\t1:1.0\nN\tn1\t2\t1.0\t1\t0\t0\t8\n' > "$f"
+    printf 'C\t1\t1\t100\t1\t*\t-\t0\t0\nC\t2\t1\t100\t1\t*\t-\t0\t0\nC\t3\t1\t100\t1\t*\t-\t0\t0\n' >> "$f"
+    awk -f "$CORE/contention.awk" -f "$CORE/plan.awk" "$f" > "$f.out"
+    local s3 f1
+    s3=$(awk -F'\t' '$1 == "S" && $2 == 3 { print $4 }' "$f.out")
+    f1=$(awk -F'\t' '$1 == "S" && $2 == 1 { print $5 }' "$f.out")
+    near "$f1" 200 0.01 "two cases together take 200 s each"
+    awk -v a="$s3" -v b="$f1" 'BEGIN { exit !(a >= b - 0.5) }'
+    assert_rc 0 $? "the third case starts when a slot is free ($s3 s, after $f1 s)"
+    # nothing is lost or started twice
+    assert_eq "3" "$(awk -F'\t' '$1 == "S"' "$f.out" | wc -l | tr -d ' ')" "one replay line per case"
+}
+
+test_plan_replay_running_cases_are_part_of_it() {
+    local f=$T_ROOT/p.in
+    printf 'CFG\torder\tlongest\nH\tn1\t1:1.0\nN\tn1\t4\t1.0\t1\t0\t0\t8\nR\tn1\t1\t100\t0\t0\n' > "$f"
+    printf 'C\t1\t1\t100\t1\t*\t-\t0\t0\n' >> "$f"
+    awk -f "$CORE/contention.awk" -f "$CORE/plan.awk" "$f" > "$f.out"
+    # the new case shares the node with the running one for its first part
+    local fin
+    fin=$(awk -F'\t' '$1 == "S" && $2 == 1 { print $5 }' "$f.out")
+    awk -v t="$fin" 'BEGIN { exit !(t > 100 && t <= 200.01) }'
+    assert_rc 0 $? "the case is slowed by the running one ($fin s)"
+}
+
+test_plan_replay_mawk_and_gawk_agree() {
+    command -v gawk >/dev/null 2>&1 && command -v mawk >/dev/null 2>&1 || { t_ok "only one awk installed here"; return 0; }
+    local f=$T_ROOT/p.in
+    printf 'CFG\torder\tlongest\nH\tn1\t1:0.5,2:1.0,4:2.5\nN\tn1\t4\t1.0\t1\t0\t0\t8\nN\tn2\t2\t0.5\t1\t0\t1\t8\nR\tn1\t2\t50\t0\t0\n' > "$f"
+    printf 'C\t1\t1\t100\t1\t*\t-\t0\t0\nC\t2\t1\t80\t1\t*\t-\t0\t0\nC\t3\t1\t60\t1\t*\t-\t0\t0\nC\t4\t2\t40\t1\t*\t-\t0\t0\nC\t5\t1\t30\t1\t*\t-\t0\t0\n' >> "$f"
+    assert_eq "$(mawk -f "$CORE/contention.awk" -f "$CORE/plan.awk" "$f" | grep -c '^[SV]')" "6" "six replay lines"
+    assert_eq "$(mawk -f "$CORE/contention.awk" -f "$CORE/plan.awk" "$f")" "$(gawk -f "$CORE/contention.awk" -f "$CORE/plan.awk" "$f")" "the same replay in mawk and gawk"
+}
+
 test_contention_mawk_and_gawk_agree() {
     command -v gawk >/dev/null 2>&1 && command -v mawk >/dev/null 2>&1 || { t_ok "only one awk installed here"; return 0; }
     local f=$T_ROOT/p.in
@@ -620,6 +682,50 @@ test_slow_without_history_the_model_places_the_cases() {
     assert_rc 0 $? "the fast node got more cases than the slow one ($onA against $onB)"
     assert_eq "6" "$(count_archives "$W" alpha)" "every case ran"
     export PARAMETRIC_MODEL_DIR="$T_ROOT/defaultModel"
+}
+
+test_slow_estimates_arrive_during_the_run_for_the_cases_still_waiting() {
+    # 8 slots (two nodes, 4 ranks each), 14 cases of 2-3 s: the first 8 start by the model alone,
+    # the other 6 wait; when the first ones have finished, they are planned by estimates
+    lc_suite "2.0 2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 3.0 3.1 3.2 3.3"
+    sed -i 's/^scheduling .*/scheduling auto;/' "$W/system/paramDict"
+    local m=$T_ROOT/model
+    mkdir -p "$m"
+    printf 'node,speed,host,wall,benchmark\nnodeA,1.0000,,10,x\nnodeB,0.5000,,20,x\n' > "$m/nodeSpeed.csv"
+    export PARAMETRIC_MODEL_DIR="$m"
+    export PARAMETRIC_REFRESH_SECONDS=1
+    eng -d -y
+    export PARAMETRIC_MODEL_DIR="$T_ROOT/defaultModel"
+    unset PARAMETRIC_REFRESH_SECONDS
+    assert_rc_out 0 "$RC" "the run"
+    local clean
+    clean=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g')
+    assert_contains "$clean" "Estimates are available for tag alpha now" "said when the tag has enough finished cases"
+    assert_eq "1" "$(printf '%s\n' "$clean" | grep -c 'Estimates are available for tag alpha')" "said once"
+    assert_contains "$clean" "Scheduling by timing history from here on" "the switch is said"
+    local before after
+    before=$(printf '%s\n' "$clean" | sed -n '1,/Scheduling by timing history/p' | grep 'Launching')
+    after=$(printf '%s\n' "$clean" | sed -n '/Scheduling by timing history/,$p' | grep 'Launching')
+    assert_not_contains "$before" " est " "no times before the estimates exist"
+    assert_contains "$after" " est " "later launch lines carry the estimate"
+    assert_eq "14" "$(count_archives "$W" alpha)" "every case ran"
+}
+
+test_slow_the_switch_never_happens_while_nothing_waits() {
+    # every case starts at once: no estimates come during the run, nothing changes
+    lc_suite "2.0 2.1 2.2"
+    sed -i 's/^scheduling .*/scheduling auto;/' "$W/system/paramDict"
+    local m=$T_ROOT/model
+    mkdir -p "$m"
+    printf 'node,speed,host,wall,benchmark\nnodeA,1.0000,,10,x\nnodeB,0.5000,,20,x\n' > "$m/nodeSpeed.csv"
+    export PARAMETRIC_MODEL_DIR="$m"
+    export PARAMETRIC_REFRESH_SECONDS=1
+    eng -d -y
+    export PARAMETRIC_MODEL_DIR="$T_ROOT/defaultModel"
+    unset PARAMETRIC_REFRESH_SECONDS
+    assert_rc_out 0 "$RC" "the run"
+    assert_not_contains "$OUT" "Scheduling by timing history from here on" "no switch"
+    assert_not_contains "$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | grep 'Launching')" " est " "no times at all"
 }
 
 test_slow_without_history_and_without_a_model_it_stays_first_come() {

@@ -651,7 +651,8 @@ test_cli_new_option_mistakes() {
     o=$("$ENGINE" "$W" -m --repeat 2 2>&1 </dev/null);        assert_contains "$o" "--repeat only applies to --calibrate" "--repeat with -m"
     o=$("$ENGINE" "$W" -C a --repeat 0 2>&1 </dev/null); assert_contains "$o" "must be an integer from 1 to 9" "a bad repeat count"
     o=$("$ENGINE" "$W" -P -C 2>&1 </dev/null);               assert_contains "$o" "Cannot combine" "two commands"
-    o=$("$ENGINE" "$W" -d -P 2>&1 </dev/null);               assert_contains "$o" "only applies to a run" "a run mode with --plan"
+    o=$("$ENGINE" "$W" -d -P 2>&1 </dev/null);               assert_contains "$o" "Schedule plan" "a run mode with --plan is allowed: the plan numbers like that run"
+    o=$("$ENGINE" "$W" -d -x 2>&1 </dev/null);               assert_contains "$o" "only applies to a run" "a run mode with another command is not"
     o=$("$ENGINE" "$W" -P -S 3 2>&1 </dev/null);             assert_contains "$o" "--start only applies" "a modifier of another command"
 }
 
@@ -722,8 +723,37 @@ test_plan_numbers_cases_like_the_run_when_results_exist() {
     eng -P
     assert_rc_out 0 "$RC" "plan with an earlier result present"
     local order
-    order=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$2 == "alpha" && $3 ~ /^c[0-9]+$/ { printf "%s ", $3 }' | sed 's/ $//')
+    order=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$3 == "alpha" && $4 ~ /^c[0-9]+$/ { printf "%s ", $4 }' | sed 's/ $//')
     assert_eq "c1 c2" "$order" "numbered from 1, as the run will do"
+    assert_contains "$OUT" "use  -P -a" "the note says how to see the numbers of an append"
+}
+
+test_plan_with_append_numbers_like_the_append_run() {
+    # -P -a shows the numbers that -a will give: they continue after the highest case
+    sched_suite "1 2"
+    mkdir -p "$W/tags/alpha/parametricStudy/c7"
+    eng -P -a
+    assert_rc_out 0 "$RC" "plan -a"
+    local clean rows
+    clean=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g')
+    rows=$(printf '%s\n' "$clean" | awk '$3 == "alpha" && $4 ~ /^c[0-9]+$/ { printf "%s=%s/%s ", $1, $4, $2 }' | sed 's/ $//')
+    assert_eq "8=c8/1 9=c9/2" "$rows" "No. is the case number, Order the place in the plan"
+    assert_contains "$clean" "continues after c7" "the mode is said"
+    # the real run gives the same numbers
+    eng -a -y
+    assert_rc_out 0 "$RC" "append run"
+    assert_contains "$OUT" "alpha/c8" "the run numbers the first case 8"
+    assert_contains "$OUT" "alpha/c9" "and the second 9"
+}
+
+test_plan_no_is_the_case_number_not_the_position() {
+    sched_suite "1 2 4 8"
+    hist_add "$W" alpha nodeA 1 "M=1;T=1:10" "M=2;T=1:20" "M=3;T=1:30" "M=4;T=1:40" "M=5;T=1:50" "M=6;T=1:60"
+    eng -P
+    assert_rc_out 0 "$RC" "plan"
+    local rows
+    rows=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$3 == "alpha" && $4 ~ /^c[0-9]+$/ { printf "%s=%s ", $4, $1 }' | sed 's/ $//')
+    assert_eq "c1=1 c2=2 c4=4 c3=3" "$rows" "the plan is reordered, the numbers are not"
 }
 
 test_plan_with_history_orders_and_places_the_cases() {
@@ -735,7 +765,7 @@ test_plan_with_history_orders_and_places_the_cases() {
     assert_contains "$OUT" "smoke test" "smoke cases marked"
     # c4 is M=8: the longest, third in order after the two smoke cases
     local order
-    order=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$2 == "alpha" && $3 ~ /^c[0-9]+$/ { printf "%s ", $3 }' | sed 's/ $//')
+    order=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$3 == "alpha" && $4 ~ /^c[0-9]+$/ { printf "%s ", $4 }' | sed 's/ $//')
     assert_eq "c1 c2 c4 c3" "$order" "two cheapest first, then the longest, then the rest"
     assert_contains "$OUT" "Predicted end" "a predicted end"
     assert_contains "$OUT" "Predicted load" "and the load per node"
@@ -749,7 +779,7 @@ test_plan_follows_the_node_ranking_file() {
     eng -P
     assert_contains "$OUT" "nodeB 0.1000 (you)" "your ranking is listed"
     local nodes
-    nodes=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$2 == "alpha" && $3 ~ /^c[0-9]+$/ { printf "%s ", $7 }')
+    nodes=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$3 == "alpha" && $4 ~ /^c[0-9]+$/ { printf "%s ", $8 }')
     assert_eq "nodeA nodeA " "$nodes" "two equal cases both go to the 10x faster node"
 }
 
@@ -763,11 +793,11 @@ test_plan_respects_tagnodes_conf() {
     eng -P
     assert_rc_out 0 "$RC" "plan with a strict tag/node rule"
     local nodes
-    nodes=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$2 == "alpha" && $3 ~ /^c[0-9]+$/ { print $7 }' | sort -u | tr '\n' ' ')
+    nodes=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$3 == "alpha" && $4 ~ /^c[0-9]+$/ { print $8 }' | sort -u | tr '\n' ' ')
     assert_eq "nodeB " "$nodes" "every case stays on the node of its tag"
     sed -i 's/^tagAffinityFallback.*/tagAffinityFallback true;/' "$W/system/paramDict"
     eng -P
-    nodes=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$2 == "alpha" && $3 ~ /^c[0-9]+$/ { print $7 }' | sort -u | tr '\n' ' ')
+    nodes=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$3 == "alpha" && $4 ~ /^c[0-9]+$/ { print $8 }' | sort -u | tr '\n' ' ')
     assert_eq "nodeA nodeB " "$nodes" "with the fallback the other node helps when that finishes the cases sooner"
     assert_contains "$OUT" "overflow" "and the overflow is marked"
 }
@@ -1015,14 +1045,14 @@ test_estimates_come_from_the_history_not_from_the_results() {
     eng -P
     assert_rc_out 0 "$RC" "plan with the history"
     local before after
-    before=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$2 == "alpha" && $3 ~ /^c[0-9]+$/ { print $3, $4, $5, $6 }')
+    before=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$3 == "alpha" && $4 ~ /^c[0-9]+$/ { print $4, $5, $6, $7 }')
     assert_match "$before" "c1 .*M=6" "the plan has estimates"
     eng -d -y
     eng -x -y
     assert_missing "$W/tags/alpha/parametricStudy" "no case data is left"
     assert_exists "$W/paramTimings/observations.csv" "the history is"
     eng -P
-    after=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$2 == "alpha" && $3 ~ /^c[0-9]+$/ { print $3, $4, $5, $6 }')
+    after=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$3 == "alpha" && $4 ~ /^c[0-9]+$/ { print $4, $5, $6, $7 }')
     awk -v b="$(printf '%s' "$before" | wc -l)" 'BEGIN { exit !(b >= 1) }'
     # the run added the six real cases to the same history; the estimate of each case stays what the
     # earlier finished cases of the same parameters were (within a second or two)
@@ -1388,4 +1418,24 @@ test_slow_random_scenarios_end_correctly() {
     out=$(bash "$TESTS_DIR/bin/soak_sched.sh" 4 5 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tail -25)
     OUT=$out
     if printf '%s' "$out" | grep -q "SOAK OK (4 scenarios, seed 5)"; then t_ok "four random scenarios"; else t_fail "four random scenarios" "$out"; fi
+}
+
+test_show_timings_error_accounts_for_the_node_speeds() {
+    # the same work ran on a fast and on a 2x slower node: with the node speeds applied the cases agree
+    sched_suite "1 2"
+    printf 'nodeA 1.0\nnodeB 0.5\n' > "$W/system/nodeSpeed.conf"
+    hist_add "$W" alpha nodeA 1 "M=1;T=1:10" "M=2;T=1:20" "M=3;T=1:30" "M=4;T=1:40" "M=5;T=1:50" "M=6;T=1:60"
+    hist_add "$W" alpha nodeB 1 "M=1;T=1:20" "M=2;T=1:40" "M=3;T=1:60" "M=4;T=1:80" "M=5;T=1:100" "M=6;T=1:120"
+    eng --show-timings
+    assert_rc_out 0 "$RC" "show-timings"
+    local err
+    err=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$1 == "alpha" && $2 ~ /^[0-9]+$/ { gsub(/%/, "", $3); print $3 }')
+    awk -v e="$err" 'BEGIN { exit !(e != "" && e + 0 <= 5) }'
+    assert_rc 0 $? "the typical error is small when the node speeds are applied (got '$err%')"
+    # without the speeds the same history looks 2x scattered
+    rm -f "$W/system/nodeSpeed.conf"
+    eng --show-timings
+    err=$(printf '%s\n' "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | awk '$1 == "alpha" && $2 ~ /^[0-9]+$/ { gsub(/%/, "", $3); print $3 }')
+    awk -v e="$err" 'BEGIN { exit !(e != "" && e + 0 > 15) }'
+    assert_rc 0 $? "equal speeds: the same rows are scattered, so the speeds really matter (got '$err%')"
 }

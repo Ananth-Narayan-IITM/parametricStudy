@@ -7,8 +7,8 @@
 # after the command line is parsed and validated, so hundreds of combinations
 # run in a few seconds without touching any study.
 
-COMMANDS=("" "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1" "-P" "-C" "--show-timings" "--forget-timings")
-MODIFIERS=("-a" "-b" "-d" "-n" "-y" "-s" "--unlist" "--purge" "-T alpha" "-S 3" "-W why" "--schedule fifo" "--repeat 3" "--node nodeA" "--model" "--default")
+COMMANDS=("" "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1" "-P" "-C" "--show-timings" "--forget-timings" "--append-from /tmp")
+MODIFIERS=("-a" "-b" "-d" "-n" "-y" "-s" "--unlist" "--purge" "-T alpha" "-S 3" "-W why" "--schedule fifo" "--repeat 3" "--node nodeA" "--model" "--default" "--on-duplicate skip" "--prefer-model incoming")
 
 cmd_kind() {
     case "$1" in
@@ -30,6 +30,7 @@ cmd_kind() {
         "-C")              echo calibrate ;;
         "--show-timings")         echo timings ;;
         "--forget-timings")       echo forget ;;
+        "--append-from /tmp")     echo append ;;
     esac
 }
 
@@ -37,12 +38,12 @@ cmd_kind() {
 expected_valid() {
     local kind=$1 mod=$2
     case "$mod" in
-        -a|-b|-d)  [ "$kind" == run ] ;;
+        -a|-b|-d)  [ "$kind" == run ] || [ "$kind" == plan ] ;;
         -y)        return 0 ;;
-        -n)        case "$kind" in delcases|deltags|rentags|rerun|resume|clean|terminate|calibrate|forget) return 0 ;; *) return 1 ;; esac ;;
+        -n)        case "$kind" in delcases|deltags|rentags|rerun|resume|clean|terminate|calibrate|forget|append) return 0 ;; *) return 1 ;; esac ;;
         -s)        return 0 ;;     # accepted and ignored: partial results are always written
         --unlist|--purge) [ "$kind" == deltags ] ;;
-        "-T alpha") case "$kind" in run|clean|resume|merge|check|plan|calibrate) return 0 ;; *) return 1 ;; esac ;;
+        "-T alpha") case "$kind" in run|clean|resume|merge|check|plan|calibrate|append) return 0 ;; *) return 1 ;; esac ;;
         "-S 3")    [ "$kind" == rentags ] ;;
         "-W why")  [ "$kind" == terminate ] ;;
         "--schedule fifo") case "$kind" in run|resume|plan) return 0 ;; *) return 1 ;; esac ;;
@@ -50,6 +51,7 @@ expected_valid() {
         "--node nodeA") [ "$kind" == calibrate ] || [ "$kind" == forget ] ;;
         "--model") [ "$kind" == clean ] ;;
         "--default") [ "$kind" == calibrate ] || [ "$kind" == forget ] ;;
+        "--on-duplicate skip"|"--prefer-model incoming") [ "$kind" == append ] ;;
     esac
 }
 
@@ -80,8 +82,8 @@ test_every_command_with_every_modifier() {
 test_every_pair_of_commands() {
     new_suite ok
     local a b ka kb bad=0 n=0 skip
-    for a in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1" "-P" "-C" "--show-timings" "--forget-timings"; do
-        for b in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1" "-P" "-C" "--show-timings" "--forget-timings"; do
+    for a in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1" "-P" "-C" "--show-timings" "--forget-timings" "--append-from /tmp"; do
+        for b in "-m" "-l" "-r" "-R c1" "-c c1" "-D c1" "-t beta" "--renumber-tags beta" "-M" "-x" "-H" "-k" "-X c1" "-P" "-C" "--show-timings" "--forget-timings" "--append-from /tmp"; do
             ka=$(cmd_kind "$a"); kb=$(cmd_kind "$b")
             # shellcheck disable=SC2086
             parse_only $a $b
