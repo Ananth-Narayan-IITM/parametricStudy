@@ -20,6 +20,10 @@
 * Cases get `OMP_NUM_THREADS=1` and MPI core binding off (`ompNumThreads`, `mpiBinding`): concurrent MPI cases no longer share cores.
 * Big deletions (`-d`, `-x`, `-t`, `-D`, `--forget-timings`) list the cases to be deleted with the comments of paramDict and, on a terminal, ask for a typed random code (bold, own colour, mixed case without look-alike characters, shown as `A | b | C | d | E` so it cannot be pasted); `-y` skips the code.
 * START/DONE/FAILED lines show `[running n, queued m]` like the bash engine; the 30-second progress line is removed.
+* `-C` / `-C --default` work without any case: built-in solver-free benchmark (`benchmark/`); the node is probed before each level and other people's load is reported.
+* Scheduling model: the slowdown is a function of the busy cores in total (ours + other people's), relative to the cores of the case alone; `contention.csv` is indexed by busy cores.
+* `parametricSuite/load.csv`: load of every node during a run.
+* Old bash option names accepted again: `--run-info --suite-status --rerun-unfinished --tags --nodes --repeats --remove-tag-dirs -s --reset-sequence`; `-f -N --renumber` explain what replaced them.
 * Fix: the smoke test now waits for the containers of its nodes (container name was empty).
 * Renamed paramstudy to parametricStudy (command, package, environment variables).
 * Ported: `coreScreening` (`--core-screening`), `continueFromPrevious` (state `SKIPPED` for a stopped chain), `storeAllTime`; examples 11-13.

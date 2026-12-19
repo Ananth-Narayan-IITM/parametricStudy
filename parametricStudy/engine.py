@@ -235,6 +235,7 @@ class Engine:
         self._wait_reported: set[str] = set()
         self._allow_new = True  # may the scheduler pick a node whose container is not prepared yet?
         self._pending_ref: list[Job] = []
+        self._load_logged: dict[str, float] = {}
         self._reserved: dict[str, str] = {}  # case -> node that is preparing its container for it
         self._lock = threading.Lock()
         self.suite_dir = study.root / "parametricSuite"
@@ -305,6 +306,31 @@ class Engine:
         if n.name not in names and n.stopped:
             self.ui.info(f"node {n.name} given back")
         n.stopped = n.name in names
+
+    def _log_load(self, n: NodeRT, now: float) -> None:
+        """@brief Append the load of a node to ``parametricSuite/load.csv`` (at most every 30 s per node).
+
+        The probes run all the time (every ``pollInterval`` while the node has our cases, else every
+        ``nodeLoadInterval``); this keeps a record of what they saw: busy cores, ours, and other people's.
+
+        @param n Node state after a probe.
+        @param now Clock time.
+        """
+        if not n.online or now - self._load_logged.get(n.name, -1e9) < 30:
+            return
+        self._load_logged[n.name] = now
+        f = self.suite_dir / "load.csv"
+        try:
+            self.suite_dir.mkdir(parents=True, exist_ok=True)
+            new = not f.is_file()
+            with f.open("a", encoding="utf-8") as fh:
+                if new:
+                    fh.write("time,node,busy,ours,foreign,running_cases\n")
+                fh.write(
+                    f"{int(now)},{n.name},{n.busy:.2f},{n.our_ranks()},{n.foreign():.2f},{len(n.active)}\n"
+                )
+        except OSError:
+            pass  # a full disk must not stop a run
 
     def check_foreign_load(self, n: NodeRT) -> str | None:
         """@brief Warn (once per episode) when a node is over capacity.
@@ -978,6 +1004,7 @@ class Engine:
             for n in due:
                 self._apply_stop_files(n)
                 self.check_foreign_load(n)
+                self._log_load(n, now)
             for n in due:
                 if not n.online and n.fail_since is None:
                     n.fail_since = now

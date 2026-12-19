@@ -6,8 +6,10 @@ from __future__ import annotations
 import math
 import shutil
 import time
+from pathlib import Path
 
 from .commands_run import parse_case_ref, preflight
+from .config import Study
 from .context import Ctx, UserError
 from .engine import ActiveJob, Engine
 from .scheduler import Job
@@ -58,6 +60,43 @@ def _bench_cases(ctx: Ctx) -> list[tuple[str, str]]:
     return out
 
 
+BENCH_CASE = Path(__file__).resolve().parent.parent / "benchmark" / "bench"
+BENCH_NAME = "builtin benchmark"
+
+
+def make_bench_study(study: Study) -> Study:
+    """@brief A throw-away study that runs the built-in solver-free benchmark on the nodes of ``study``.
+
+    It reuses the settings of the real study (nodes, ssh, runtime, container, load guard ...) but has its own case: a
+    fixed amount of CPU work.  The folder is ``parametricSuite/benchStudy`` and is removed after the calibration.
+
+    @param study The real study.
+    @return The benchmark study.
+    """
+    root = study.root / "parametricSuite" / "benchStudy"
+    shutil.rmtree(root, ignore_errors=True)
+    shutil.copytree(BENCH_CASE, root, symlinks=True)
+    real = study.root / "system" / "paramDict"
+    nodes = study.root / str(study.main.get("nodesFile", "system/nodes.conf"))
+    if nodes.is_file():  # a study that runs on this PC only may have no node list
+        shutil.copy2(nodes, root / "system" / "nodes.conf")
+    own = (root / "system" / "paramDict").read_text()
+    overrides = """
+// -- the benchmark itself (later entries win over the settings copied from the real study) --
+tag false; tagCases (); tagMerge false;
+nodesFile system/nodes.conf;
+sets ((1 1));
+geoParameters ();
+smokeCases 0;
+coreScreening false;
+continueFromPrevious false;
+storeAllTime no;
+"""
+    text = (real.read_text() if real.is_file() else "") + "\n" + own + overrides
+    (root / "system" / "paramDict").write_text(text)
+    return Study(root)
+
+
 def cmd_calibrate(ctx: Ctx) -> int:
     """@brief ``-C [C...]``: measure node speed and slowdown under load with benchmark cases.
 
@@ -70,10 +109,17 @@ def cmd_calibrate(ctx: Ctx) -> int:
     """
     study, ui, a = ctx.study, ctx.ui, ctx.args
     preflight(ctx)
-    benches = _bench_cases(ctx)
-    if not benches:
-        raise UserError("no benchmark case", "run some cases first, or name one:  parametricStudy -C c1")
-    eng = Engine(study, ui, ctx.model)
+    named = bool(a.calibrate)
+    benches = _bench_cases(ctx) if (named or not a.default) else []
+    # no case named, and either the default model (a PC-wide measurement) or no case finished yet:
+    # load the nodes with the built-in solver-free benchmark, no case of the study is needed
+    builtin = not named and (bool(a.default) or not benches)
+    cstudy = study
+    if builtin:
+        cstudy = make_bench_study(study)
+        benches = [(cstudy.tags[0].name, f"{cstudy.tags[0].prefix}1")]
+        ui.info(f"{BENCH_NAME}: a fixed amount of CPU work, the study's own cases are not used")
+    eng = Engine(cstudy, ui, ctx.model)
     eng.connect()
     wanted = set(a.node or [])
     if wanted - set(eng.rt):
@@ -93,19 +139,33 @@ def cmd_calibrate(ctx: Ctx) -> int:
             k = max(
                 1,
                 min(n.safe_ranks, max(0, int(n.phys - n.busy)))
-                // max(1, study.tag(benches[0][0]).processors),
+                // max(1, cstudy.tag(benches[0][0]).processors),
             )
-            ui.info(f"{n.name}: alone x{reps}, then 1..{k} copies x{reps} (benchmark {benches[0][1]})")
+            ui.info(
+                f"{n.name}: alone x{reps}, then 1..{k} copies x{reps} "
+                f"(benchmark {BENCH_NAME if builtin else benches[0][1]})"
+            )
+        if builtin:
+            shutil.rmtree(cstudy.root, ignore_errors=True)
         return 0
     ui.title("Calibration")
+    if eng.containers is not None:  # the benchmark runs in the node's container: make it ready first
+        for n in nodes:
+            err = eng.prepare_node_now(n)
+            if err:
+                raise UserError(f"node {n.name} cannot run the benchmark: {err}")
     walls: dict[str, dict[str, float]] = {}  # node -> bench -> alone wall
     lad: dict[str, dict[int, list[float]]] = {}
+    others: dict[str, list[float]] = {}  # node -> busy cores of other people seen before each batch
     base = study.root / "parametricSuite" / "calibration"
     shutil.rmtree(base, ignore_errors=True)
     try:
         for tn, cn in benches:
-            tag = study.tag(tn)
-            params = dict(zip(tag.param_names, dict(Store(study, tag).matrix())[cn]))
+            tag = cstudy.tag(tn)
+            if builtin:
+                params = dict.fromkeys(tag.param_names, "1")
+            else:
+                params = dict(zip(tag.param_names, dict(Store(study, tag).matrix())[cn]))
             for n in nodes:
                 # never more copies than the node's safe ranks, and never more than its FREE cores:
                 # a shared machine must not be pushed over by a measurement
@@ -114,6 +174,8 @@ def cmd_calibrate(ctx: Ctx) -> int:
                 ladder = [1] if (yard is not None and n is yard) else list(range(1, kmax + 1))
                 for k in ladder:
                     for rep in range(reps):
+                        eng._probe_one(n)  # nothing of ours runs now: everything busy is somebody else's
+                        others.setdefault(n.name, []).append(n.busy)
                         batch: list[ActiveJob] = []
                         for i in range(k):
                             j = Job(tn, f"__cal_{n.name}_{k}_{rep}_{i}", tag.processors, 0, params)
@@ -136,6 +198,10 @@ def cmd_calibrate(ctx: Ctx) -> int:
                         lad.setdefault(n.name, {}).setdefault(k, []).extend(ws)
     finally:
         shutil.rmtree(base, ignore_errors=True)
+        if builtin:
+            shutil.rmtree(cstudy.root, ignore_errors=True)
+        if eng.containers is not None:
+            eng.containers.teardown()
     alone = {n: sum(math.log(w) for w in d.values()) / len(d) for n, d in walls.items() if d}
     gm = {n: math.exp(v) for n, v in alone.items()}
     fastest = min(gm.values())
@@ -145,13 +211,26 @@ def cmd_calibrate(ctx: Ctx) -> int:
     else:
         speeds = {n: (fastest / w, w) for n, w in gm.items()}
     cont: dict[str, list[tuple[int, float]]] = {}
+    procs = max(1, cstudy.tag(benches[0][0]).processors)
     for n, d in lad.items():
         if yard and n == yard.name:
             continue
         w1 = sum(d[1]) / len(d[1])
-        cont[n] = [(k, (sum(v) / len(v)) / w1) for k, v in sorted(d.items())]
+        # x axis: busy cores in total = other people's (seen before the first batch) + our copies * ranks
+        off = round(min(others.get(n, [0.0])))
+        cont[n] = [(k * procs + off, (sum(v) / len(v)) / w1) for k, v in sorted(d.items())]
+    for n, seen in others.items():
+        if max(seen) >= 0.5:
+            ui.warn(
+                f"{n}: {min(seen):.1f}-{max(seen):.1f} cores were busy with other people's work while measuring. "
+                "The speed includes that load and the slowdown below it is unknown (taken as 1.0): "
+                "repeat on an idle node for a clean default model"
+            )
     target = ctx.model.store_calibration(
-        speeds, cont, ",".join(f"{t}/{c}" for t, c in benches), default=bool(a.default)
+        speeds,
+        cont,
+        BENCH_NAME if builtin else ",".join(f"{t}/{c}" for t, c in benches),
+        default=bool(a.default),
     )
     rows = [
         [n, f"{s:.3f}", fmt_duration(w)] for n, (s, w) in sorted(speeds.items(), key=lambda kv: -kv[1][0])
@@ -160,10 +239,15 @@ def cmd_calibrate(ctx: Ctx) -> int:
     crow = [[n, k, f"{s:.2f}"] for n, pts in cont.items() for k, s in pts]
     if crow:
         ui.table(
-            "Slowdown with several copies", ["node", "copies", "slowdown"], crow, right=["copies", "slowdown"]
+            "Slowdown against busy cores",
+            ["node", "busy cores", "slowdown"],
+            crow,
+            right=["busy cores", "slowdown"],
         )
     ui.ok(f"stored in {target}")
-    ctx.log_history([f"calibrate {' '.join(f'{t}/{c}' for t, c in benches)} -> {target}"])
+    ctx.log_history(
+        [f"calibrate {BENCH_NAME if builtin else ' '.join(f'{t}/{c}' for t, c in benches)} -> {target}"]
+    )
     return 0
 
 

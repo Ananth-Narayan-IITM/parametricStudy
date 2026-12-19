@@ -100,7 +100,7 @@ includes the estimate that was made for each case), `model.csv`, `nodeSpeed.csv`
 `system/nodeSpeed.conf` (your own ranking) wins over everything.  After a run the learned speeds are folded into
 the **default model of this PC** in `models/default/` (stored in the repo, see its README), so a new study starts
 from what all earlier studies learned.  `--show-timings` shows ranking, case costs, error of the predictions and the
-estimates of the waiting cases; `-C` measures node speed and the slowdown under load with a benchmark case.
+estimates of the waiting cases; `-C` measures node speed and the slowdown under load (see below).
 
 ## When somebody else uses your node
 
@@ -146,6 +146,41 @@ Cases are numbered `prefix1, prefix2, ...` over all tags.  Deleting cases (`-t`,
 | Master crash / power cut | all state files are written atomically; `jobs.json` lets the next run take over running cases |
 | Smoke test (`smokeCases`) | the cheapest cases first on different nodes; if all fail nothing else starts |
 | Damaged observation row | skipped, never fatal |
+
+### Calibration (`-C`): speed and slowdown against busy cores
+
+`-C` measures two things per node:
+
+1. **speed**: the benchmark alone on the node (relative to the fastest node = 1.0);
+2. **slowdown against busy cores**: 1, 2, 3 ... copies run at once (up to the free cores of the node), and the
+   wall time of each level is divided by the time alone.  Memory bandwidth, caches and clock speed make a core slower
+   when its neighbours work; the table `contention.csv` (column `copies` = busy cores) is that curve.
+
+With **no case named** `-C` runs the built-in solver-free benchmark (`benchmark/bench`, about 10 s of integer work per
+copy): `-C --default` always, and `-C` on a study whose cases have not run yet.  It needs no OpenFOAM, no mesh and no
+finished case of your study, runs on every node (also in the container runtime, which is prepared first) and leaves
+nothing in the study.  Name a case (`-C c1`) to calibrate with your own solver instead.  Before each level the node is
+probed: cores that were busy with *somebody else's* work are recorded, the table is shifted by them, and a warning says
+that the numbers include that load (repeat on an idle node for the default model).
+
+How the scheduler uses it: for a case that would start on a node the slowdown is
+`S(total busy cores) / S(cores of this case alone)`, with `total = other people's busy cores + our ranks (including
+this case)`.  So work that other people run on a partly used node slows the estimate down (before, only
+over-subscription did), two 8-rank cases and one 16-rank case see the same curve, and the learned cost of a case,
+which already contains the contention of its own ranks, is not counted twice.  Beyond the physical cores the factor
+grows with `total / cores`.  The feedback bias per node still corrects what the curve misses.
+
+### Load monitoring
+
+The load is **monitored all the time**, not only at start: every node is probed every `pollInterval` seconds while it
+has our cases and every `nodeLoadInterval` seconds (default 5) otherwise; a probe samples the CPU for about a second
+and reports busy cores, load average, memory, free disk and the states of our jobs.  A node that does not answer is
+re-tried every 10 s.  Every probe feeds the foreign-load check above and the scheduler; `parametricSuite/load.csv`
+records `time,node,busy,ours,foreign,running_cases` (at most every 30 s per node) so you can see afterwards who loaded
+what and when.  Known limits: *foreign* load is `busy - our ranks`, so while one of our cases is in a serial phase
+(meshing, `decomposePar`) it uses fewer cores than ranks and a little foreign load is hidden; a one-second sample can
+miss a short spike.
+
 
 ## Deleting results: the list and the typed code
 

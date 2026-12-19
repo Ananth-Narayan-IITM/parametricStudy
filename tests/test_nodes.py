@@ -383,7 +383,7 @@ def test_calibrate_measures_speed_and_slowdown(run, tmp_path):
     assert (d / "nodeSpeed.csv").is_file() and "local" in (d / "nodeSpeed.csv").read_text()
     rows = (d / "nodeSpeed.csv").read_text()
     assert "nodeA" in rows
-    assert "Slowdown with several copies" in out
+    assert "Slowdown against busy cores" in out
     assert not (root / "paramTimings" / "nodeSpeed.csv").exists(), "--default leaves nothing in the study"
     assert not (root / "parametricSuite" / "calibration").exists()
     rc, out = run(root, "--show-timings")

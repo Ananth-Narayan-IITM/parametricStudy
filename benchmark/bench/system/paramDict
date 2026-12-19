@@ -1,0 +1,13 @@
+FoamFile { version 2.0; format ascii; class dictionary; object paramDict; }
+solver      standIn;          // the solver name (only informative here)
+prefix      ex;               // case names: ex1, ex2, ...
+processors  1;
+meshFile    "Mesh/x.geo";
+meshOut     "Mesh/x.msh";
+runComment  "built-in benchmark";
+runTag      "demo";
+authorNote  "benchmark/README.md";
+parameters (M T);
+M (1);
+T (1);
+

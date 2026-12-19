@@ -362,3 +362,116 @@ def test_calibration_leaves_no_trace_in_the_study(run, tmp_path):
     assert sorted(p.name for p in (root / "tags/a/parametricStudy").iterdir()) == before
     assert (root / "tags/a/paramDatabase/paramTable.csv").read_text() == table
     assert not list((root / "tags/a/parametricStatus").glob("__*"))
+
+
+# ---------------------------------------------------- calibration without any case
+def test_calibrate_default_works_in_a_study_without_cases(run, tmp_path):
+    """-C --default loads the nodes with the built-in benchmark: no case of the study has to exist."""
+    root = make_suite(tmp_path / "s", tags=("a",), m="1 2", t="1")
+    assert not (root / "tags/a/parametricStudy").exists()
+    rc, out = run(root, "-C", "--repeat", "1", "--default")
+    assert rc == 0, out
+    assert "builtin benchmark" in out and "Node speed" in out
+    d = Path(os.environ["PARAMETRIC_MODEL_DIR"])
+    assert "local" in (d / "nodeSpeed.csv").read_text()
+    assert not (root / "parametricSuite" / "benchStudy").exists(), "the scratch study is removed"
+    assert not (root / "parametricSuite" / "calibration").exists()
+    assert not list((root / "tags/a").glob("parametricStudy/*")), "no case folder was created in the study"
+    assert states(root) == {} or all(v == "PENDING" for v in states(root).values())
+
+
+def test_calibrate_without_default_and_without_cases_uses_the_builtin_benchmark(run, tmp_path):
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    rc, out = run(root, "-C", "--repeat", "1")
+    assert rc == 0 and "builtin benchmark" in out, out
+
+
+def test_calibrate_default_ignores_the_study_cases_even_when_they_exist(run, tmp_path):
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    assert run(root, "-y")[0] == 0
+    rc, out = run(root, "-C", "--repeat", "1", "--default")
+    assert rc == 0 and "builtin benchmark" in out, out
+    assert states(root) == {"c1": "DONE"}
+
+
+def test_calibrate_dry_run_names_the_builtin_benchmark_and_leaves_nothing(run, tmp_path):
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    rc, out = run(root, "-C", "--default", "-n")
+    assert rc == 0 and "builtin benchmark" in out
+    assert not (root / "parametricSuite" / "benchStudy").exists()
+
+
+def test_calibrate_default_prepares_the_container_first(run, tmp_path, monkeypatch):
+    from test_containers import Env
+
+    e = Env(tmp_path, monkeypatch)
+    root = e.study(m="1")
+    rc, out = run(root, "-C", "--repeat", "1", "--default")
+    assert rc == 0, out[-1500:]
+    assert e.built == 1, "the container was compiled once for the benchmark"
+
+
+# ------------------------------------------------ slowdown against busy cores, load log, old option names
+def test_slowdown_depends_on_busy_cores_not_on_the_number_of_cases(tmp_path):
+    from parametricStudy.model import Model
+    from parametricStudy.util import write_csv
+
+    m = Model(tmp_path / "m", tmp_path / "d")
+    (tmp_path / "m").mkdir(exist_ok=True)
+    write_csv(
+        tmp_path / "m" / "contention.csv",
+        ["node", "copies", "slowdown", "host"],
+        [{"node": "n", "copies": c, "slowdown": s, "host": ""} for c, s in ((1, 1.0), (8, 1.5), (16, 2.0))],
+    )
+    # an 8-rank case alone: its learned cost already holds its own contention
+    assert m.slowdown("n", 1, 0.0, 20, 8) == pytest.approx(1.0)
+    # the same case with 8 foreign busy cores (not ours) is slowed down by the table: 2.0 / 1.5
+    assert m.slowdown("n", 1, 8.0, 20, 8) == pytest.approx(2.0 / 1.5)
+    # two of our 8-rank cases: the same 16 busy cores give the same factor
+    assert m.slowdown("n", 2, 0.0, 20, 8) == pytest.approx(2.0 / 1.5)
+    # beyond the physical cores the over-subscription adds to it
+    assert m.slowdown("n", 1, 16.0, 20, 8) == pytest.approx((2.0 / 1.5) * 24 / 20)
+    assert m.slowdown("other", 2, 4.0, 20, 8) == pytest.approx(1.0)
+
+
+def test_calibration_axis_is_busy_cores(run, tmp_path):
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    rc, out = run(root, "-C", "--repeat", "1", "--default", "--node", "local")
+    assert rc == 0 and "Slowdown against busy cores" in out, out
+    d = Path(os.environ["PARAMETRIC_MODEL_DIR"])
+    xs = [int(r["copies"]) for r in read_csv(d / "contention.csv") if r["node"] == "local"]
+    assert xs[0] == 1 and xs == sorted(xs) and len(xs) >= 2
+
+
+def test_load_of_every_node_is_logged_during_a_run(run, tmp_path):
+    root = make_suite(tmp_path / "s", tags=("a",), m="1 2", t="1")
+    assert run(root, "-y")[0] == 0
+    rows = (
+        read_csv(root / "parametricSuite" / "load.csv")
+        if (root / "parametricSuite" / "load.csv").exists()
+        else []
+    )
+    assert rows and {"time", "node", "busy", "ours", "foreign"} <= set(rows[0])
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [("--run-info", "-m"), ("--suite-status", "-l"), ("--rerun-unfinished", "-r")],
+)
+def test_old_bash_option_names_work_like_the_new_ones(run, tmp_path, old, new):
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    assert run(root, "-y")[0] == 0
+    a = run(root, old)
+    b = run(root, new)
+    assert a[0] == b[0] == 0
+    assert a[1].replace(old, new) == b[1].replace(old, new)
+
+
+def test_old_removed_options_explain(run, tmp_path):
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    rc, out = run(root, "--renumber")
+    assert rc == 2 and "--close-gaps" in out
+    rc, out = run(root, "-s", "-n")
+    assert rc == 0
+    rc, out = run(root, "--reset-sequence")
+    assert rc == 0 and "not needed" in out

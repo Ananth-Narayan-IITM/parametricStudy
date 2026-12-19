@@ -195,9 +195,12 @@ def test_contention_interpolation_and_foreign_load(tmp_path):
     assert m.slowdown("a", 1) == 1.0
     assert m.slowdown("a", 2) == pytest.approx(1.2)
     assert m.slowdown("a", 9) == 2.0
-    # somebody else uses 10 of 12 cores: our 4 ranks over-subscribe the node
-    assert m.slowdown("a", 1, busy=10, cores=12, ranks=4) == pytest.approx(14 / 12)
-    assert m.slowdown("a", 1, busy=2, cores=12, ranks=4) == 1.0
+    # somebody else uses 10 of 12 cores: 14 busy cores in total (curve 2.0 against 1.7 for our 4 ranks alone),
+    # and our 4 ranks over-subscribe the node
+    assert m.slowdown("a", 1, busy=10, cores=12, ranks=4) == pytest.approx((2.0 / 1.7) * 14 / 12)
+    # 2 foreign cores below the physical cores still cost memory bandwidth: 6 busy cores against 4
+    assert m.slowdown("a", 1, busy=2, cores=12, ranks=4) == pytest.approx(2.0 / 1.7)
+    assert m.slowdown("a", 1, busy=0, cores=12, ranks=4) == 1.0
     assert m.slowdown("none", 3) == 1.0
 
 

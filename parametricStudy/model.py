@@ -355,25 +355,29 @@ class Model:
     def slowdown(
         self, node: str, copies: int = 1, busy: float = 0.0, cores: int = 0, ranks: int = 1
     ) -> float:
-        """@brief Factor by which a case is slower than alone on the node.
+        """@brief Factor by which a case is slower than it was when it was alone on the node.
 
-        Two parts: the measured memory-bandwidth effect of several copies
-        (from ``contention.csv``) and plain over-subscription when the node is
-        busier than its cores (somebody else's jobs).
+        The factor depends on how many cores are busy in total: ours (``copies`` cases of ``ranks`` ranks) and
+        other people's (``busy``).  ``contention.csv`` holds the measured slowdown against busy cores
+        (memory bandwidth, caches, turbo clocks); the factor is the ratio of the value at the busy cores of now to
+        the value at the cores of this case alone, because the learned cost of a case already contains the
+        contention of its own ranks.  Beyond the physical cores the factor grows with the over-subscription.
 
         @param node Node name.
-        @param copies Number of our cases that would run there (including this).
+        @param copies Our cases that run there, including this one.
         @param busy Busy cores caused by *others* (foreign load).
         @param cores Physical cores of the node (0 = unknown, no over-subscription term).
         @param ranks Ranks of this case.
         @return Factor >= 1.
         """
+        total = max(1.0, busy + max(1, copies) * max(1, ranks))
+        own = float(max(1, ranks))
         f = 1.0
         pts = self._contention_table(node)
-        if pts and copies > 1:
-            f = _interp(pts, copies)
-        if cores > 0 and busy > 0:
-            f *= max(1.0, (busy + ranks) / cores)
+        if pts and total > own:
+            f = max(1.0, _interp(pts, total) / max(1e-9, _interp(pts, own)))
+        if cores > 0 and total > cores:
+            f *= total / cores
         return f
 
     # ---- estimation ------------------------------------------------

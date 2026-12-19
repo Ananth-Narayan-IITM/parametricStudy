@@ -105,17 +105,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     g = p.add_argument_group("Most used")
     g.add_argument(
-        "-m", "--metadata", action="store_true", help="overview: settings, tag comments, case groups, status"
+        "-m",
+        "--metadata",
+        "--run-info",
+        action="store_true",
+        help="overview: settings, tag comments, case groups, status",
     )
     g.add_argument(
         "-r",
         "--resume",
+        "--rerun-unfinished",
         action="store_true",
         help="finish every case that is not DONE (after a stop or crash)",
     )
     g.add_argument(
         "-l",
         "--status",
+        "--suite-status",
         action="store_true",
         help="tag status table and the next free case number (-v: every case)",
     )
@@ -141,7 +147,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument(
         "-a", "--append", action="store_true", help="keep earlier results and add new case numbers"
     )
-    g.add_argument("-T", "--tag", nargs="+", metavar="T", help="run, clean, resume or plan only these tags")
+    g.add_argument(
+        "-T", "--tag", "--tags", nargs="+", metavar="T", help="run, clean, resume or plan only these tags"
+    )
 
     g = p.add_argument_group("Cases")
     g.add_argument(
@@ -178,7 +186,12 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument(
         "--unlist", action="store_true", help="with -t: also remove the tags from tagCases and tagNodes.conf"
     )
-    g.add_argument("--purge", action="store_true", help="with -t: --unlist and delete the tag folder too")
+    g.add_argument(
+        "--purge",
+        "--remove-tag-dirs",
+        action="store_true",
+        help="with -t: --unlist and delete the tag folder too",
+    )
     g.add_argument(
         "--renumber-tags", nargs="+", metavar="T", help="renumber the cases of the given tags in order"
     )
@@ -232,6 +245,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="time the base case with 1, 2, 4 ... ranks (coreList) on one node (--node N) and recommend a rank "
         "count (same as coreScreening true in paramDict)",
     )
+    g.add_argument("-s", "--save-on-failure", action="store_true", help=argparse.SUPPRESS)  # old, ignored
+    g.add_argument("--reset-sequence", action="store_true", help=argparse.SUPPRESS)  # old, only a notice
+    g.add_argument(
+        "-f", "--force", "-N", "--renumber", "--renumber-cases", action="store_true", help=argparse.SUPPRESS
+    )
     g.add_argument(
         "--clean-containers",
         action="store_true",
@@ -250,10 +268,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--calibrate",
         nargs="*",
         metavar="C",
-        help="measure the nodes with benchmark case(s): alone = speed, 1..k copies = slowdown under load (hours)",
+        help="measure the nodes: alone = speed, 1..k copies = slowdown against busy cores; without a case name (and \nalways with --default) the built-in benchmark is used, no study case is needed",
     )
-    g.add_argument("--node", nargs="+", metavar="N", help="with -C or --forget-timings: only these nodes")
-    g.add_argument("--repeat", type=int, metavar="N", help="with -C: runs per level (default 2)")
+    g.add_argument(
+        "--node", "--nodes", nargs="+", metavar="N", help="with -C or --forget-timings: only these nodes"
+    )
+    g.add_argument("--repeat", "--repeats", type=int, metavar="N", help="with -C: runs per level (default 2)")
     g.add_argument(
         "--default",
         action="store_true",
@@ -350,6 +370,11 @@ def validate(a: argparse.Namespace) -> None:
     @param a Parsed arguments.
     @throws UserError with an explanation.
     """
+    if a.force:
+        raise UserError(
+            "-f/--force, -N/--renumber and --renumber-cases were removed in the bash engine too",
+            "delete old results with  -t <tags>  and close the gaps with  --close-gaps",
+        )
     cmds = _active_commands(a)
     # --stop-node with -X and no names is a modifier, not a second command
     if a.stop_node and a.terminate is not None and not a.terminate:
@@ -448,6 +473,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.completion:
         print(completion_script(), end="")
+        return 0
+    if a.reset_sequence:
+        print(
+            "--reset-sequence is not needed: the next case number is recomputed from disk on every command (-l shows it)"
+        )
         return 0
     color = False if a.no_color else None
     try:
