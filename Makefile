@@ -1,4 +1,4 @@
-# paramstudy developer targets.   make help
+# parametricStudy developer targets.   make help
 PY      ?= .venv/bin/python
 PIP     ?= .venv/bin/pip
 RUFF    ?= .venv/bin/ruff
@@ -21,15 +21,15 @@ venv:
 	$(PIP) install -q -r requirements-dev.txt
 
 fmt:
-	$(RUFF) check --fix paramstudy tests
-	$(RUFF) format paramstudy tests
+	$(RUFF) check --fix parametricStudy tests
+	$(RUFF) format parametricStudy tests
 
 lint:
-	$(RUFF) check paramstudy tests
-	$(RUFF) format --check paramstudy tests
+	$(RUFF) check parametricStudy tests
+	$(RUFF) format --check parametricStudy tests
 
 test:
-	$(PYTEST) --cov=paramstudy --cov-report=term-missing:skip-covered
+	$(PYTEST) --cov=parametricStudy --cov-report=term-missing:skip-covered
 
 docs:
 	mkdir -p docs && doxygen Doxyfile
@@ -39,7 +39,7 @@ examples:
 	@for d in testCase/examples/*/; do echo "== $$d"; bash $$d/run.sh || exit 1; done
 
 remote-test:
-	PARAMSTUDY_REMOTE_NODE=$(NODE) PARAMSTUDY_REMOTE_TEMP=$(TEMP) PARAMSTUDY_REMOTE_ENV=$(ENVSCRIPT) $(PYTEST) -m remote -k real_node
+	PARAMETRICSTUDY_REMOTE_NODE=$(NODE) PARAMETRICSTUDY_REMOTE_TEMP=$(TEMP) PARAMETRICSTUDY_REMOTE_ENV=$(ENVSCRIPT) $(PYTEST) -m remote -k real_node
 
 check: lint test docs
 

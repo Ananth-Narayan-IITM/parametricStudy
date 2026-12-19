@@ -1,6 +1,6 @@
 # Benchmark case for calibration
 
-A solver-free CPU benchmark.  `paramstudy -C --default` runs it alone on every node (node speed) and then as 1, 2, 3 ... copies at once (slowdown under load) and stores the result in `models/default/`, the default model that every study on this PC starts from.
+A solver-free CPU benchmark.  `parametricStudy -C --default` runs it alone on every node (node speed) and then as 1, 2, 3 ... copies at once (slowdown under load) and stores the result in `models/default/`, the default model that every study on this PC starts from.
 
 Run it:
 

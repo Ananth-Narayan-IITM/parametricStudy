@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "paramstudy"
+name = "parametricStudy"
 version = "3.0.0"
 description = "Parametric study engine for OpenFOAM / DAFoam: Python master, thin bash workers"
 readme = "README.md"
@@ -14,10 +14,10 @@ dependencies = ["rich>=13", "openpyxl>=3.1", "numpy>=1.24"]
 dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.5"]
 
 [project.scripts]
-paramstudy = "paramstudy.cli:main"
+parametricStudy = "parametricStudy.cli:main"
 
 [tool.setuptools]
-packages = ["paramstudy"]
+packages = ["parametricStudy"]
 
 [tool.ruff]
 line-length = 110
@@ -35,4 +35,4 @@ ignore = ["E501", "SIM108", "RUF012", "RUF001", "RUF002", "RUF003", "B905", "UP0
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
-markers = ["remote: needs a real ssh node (set PARAMSTUDY_REMOTE_NODE)"]
+markers = ["remote: needs a real ssh node (set PARAMETRICSTUDY_REMOTE_NODE)"]

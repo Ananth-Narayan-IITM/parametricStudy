@@ -3,7 +3,7 @@
 
 import pytest
 
-from paramstudy.scheduler import (
+from parametricStudy.scheduler import (
     Job,
     NodeView,
     canonical,

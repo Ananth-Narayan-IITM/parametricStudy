@@ -1,0 +1,5 @@
+#!/bin/bash
+cd "$(dirname "$0")" || exit 1
+NPV=${NP:-1}
+sleep $(awk -v p=$NPV 'BEGIN{printf "%.2f", 2.0/p + 0.4}')
+mkdir -p 1; echo "ran with $NPV ranks" > 1/result

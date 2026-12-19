@@ -3,8 +3,8 @@
 
 from conftest import make_suite
 
-from paramstudy.config import Study
-from paramstudy.store import Store, all_cases, find_gaps, format_gaps, next_number, plan_close_gaps
+from parametricStudy.config import Study
+from parametricStudy.store import Store, all_cases, find_gaps, format_gaps, next_number, plan_close_gaps
 
 
 def fill(study, tag, names):

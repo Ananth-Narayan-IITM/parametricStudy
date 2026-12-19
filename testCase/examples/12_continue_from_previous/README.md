@@ -1,0 +1,17 @@
+# 12 continueFromPrevious (hysteresis chains)
+
+Cases run strictly one after the other.  The latest written time of a case becomes `0` (and `0.orig`) of the next, the mesh is kept, and parameter values may repeat (a loop up and down).  If a case fails the chain stops and the rest is `SKIPPED`; after the cause is fixed `-r` continues from the failed case.  Not allowed with tags, `geoParameters` or `coreScreening`.  Here every case adds 1 to a counter it inherits, so case N ends with step N.
+
+Run it:
+
+```bash
+bash testCase/examples/12_continue_from_previous/run.sh
+```
+
+It works in a temporary copy and uses a stand-in solver (no OpenFOAM needed).
+
+What it runs:
+
+- run: five cases in order; `10/step` of the last one is 5
+- the second run makes case 3 fail: the chain stops, c4 and c5 are SKIPPED
+- repair, `-r` finishes the chain

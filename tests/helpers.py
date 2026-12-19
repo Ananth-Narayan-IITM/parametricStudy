@@ -5,8 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from paramstudy.config import Study
-from paramstudy.store import Store
+from parametricStudy.config import Study
+from parametricStudy.store import Store
 
 
 def states(root: Path) -> dict[str, str]:

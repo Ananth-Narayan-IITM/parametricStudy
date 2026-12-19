@@ -14,13 +14,20 @@ import pytest
 from conftest import BIN, make_suite
 from helpers import states, status
 
-from paramstudy import engine as engine_mod
-from paramstudy.config import Study
-from paramstudy.engine import Engine, NodeRT
-from paramstudy.model import Model
-from paramstudy.store import Store
-from paramstudy.transport import LocalTransport, Result, SshTransport, TransportError, make_transport, retry
-from paramstudy.ui import UI
+from parametricStudy import engine as engine_mod
+from parametricStudy.config import Study
+from parametricStudy.engine import Engine, NodeRT
+from parametricStudy.model import Model
+from parametricStudy.store import Store
+from parametricStudy.transport import (
+    LocalTransport,
+    Result,
+    SshTransport,
+    TransportError,
+    make_transport,
+    retry,
+)
+from parametricStudy.ui import UI
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -237,7 +244,7 @@ def run_async(root, *args, env=None):
             sys.executable,
             "-I",
             "-c",
-            f"import sys; sys.path.insert(0, {str(REPO)!r}); from paramstudy.cli import main; sys.exit(main(sys.argv[1:]))",
+            f"import sys; sys.path.insert(0, {str(REPO)!r}); from parametricStudy.cli import main; sys.exit(main(sys.argv[1:]))",
             str(root),
             *args,
         ],

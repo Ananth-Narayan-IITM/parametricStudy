@@ -1,0 +1,10 @@
+#!/bin/bash
+cd "$(dirname "$0")" || exit 1
+# the mesh is made once and kept along the chain
+if [ -d constant/polyMesh ]; then echo "mesh kept" >> mesh.log; else mkdir -p constant/polyMesh; echo points > constant/polyMesh/points; fi
+[ -d 0.orig ] && { rm -rf 0; cp -r 0.orig 0; }          # the seeded start of this case
+n=0; [ -f 0/step ] && n=$(cat 0/step)
+M=$(awk '$1=="M"{gsub(";","",$2); print $2}' calculationScript)
+[ "$M" = 99 ] && { echo "solver diverged" >&2; exit 1; }
+sleep 0.4
+mkdir -p 10; echo $((n + 1)) > 10/step                 # every case adds one step to what it started from

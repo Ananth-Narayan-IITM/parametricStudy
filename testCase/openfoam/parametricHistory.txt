@@ -2080,3 +2080,22 @@ Cleanup completed
   Tags: coarse fine
   Removed: tag and merged results, work/log/status folders
 ----------------------------------------------------------------------
+
+2026-12-19 19:22:42 Asia/Kolkata
+Command
+  By: poisson@poisson
+  Command: parametricStudy -x
+  clean
+
+2026-12-19 19:22:50 Asia/Kolkata
+Command
+  By: poisson@poisson
+  Command: parametricStudy -d
+  mode: delete
+  cases: 4 (c0R6v1 .. c0R6v4)
+
+2026-12-19 19:26:15 Asia/Kolkata
+Command
+  By: poisson@poisson
+  Command: parametricStudy -d
+  result: 4 done, 0 failed, 0 terminated

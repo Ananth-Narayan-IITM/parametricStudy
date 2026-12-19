@@ -1,5 +1,5 @@
 {
-  "_comment": "Copy to ~/.config/paramstudy/theme.json to use it always.",
+  "_comment": "Copy to ~/.config/parametricStudy/theme.json to use it always.",
   "ok": "bold #00ff88",
   "warn": "bold #ffaa00",
   "error": "bold white on red",

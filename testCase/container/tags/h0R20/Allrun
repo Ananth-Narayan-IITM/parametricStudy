@@ -1,6 +1,6 @@
 #!/bin/bash
 # --------------------------------------------------
-# Case runner started on the node by paramstudy (node/worker.sh).
+# Case runner started on the node by parametricStudy (node/worker.sh).
 #
 # The worker already records start, end, exit code, peak memory and the
 # complete output (log.Allrun.full); only the case commands live here, in

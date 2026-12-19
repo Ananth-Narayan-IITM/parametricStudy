@@ -2,7 +2,7 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
-* New: Python master (`paramstudy/`), thin bash workers (`paramstudy/node/`); the bash engine moved to `legacy/`.
+* New: Python master (`parametricStudy/`), thin bash workers (`parametricStudy/node/`); the bash engine moved to `legacy/`.
 * New schedulers: `area`, `bestFit`; `auto` now simulates every scheduler on the learned model and picks the
   shortest predicted lead time; `-P` shows the predicted lead time of each.
 * Self-correcting timing model: robust regression on parameters, node multipliers, integral feedback bias,
@@ -18,4 +18,5 @@
   `./Allmake` only for a new container or changed sources (under `flock`), cases with `docker exec`;
   `containerKeep`, `containerAllmake auto|always|never`, `--clean-containers`.
 * Cases get `OMP_NUM_THREADS=1` and MPI core binding off (`ompNumThreads`, `mpiBinding`): concurrent MPI cases no longer share cores.
-* Not ported: `coreScreening`, `continueFromPrevious`, `storeAllTime` (see README, "Differences from the bash engine").
+* Ported: `coreScreening` (`--core-screening`), `continueFromPrevious` (state `SKIPPED` for a stopped chain), `storeAllTime`; examples 11-13.
+* Not ported: `containerAllmakeLocal` (ignored).

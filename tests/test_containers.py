@@ -13,7 +13,7 @@ from pathlib import Path
 from conftest import make_suite
 from helpers import states
 
-from paramstudy.config import Study
+from parametricStudy.config import Study
 
 FAKE_DOCKER = r"""#!/usr/bin/env python3
 # Stateful fake docker.  A container is a file in $FAKE_DOCKER_STATE; 'exec' runs the command on this
@@ -26,7 +26,7 @@ with open(os.environ.get("FAKE_DOCKER_LOG", "/dev/null"), "a") as f:
 a = sys.argv[1:]
 img = lambda: open(os.path.join(st, "IMAGE_ID")).read().strip() if os.path.exists(os.path.join(st, "IMAGE_ID")) else "img1"
 def names():
-    return [n for n in os.listdir(st) if n.startswith("paramstudy-") and not n.endswith((".home", ".busy"))]
+    return [n for n in os.listdir(st) if n.startswith("parametricStudy-") and not n.endswith((".home", ".busy"))]
 if a[:2] == ["image", "inspect"]:
     print(img()); sys.exit(0)
 if a[0] == "inspect":
@@ -118,7 +118,7 @@ class Env:
 
     def containers(self) -> list[str]:
         return (
-            sorted(n for n in os.listdir(self.state) if n.startswith("paramstudy-") and "." not in n)
+            sorted(n for n in os.listdir(self.state) if n.startswith("parametricStudy-") and "." not in n)
             if self.state.exists()
             else []
         )
@@ -141,7 +141,7 @@ def test_new_node_compiles_once_before_its_first_case(run, tmp_path, monkeypatch
     assert e.built == 1, "three cases, one compile"
     assert set(states(root).values()) == {"DONE"}
     assert "solver compiled once (new container)" in out
-    assert e.count("run -d --name paramstudy-n1-") == 1 and len(e.containers()) == 1
+    assert e.count("run -d --name parametricStudy-n1-") == 1 and len(e.containers()) == 1
 
 
 def test_old_node_is_not_compiled_again_by_the_next_study(run, tmp_path, monkeypatch):
@@ -283,7 +283,7 @@ def test_two_studies_build_the_shared_tree_only_once_at_a_time(tmp_path, monkeyp
     e = Env(tmp_path, monkeypatch)
     e.allmake("sleep 1; echo compiled >> built.txt")
     outs = []
-    exe = str(Path(__file__).resolve().parent.parent / "bin" / "paramstudy")
+    exe = str(Path(__file__).resolve().parent.parent / "bin" / "parametricStudy")
 
     def one(name):
         root = e.study(name)
@@ -331,14 +331,14 @@ def test_the_case_runs_in_the_container_and_results_come_back(run, tmp_path, mon
     e = Env(tmp_path, monkeypatch)
     root = e.study(m="1")
     go(run, root)
-    assert "exec paramstudy-n1-" in e.log.read_text()
+    assert "exec parametricStudy-n1-" in e.log.read_text()
     assert states(root) == {"c1": "DONE"}
     assert not list((e.src).glob(".wstudy1/jobs/*/*/*")), "the job folder is gone after the results are back"
 
 
 def test_container_worker_waits_for_the_case():
     """`setsid` without -w returns at once when it is a group leader: the case would count as DONE at start."""
-    text = (Path(__file__).resolve().parent.parent / "paramstudy" / "node" / "worker.sh").read_text()
+    text = (Path(__file__).resolve().parent.parent / "parametricStudy" / "node" / "worker.sh").read_text()
     assert "setsid -w bash -c" in text
 
 

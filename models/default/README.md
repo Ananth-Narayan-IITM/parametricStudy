@@ -6,8 +6,8 @@ on purpose (they are small CSV files and part of the project's knowledge about t
 
 | File | Content | Written by |
 |---|---|---|
-| `nodeSpeed.csv` | speed of every node (1.0 = fastest), `host` ties a row to the master PC it was measured from (the node `local` is only valid on that PC) | `paramstudy -C --default` and, refined after each run, `updateDefaultModel true` |
-| `contention.csv` | slowdown of a node when several copies of a case run at once | `paramstudy -C --default` |
+| `nodeSpeed.csv` | speed of every node (1.0 = fastest), `host` ties a row to the master PC it was measured from (the node `local` is only valid on that PC) | `parametricStudy -C --default` and, refined after each run, `updateDefaultModel true` |
+| `contention.csv` | slowdown of a node when several copies of a case run at once | `parametricStudy -C --default` |
 
 Rules
 
@@ -18,7 +18,7 @@ Rules
   blended 50/50 (geometric mean) with the old value, so one bad day cannot spoil the model.
 * A study's own measurement (`paramTimings/`) wins over this model, node by node; `system/nodeSpeed.conf`
   wins over both.
-* `paramstudy --forget-timings --default [--node N...]` clears it, `paramstudy -x --model --default` too.
+* `parametricStudy --forget-timings --default [--node N...]` clears it, `parametricStudy -x --model --default` too.
 * The tests never touch this folder (they set `PARAMETRIC_MODEL_DIR`).
 
 ## Seed
@@ -26,4 +26,4 @@ Rules
 Measured on host `poisson` (12 physical cores) and node `pascal` (shared, 24 physical cores, about 20 busy
 at the time) with `testCase/examples/benchmark` (a solver-free CPU benchmark), two runs per level.
 The copies ladder is limited to the free cores of a node so a measurement never crowds out its owner.
-Measure again after a hardware or load change: `paramstudy <study> -C <case> --default`.
+Measure again after a hardware or load change: `parametricStudy <study> -C <case> --default`.

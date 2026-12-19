@@ -6,8 +6,8 @@ import csv
 from conftest import make_suite
 from helpers import matrix_names, states, status
 
-from paramstudy.config import Study
-from paramstudy.store import Store
+from parametricStudy.config import Study
+from parametricStudy.store import Store
 
 
 def table(root, tag):
@@ -279,10 +279,10 @@ def test_cross_tag_duplicates_need_confirmation(run, suite):
     assert not (suite / "tags" / "alpha" / "paramDatabase").exists(), "nothing may start before the abort"
 
 
-def test_continue_from_previous_is_refused_clearly(run, tmp_path):
+def test_continue_from_previous_is_refused_with_tags(run, tmp_path):
     root = make_suite(tmp_path / "s", extra_main="continueFromPrevious true;")
     rc, out = run(root, "-y")
-    assert rc == 2 and "continueFromPrevious" in out
+    assert rc == 2 and "continueFromPrevious is not supported with tags" in out
 
 
 def test_configuration_error_stops_before_starting(run, tmp_path):
@@ -346,7 +346,7 @@ def test_plan_starts_nothing_and_shows_numbers_of_the_mode(run, suite):
 
 
 def test_second_instance_is_refused(run, suite):
-    from paramstudy.util import file_lock
+    from parametricStudy.util import file_lock
 
     with file_lock(suite / "parametricSuite" / "study.lock") as got:
         assert got

@@ -1,6 +1,6 @@
 # 08 Colour themes
 
-Colours come from a JSON profile: role -> rich style.  Shipped: `default`, `light`, `colorblind`, `mono` (folder `themes/`).  Your own file works with `--theme FILE`, the variable `PARAMSTUDY_THEME`, or `~/.config/paramstudy/theme.json`.  `--no-color` or `NO_COLOR=1` turns colour off.  Unknown roles or bad styles are reported with the role name.
+Colours come from a JSON profile: role -> rich style.  Shipped: `default`, `light`, `colorblind`, `mono` (folder `themes/`).  Your own file works with `--theme FILE`, the variable `PARAMETRICSTUDY_THEME`, or `~/.config/parametricStudy/theme.json`.  `--no-color` or `NO_COLOR=1` turns colour off.  Unknown roles or bad styles are reported with the role name.
 
 Run it:
 

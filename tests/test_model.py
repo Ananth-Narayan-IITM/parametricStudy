@@ -6,8 +6,8 @@ import time
 
 import pytest
 
-from paramstudy.model import Model, Obs, params_string, parse_params
-from paramstudy.util import read_csv, write_csv
+from parametricStudy.model import Model, Obs, params_string, parse_params
+from parametricStudy.util import read_csv, write_csv
 
 
 def mk(tmp_path, **kw):

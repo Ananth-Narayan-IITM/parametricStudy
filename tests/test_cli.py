@@ -7,9 +7,9 @@ import pytest
 from conftest import make_suite
 from helpers import matrix_names, states
 
-from paramstudy import __version__
-from paramstudy.cli import build_parser, completion_script
-from paramstudy.ui import DEFAULT_THEME, ROLES, UI, ThemeError, load_theme, validate_theme
+from parametricStudy import __version__
+from parametricStudy.cli import build_parser, completion_script
+from parametricStudy.ui import DEFAULT_THEME, ROLES, UI, ThemeError, load_theme, validate_theme
 
 
 def test_help_lists_every_group_and_the_old_options(run):
@@ -59,9 +59,9 @@ def test_help_lists_every_group_and_the_old_options(run):
 
 def test_version_and_completion(run):
     rc, out = run("-V")
-    assert rc == 0 and out.strip() == f"paramstudy {__version__}"
+    assert rc == 0 and out.strip() == f"parametricStudy {__version__}"
     rc, out = run("--completion")
-    assert "complete -o default -F _paramstudy_complete paramstudy" in out and "--close-gaps" in out
+    assert "complete -o default -F _parametricStudy_complete parametricStudy" in out and "--close-gaps" in out
     assert completion_script().count("--") > 20
 
 
@@ -145,10 +145,10 @@ def test_user_theme_via_option_env_and_home(run, suite, tmp_path, monkeypatch):
     f = tmp_path / "my.json"
     f.write_text(json.dumps({"ok": "bold magenta"}))
     assert run(suite, "-l", "--theme", str(f))[0] == 0
-    monkeypatch.setenv("PARAMSTUDY_THEME", str(f))
+    monkeypatch.setenv("PARAMETRICSTUDY_THEME", str(f))
     assert run(suite, "-l")[0] == 0
-    monkeypatch.setenv("PARAMSTUDY_THEME", "")
-    home = tmp_path / "home" / ".config" / "paramstudy"
+    monkeypatch.setenv("PARAMETRICSTUDY_THEME", "")
+    home = tmp_path / "home" / ".config" / "parametricStudy"
     home.mkdir(parents=True)
     (home / "theme.json").write_text(json.dumps({"warn": "blue"}))
     assert load_theme(None)["warn"] == "blue"
@@ -231,4 +231,4 @@ def test_export_setup_is_idempotent(run, tmp_path):
     assert rc == 0
     rc, out = run(tmp_path, "-e", "-y")
     assert "already set up" in out
-    assert "# paramstudy" in (tmp_path / "home" / ".bashrc").read_text()
+    assert "# parametricStudy" in (tmp_path / "home" / ".bashrc").read_text()

@@ -1,9 +1,9 @@
-# Doxygen configuration for paramstudy (Python).  Run: make docs   (output: docs/doxygen/html)
-PROJECT_NAME           = "paramstudy"
+# Doxygen configuration for parametricStudy (Python).  Run: make docs   (output: docs/doxygen/html)
+PROJECT_NAME           = "parametricStudy"
 PROJECT_BRIEF          = "Parametric study engine for OpenFOAM / DAFoam: Python master, thin bash workers"
 PROJECT_NUMBER         = 3.0.0
 OUTPUT_DIRECTORY       = docs/doxygen
-INPUT                  = paramstudy README.md
+INPUT                  = parametricStudy README.md
 FILE_PATTERNS          = *.py *.md
 RECURSIVE              = YES
 EXCLUDE_PATTERNS       = */__pycache__/*

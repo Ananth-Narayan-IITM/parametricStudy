@@ -4,7 +4,7 @@
 import pytest
 from conftest import make_suite
 
-from paramstudy.config import ConfigError, Study, parse_nodes, parse_speed_conf
+from parametricStudy.config import ConfigError, Study, parse_nodes, parse_speed_conf
 
 
 def test_cartesian_product_and_tags(suite):
@@ -154,7 +154,7 @@ def test_speed_conf(tmp_path):
 
 def test_atomic_write_keeps_files_readable_for_others(tmp_path):
     """A case file written atomically must not become 0600 (the container user could not read it)."""
-    from paramstudy.util import atomic_write
+    from parametricStudy.util import atomic_write
 
     f = tmp_path / "d" / "x.txt"
     atomic_write(f, "a")

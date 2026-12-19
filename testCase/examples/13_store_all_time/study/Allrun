@@ -1,0 +1,4 @@
+#!/bin/bash
+cd "$(dirname "$0")" || exit 1
+# a parallel case leaves its times in processor*/ ; reconstructPar (a stand-in, see run.sh) brings them back
+mkdir -p processor0/20 processor0/40 processor0/60 processor1/20; echo r > result.txt

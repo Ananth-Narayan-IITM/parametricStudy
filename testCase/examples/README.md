@@ -16,6 +16,9 @@ environment (`make venv`).
 | `08_themes` | colour profiles |
 | `09_foreign_load` | the node owner starts work: one warning, nothing stopped |
 | `10_terminate_case` | stop a case on purpose |
+| `11_core_screening` | `coreScreening`: timing with 1, 2, 4 ... ranks, speedup, efficiency, recommendation |
+| `12_continue_from_previous` | hysteresis chain: each case starts from the previous result, stop and resume |
+| `13_store_all_time` | reconstruct and archive every written time |
 | `benchmark` | solver-free benchmark for `-C` calibration |
 
 `make examples` runs them all.  The real OpenFOAM and DAFoam cases are in `testCase/openfoam` and `testCase/container`.

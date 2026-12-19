@@ -3,7 +3,7 @@
 
 import pytest
 
-from paramstudy import foamdict as fd
+from parametricStudy import foamdict as fd
 
 
 def test_scalars_lists_comments():

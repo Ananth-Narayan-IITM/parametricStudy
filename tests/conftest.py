@@ -96,11 +96,11 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setenv("UI_WIDTH", "140")
     monkeypatch.setenv("PARAMETRIC_MODEL_DIR", str(tmp_path / "defaultModel"))
-    monkeypatch.setenv("PARAMSTUDY_SSH", str(BIN / "ssh"))
-    monkeypatch.setenv("PARAMSTUDY_RSYNC", str(BIN / "rsync"))
+    monkeypatch.setenv("PARAMETRICSTUDY_SSH", str(BIN / "ssh"))
+    monkeypatch.setenv("PARAMETRICSTUDY_RSYNC", str(BIN / "rsync"))
     monkeypatch.setenv("PS_PROBE_SLEEP", "0.05")
-    monkeypatch.setenv("PARAMSTUDY_HOST", "testhost")
-    monkeypatch.setenv("PARAMSTUDY_THEME", "")
+    monkeypatch.setenv("PARAMETRICSTUDY_HOST", "testhost")
+    monkeypatch.setenv("PARAMETRICSTUDY_THEME", "")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     (tmp_path / "home").mkdir()
     yield
@@ -115,7 +115,7 @@ def suite(tmp_path) -> Path:
 @pytest.fixture
 def run(capfd):
     """@brief Run the CLI in-process; returns ``(rc, text)`` of stdout and stderr."""
-    from paramstudy.cli import main
+    from parametricStudy.cli import main
 
     def _run(*args: str) -> tuple[int, str]:
         capfd.readouterr()

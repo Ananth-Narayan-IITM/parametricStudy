@@ -25,6 +25,13 @@ EXPECT = {
     "08_themes": ["unknown role 'okay'"],
     "09_foreign_load": ["exceeded its capacity", "was over capacity 1 time(s)"],
     "10_terminate_case": ["terminated manually: not converging", "stopped"],
+    "11_core_screening": [
+        "Core scaling summary",
+        "recommended production core",
+        "cores,seconds,speedup,efficiency",
+    ],
+    "12_continue_from_previous": ["step 5", "the chain stops here", "SKIPPED", "all cases finished"],
+    "13_store_all_time": ["archived times: 20 40 60"],
     "benchmark": ["Node speed (1.0 = fastest)", "stored in"],
 }
 

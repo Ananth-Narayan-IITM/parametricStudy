@@ -1,0 +1,16 @@
+FoamFile { version 2.0; format ascii; class dictionary; object paramDict; }
+solver      standIn;
+prefix      ex;
+processors  2;
+meshFile    "Mesh/x.geo";
+meshOut     "Mesh/x.msh";
+parameters  (M T);
+distributed false;
+logTimeZone Asia/Kolkata;
+pollInterval 0.5;
+smokeCases  0;
+sets
+(
+    (1 1)
+);
+storeAllTime yes;           // reconstruct and archive EVERY written time

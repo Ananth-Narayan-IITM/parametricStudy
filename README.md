@@ -1,11 +1,11 @@
-# paramstudy
+# parametricStudy
 
 Parametric study engine for OpenFOAM and DAFoam.  It creates every case of a parameter sweep, decides
 which case runs on which node and when, runs them, copies the results back, keeps tables and an Excel
 report, and **learns from every finished case** so the next schedule is better.
 
 * **Python runs only on the master PC.**  It plans, schedules, launches, watches, collects and learns.
-* **The nodes get only thin bash.**  `paramstudy/node/probe.sh` and `worker.sh` are piped over ssh into a
+* **The nodes get only thin bash.**  `parametricStudy/node/probe.sh` and `worker.sh` are piped over ssh into a
   job folder together with the case; the folder is deleted when the results are back.  Nothing is installed
   or kept on a node, so there is no engine code to update on any node.
 * The old bash engine is kept in `legacy/` (with its tests) for comparison.
@@ -13,7 +13,7 @@ report, and **learns from every finished case** so the next schedule is better.
 ```text
 master PC (Python)                          node (bash only)
 ------------------                          ----------------
-paramstudy -y   --ssh/rsync-->   <tempRoot>/jobs/<suite>/<tag>/<case>/
+parametricStudy -y   --ssh/rsync-->   <tempRoot>/jobs/<suite>/<tag>/<case>/
   scheduler, model, tables         case/  worker.sh  job.env
   probe  <-- load, cores, state    worker.sh -> ./Allrun -> job.state
   collect <-- results  --rsync--   (job folder removed)
@@ -23,8 +23,8 @@ paramstudy -y   --ssh/rsync-->   <tempRoot>/jobs/<suite>/<tag>/<case>/
 
 ```bash
 make venv          # .venv with rich, openpyxl, numpy, pytest, ruff
-bin/paramstudy -h  # or:  make check   (lint + tests + docs)
-bin/paramstudy -e  # optional: add to PATH and enable tab completion
+bin/parametricStudy -h  # or:  make check   (lint + tests + docs)
+bin/parametricStudy -e  # optional: add to PATH and enable tab completion
 ```
 
 Requirements: Python >= 3.10, `rsync` and `ssh` on the master; `bash`, `rsync` on a node (no Python).
@@ -33,11 +33,11 @@ Requirements: Python >= 3.10, `rsync` and `ssh` on the master; `bash`, `rsync` o
 ## Quick start
 
 ```bash
-bin/paramstudy study -k            # check parameters, scripts, nodes, disk, numbering
-bin/paramstudy study -P            # plan: which case where (times once there is history)
-bin/paramstudy study -y            # run (earlier results are kept as [backupN]...)
-bin/paramstudy study -l -v         # status of every case
-bin/paramstudy study --excel       # Excel report
+bin/parametricStudy study -k            # check parameters, scripts, nodes, disk, numbering
+bin/parametricStudy study -P            # plan: which case where (times once there is history)
+bin/parametricStudy study -y            # run (earlier results are kept as [backupN]...)
+bin/parametricStudy study -l -v         # status of every case
+bin/parametricStudy study --excel       # Excel report
 ```
 
 `study/` is a folder with `system/paramDict`, `tags/<tag>/...` and optionally `system/nodes.conf`.  Ready-made
@@ -60,7 +60,7 @@ better name exists the old one stays as an alias.
 | Look | `--theme NAME|FILE`, `--no-color` |
 | Setup | `-e --export`, `--completion`, `-V`, `-h` |
 
-`paramstudy -h` prints everything with examples.  Senseless combinations are refused with a reason
+`parametricStudy -h` prints everything with examples.  Senseless combinations are refused with a reason
 (`-x -m`, `-d -a`, `-S` without a numbering command ...).  A typo in a tag or case name suggests the right one.
 
 ## Scheduling
@@ -120,7 +120,7 @@ summary names each episode.  `--stop-node` takes a node away explicitly.
 
 Cases are numbered `prefix1, prefix2, ...` over all tags.  Deleting cases (`-t`, `-D`) leaves gaps.
 
-* `-a` (append) and `-k` warn: `case numbers have gaps: missing 2-3 ... paramstudy --close-gaps`.
+* `-a` (append) and `-k` warn: `case numbers have gaps: missing 2-3 ... parametricStudy --close-gaps`.
 * `--close-gaps [-S N]` renumbers **all** cases from 1 in their order, with no gap; results, tables, logs and the
   timing history follow.  `-n` previews it.
 * `strictNumbering true` in paramDict makes `-a` stop on a gap instead of warning.
@@ -132,7 +132,7 @@ Cases are numbered `prefix1, prefix2, ...` over all tags.  Deleting cases (`-t`,
 |---|---|
 | Typo in a paramDict key, tag or case | warning/error with "did you mean ...?" |
 | Parameter missing in `calculationScript` or `.geo` | `-k` and the run stop before anything starts, with the line to add |
-| Unknown or unsupported setting (`coreScreening`, `continueFromPrevious`) | refused with the legacy command to use; `storeAllTime` warns |
+| `containerAllmakeLocal` | ignored (the master does not run in a container) |
 | No terminal and no `--yes` | destructive questions answer *no*; nothing is deleted |
 | Same parameter values under another tag | listed; you confirm, or the run aborts before anything starts |
 | Second run on the same study | refused (`parametricSuite/study.lock`) |
@@ -151,7 +151,7 @@ Cases are numbered `prefix1, prefix2, ...` over all tags.  Deleting cases (`-t`,
 
 Colours come from a JSON profile mapping roles to `rich` styles (`ok warn error title header key value dim pending running
 done failed terminated node tag border info`).  Shipped: `themes/default.json`, `light`, `colorblind` (Okabe-Ito),
-`mono`.  Use `--theme NAME|FILE`, the variable `PARAMSTUDY_THEME`, or `~/.config/paramstudy/theme.json`.  Mistakes
+`mono`.  Use `--theme NAME|FILE`, the variable `PARAMETRICSTUDY_THEME`, or `~/.config/parametricStudy/theme.json`.  Mistakes
 in a theme name the role.  `NO_COLOR=1` / `--no-color` switch colour off, `FORCE_COLOR=1` forces it into a pipe.
 
 ## Output
@@ -163,15 +163,17 @@ workbook that is open in a viewer is never half-written.
 
 ## Differences from the bash engine
 
-Not ported (refused or warned, with the legacy command to use): `coreScreening`, `continueFromPrevious`
-(chained runs) and `storeAllTime` reconstruction, `containerAllmakeLocal`.  `legacy/allParametric` keeps all of them.
+Ported: `coreScreening` / `--core-screening` (base case timed with each `coreList` rank count on one node, also in the
+container runtime; `--node N`), `continueFromPrevious` (one case at a time, each starts from the previous result;
+not with tags, `geoParameters` or `coreScreening`; a failure stops the chain, the rest is `SKIPPED`) and `storeAllTime`
+(`reconstructPar -time '0:' -noZero -newTimes` on the node).  Not ported: `containerAllmakeLocal` (ignored).
 
 ## Container runtime (DAFoam)
 
 `workerRuntime container` keeps the design of the bash engine, driven from the master:
 
 * **One container per node**, named from the node, the source folder and the image
-  (`paramstudy-<node>-<hash>`).  The source tree `containerSource` (`auto` = `$HOME/AM24D038/DAFoam`) is
+  (`parametricStudy-<node>-<hash>`).  The source tree `containerSource` (`auto` = `$HOME/AM24D038/DAFoam`) is
   bind-mounted at `containerMount`.  `./Allmake` builds **inside** the container (the compiled solver and the
   pip-installed package live in the container's own file system), so the container is what holds the build.
 * **Lazy**: a node is prepared only when the scheduler first sends a case there, and a second node only when the
@@ -186,7 +188,7 @@ Not ported (refused or warned, with the legacy command to use): `coreScreening`,
 * Every case is started with `docker exec` in its job folder below the mount (`tempRoot` of the node must lie
   inside `containerSource`), the results are copied back, the job folder is deleted.
 * The container stays after the run (`containerKeep true`, the default) so the next study does not compile;
-  `containerKeep false` removes it at the end, `paramstudy --clean-containers` removes the kept ones.
+  `containerKeep false` removes it at the end, `parametricStudy --clean-containers` removes the kept ones.
 * `containerAllmake`: `auto` (default, also `true`), `always`, `never` (also `false`).  `-k` tells for every node
   whether the first case will compile.  A failed compile (or timeout, `containerAllmakeTimeout`) blocks only that
   node, the cases go to the others, and the reason is in the log of the failed cases.

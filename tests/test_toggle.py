@@ -4,13 +4,13 @@
 from conftest import make_suite
 from helpers import states, status
 
-from paramstudy.config import Study
-from paramstudy.model import Model
-from paramstudy.store import Store, read_kv  # noqa: F401
+from parametricStudy.config import Study
+from parametricStudy.model import Model
+from parametricStudy.store import Store, read_kv  # noqa: F401
 
 
 def observations(root):
-    from paramstudy.util import read_csv
+    from parametricStudy.util import read_csv
 
     return [(r["case"], r["status"]) for r in read_csv(root / "paramTimings" / "observations.csv")]
 
