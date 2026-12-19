@@ -12,6 +12,14 @@ JOB=$(cd "$(dirname "$0")" && pwd) || exit 2
 cd "$JOB" || exit 2
 # shellcheck disable=SC1091
 . ./job.env
+# one thread per rank unless the study says otherwise: several cases on one node must not fight for cores
+export NP="${NP:-1}" OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
+export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-$OMP_NUM_THREADS}" MKL_NUM_THREADS="${MKL_NUM_THREADS:-$OMP_NUM_THREADS}"
+# Open MPI binds every job to cores 0,1,.. by default: two cases on one node then share the same cores
+# (each at 50 %, eight at 12 %).  Not binding lets the kernel spread the ranks of all cases.
+if [ "${MPI_BINDING:-none}" != keep ]; then
+    export OMPI_MCA_hwloc_base_binding_policy="${MPI_BINDING:-none}" I_MPI_PIN=off
+fi
 echo $$ > job.pid
 date +%s.%N > job.start
 echo RUNNING > job.state
@@ -29,8 +37,12 @@ if [ "${RUNTIME:-openfoam}" = container ]; then
     # (umask 000 in the container) must stay deletable by us when the job folder is removed.
     chmod -R a+rwX "$JOB/case" 2>/dev/null
     rm -f "$JOB/inner.pid"
-    INNER="echo \$\$ > '$CPATH/inner.pid'; umask 000; cd '$CPATH/case' || exit 2; ${CENV:+. $CENV >/dev/null 2>&1;} exec bash ./$RUNNER"
-    setsid docker exec "$CONTAINER" setsid -w bash -c "$INNER" > "$JOB/case.log" 2>&1 &
+    CE=""
+    [ -n "${CENV:-}" ] && CE=". '$CENV' >/dev/null 2>&1; "
+    # the output goes to the file from inside the container: a stream through 'docker exec' (the engine of
+    # the node copies every line) can throttle a solver that prints a lot
+    INNER="echo \$\$ > '$CPATH/inner.pid'; umask 000; export NP='$NP' OMP_NUM_THREADS='$OMP_NUM_THREADS' OPENBLAS_NUM_THREADS='$OPENBLAS_NUM_THREADS' MKL_NUM_THREADS='$MKL_NUM_THREADS'; ${OMPI_MCA_hwloc_base_binding_policy:+export OMPI_MCA_hwloc_base_binding_policy='$OMPI_MCA_hwloc_base_binding_policy' I_MPI_PIN=off;} cd '$CPATH/case' || exit 2; ${CE}exec bash ./$RUNNER > '$CPATH/case.log' 2>&1"
+    setsid docker exec "$CONTAINER" setsid -w bash -c "$INNER" > "$JOB/docker.out" 2>&1 &
 else
     setsid bash "./$RUNNER" > "$JOB/case.log" 2>&1 &
 fi
@@ -78,6 +90,7 @@ while kill -0 "$CHILD" 2>/dev/null; do wait "$CHILD" 2>/dev/null; rc=$?; sleep 0
 kill "$SAMPLER" 2>/dev/null
 wait "$SAMPLER" 2>/dev/null
 
+[ -s "$JOB/docker.out" ] && cat "$JOB/docker.out" >> "$JOB/case.log"  # errors of docker exec itself
 echo "$rc" > "$JOB/job.rc"
 date +%s.%N > "$JOB/job.end"
 if [ -f "$JOB/job.killed" ] || [ -f "$JOB/case/ABORT" ]; then

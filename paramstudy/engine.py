@@ -45,6 +45,7 @@ from .util import atomic_write, file_lock, fmt_duration
 #: Names that never belong into a case workspace.
 STUDY_ONLY = {"parametricSuite", "paramTimings", "tags", "parametricHistory.txt", "system/nodes.conf"}
 UNREACHABLE_GRACE = 600.0  # seconds a node may stay silent before its jobs are given up
+PREP_ETA = 120.0  # a node that prepares its container looks busy for this long (re-evaluated every tick)
 RAMP_SECONDS = 4.0  # a freshly started case needs this long to show in the CPU load
 
 
@@ -99,6 +100,8 @@ class NodeRT:
     episodes: int = 0
     error: str = ""
     blocked: str = ""
+    prep: str = ""  # container runtime: "", "building", "ready", "failed"
+    prep_since: float = 0.0
 
     @property
     def name(self) -> str:
@@ -230,6 +233,8 @@ class Engine:
         self.walls: dict[str, float] = {}
         self._sig_old: dict[int, object] = {}
         self._wait_reported: set[str] = set()
+        self._allow_new = True  # may the scheduler pick a node whose container is not prepared yet?
+        self._reserved: dict[str, str] = {}  # case -> node that is preparing its container for it
         self._lock = threading.Lock()
         self.suite_dir = study.root / "parametricSuite"
         self.containers = ContainerManager(self) if self.s.runtime == "container" else None
@@ -335,7 +340,13 @@ class Engine:
         free: int | None = None
         if self.s.load_guard and n.last_probe:
             free = max(0, math.floor(n.phys - n.busy - self.s.load_margin) - n.launched_since_probe)
-        return NodeView(n.name, n.safe_ranks, running, free, n.online, n.stopped)
+        if n.prep == "building":
+            # being prepared (container start, maybe a compile): looks full until it is ready
+            running = [*running, (now + PREP_ETA, n.safe_ranks)]
+        online = n.online
+        if self.containers is not None and n.prep == "" and not self._allow_new:
+            online = False  # the prepared nodes can take everything that waits: do not compile another one
+        return NodeView(n.name, n.safe_ranks, running, free, online, n.stopped)
 
     def _pred_end(self, a: ActiveJob, now: float) -> float:
         """@brief Predicted end of a running case (never in the past)."""
@@ -434,6 +445,8 @@ class Engine:
             "ENV_SCRIPT": node.spec.env_script,
             "RUNTIME": self.s.runtime,
             "NP": str(tag.processors),
+            "OMP_NUM_THREADS": str(self.s._s("ompNumThreads", "1")),
+            "MPI_BINDING": str(self.s._s("mpiBinding", "none")),
         }
         if self.containers is not None and node.name in self.containers.info:
             cm = self.containers
@@ -613,8 +626,6 @@ class Engine:
         self._install_signals()
         try:
             self.connect()
-            if self.containers is not None:
-                self.containers.prepare([n for n in self.rt.values() if n.online])
             self._report_nodes()
             self.recover()
             self._loop(pending, policy, t0)
@@ -753,15 +764,22 @@ class Engine:
         """@brief Start as many jobs as the scheduler allows."""
         if self.s.continue_from_previous and self._active_total() >= 1:
             return
+        for case, name in list(self._reserved.items()):
+            if self.rt[name].prep != "building":
+                del self._reserved[case]  # the node is ready (or failed): the scheduler decides again
         guard = 0
-        while pending and guard < 1000:
+        while guard < 1000:
             guard += 1
+            avail = [j for j in pending if j.case not in self._reserved]
+            if not avail:
+                break
+            self._allow_new = self._need_more_nodes(avail, pending)
             views = [self.node_view(n, now) for n in self.rt.values()]
             pick = choose(
                 policy,
-                pending,
+                avail,
                 views,
-                self.duration_fn(pending),
+                self.duration_fn(avail),
                 now,
                 self.allowed_nodes(),
                 self.s.tag_fallback,
@@ -769,11 +787,38 @@ class Engine:
             if pick is None:
                 break
             job, view = pick
-            pending.remove(job)
             node = self.rt[view.name]
+            if self.containers is not None and node.prep != "ready":
+                # the first case sent to a node starts its container (and compiles if the tree is new);
+                # the case waits for it and no second node is prepared for the same case
+                if node.prep == "":
+                    self.ui.info(f"node {node.name}: preparing the container for {job.tag}/{job.case}")
+                    self.containers.begin(node)
+                self._reserved[job.case] = node.name
+                continue
+            pending.remove(job)
             if self.launch(job, node) is None:
                 continue
             self._wait_reported.discard(job.case)
+
+    def _need_more_nodes(self, avail: list[Job], pending: list[Job]) -> bool:
+        """@brief Container runtime: do the waiting cases need a node that is not prepared yet?
+
+        A new node means a container (and maybe a compile), so it is only taken when the nodes that are
+        ready or being prepared cannot hold what waits.  Without container runtime always ``True``.
+        """
+        if self.containers is None:
+            return True
+        reserved = {n.name: 0 for n in self.rt.values()}
+        by_case = {j.case: j for j in pending}
+        for case, name in self._reserved.items():
+            reserved[name] += by_case[case].ranks if case in by_case else 0
+        capacity = sum(
+            max(0, n.safe_ranks - sum(a.ranks for a in n.active.values()) - reserved[n.name])
+            for n in self.rt.values()
+            if n.prep in ("ready", "building") and n.online and not n.stopped
+        )
+        return sum(j.ranks for j in avail) > capacity
 
     def _active_total(self) -> int:
         """@brief Number of running cases."""
@@ -1001,14 +1046,19 @@ class Engine:
             fits = [n for n in self.rt.values() if n.online and n.safe_ranks >= j.ranks and not n.stopped]
             if (
                 not fits
-                and not any(n.safe_ranks >= j.ranks for n in self.rt.values())
+                and not any(n.safe_ranks >= j.ranks for n in self.rt.values() if not n.blocked)
                 and all(n.last_probe for n in self.rt.values())
             ):
                 st = self.stores[j.tag]
-                reason = f"no node has {j.ranks} safe ranks (utilizationTarget {self.s.utilization})"
+                blocked = "; ".join(f"{n.name}: {n.blocked}" for n in self.rt.values() if n.blocked)
+                reason = (
+                    f"no usable node: {blocked}"
+                    if blocked
+                    else f"no node has {j.ranks} safe ranks (utilizationTarget {self.s.utilization})"
+                )
                 self.ui.error(
                     f"{j.tag}/{j.case}: {reason}",
-                    "lower processors, raise cores/utilizationTarget, or add a node",
+                    "fix the node (see above), or lower processors / raise cores / add a node",
                 )
                 st.update(j.case, state="FAILED", reason=reason, end=int(now))
                 st.rebuild_table()
@@ -1018,6 +1068,7 @@ class Engine:
             self._active_total() == 0
             and pending
             and any(n.online and not n.stopped for n in self.rt.values())
+            and not any(n.prep == "building" for n in self.rt.values())
         ):
             if self.s._s("capacityWaitReport", "true") != "false":
                 j = pending[0]

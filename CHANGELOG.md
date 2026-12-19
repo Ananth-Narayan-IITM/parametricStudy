@@ -14,5 +14,8 @@
 * Safer: atomic state files, study lock, job registry for crash recovery, retries with backoff, disk guard,
   double-checked lost jobs, confirmations refuse without a terminal.
 * Colour themes (JSON profiles, four shipped), rich tables, styled Excel workbook.
-* Container runtime: one persistent container per node and study, `./Allmake` once, cases with `docker exec`.
+* Container runtime: one persistent container per node, prepared lazily when the scheduler first uses the node,
+  `./Allmake` only for a new container or changed sources (under `flock`), cases with `docker exec`;
+  `containerKeep`, `containerAllmake auto|always|never`, `--clean-containers`.
+* Cases get `OMP_NUM_THREADS=1` and MPI core binding off (`ompNumThreads`, `mpiBinding`): concurrent MPI cases no longer share cores.
 * Not ported: `coreScreening`, `continueFromPrevious`, `storeAllTime` (see README, "Differences from the bash engine").

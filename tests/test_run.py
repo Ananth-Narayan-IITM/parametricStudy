@@ -358,3 +358,35 @@ def test_matrix_helper_matches_store(suite, run):
     run(suite, "-y")
     s = Study(suite)
     assert dict(Store(s, s.tag("alpha")).matrix())["c4"] == ["2", "2"]
+
+
+def _env_dump_solver(root, tag="a"):
+    f = root / "tags" / tag / "Allrun"
+    f.write_text(
+        '#!/bin/bash\ncd "$(dirname "$0")"\nenv | grep -E "^(NP|OMP_NUM_THREADS|OPENBLAS_NUM_THREADS|OMPI_MCA_hwloc_base_binding_policy|I_MPI_PIN)=" > env.txt\nmkdir -p 1\n'
+    )
+    f.chmod(0o755)
+
+
+def test_case_gets_one_thread_per_rank_and_no_mpi_pinning(run, tmp_path):
+    """Open MPI pins every job to cores 0,1,..: concurrent cases would share cores (8 cases at 12 % each)."""
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1", procs=1)
+    _env_dump_solver(root)
+    assert run(root, "-y")[0] == 0
+    got = dict(ln.split("=", 1) for ln in (root / "tags/a/parametricStudy/c1/env.txt").read_text().split())
+    assert got["NP"] == "1" and got["OMP_NUM_THREADS"] == "1" and got["OPENBLAS_NUM_THREADS"] == "1"
+    assert got["OMPI_MCA_hwloc_base_binding_policy"] == "none" and got["I_MPI_PIN"] == "off"
+
+
+def test_threads_and_binding_can_be_changed_or_left_alone(run, tmp_path):
+    root = make_suite(
+        tmp_path / "s", tags=("a",), m="1", t="1", extra_main="ompNumThreads 4;\nmpiBinding core;\n"
+    )
+    _env_dump_solver(root)
+    assert run(root, "-y")[0] == 0
+    text = (root / "tags/a/parametricStudy/c1/env.txt").read_text()
+    assert "OMP_NUM_THREADS=4" in text and "binding_policy=core" in text
+    root2 = make_suite(tmp_path / "s2", tags=("a",), m="1", t="1", extra_main="mpiBinding keep;\n")
+    _env_dump_solver(root2)
+    assert run(root2, "-y")[0] == 0
+    assert "binding_policy" not in (root2 / "tags/a/parametricStudy/c1/env.txt").read_text()

@@ -614,8 +614,15 @@ def cmd_history(ctx: Ctx) -> int:
 
 
 def cmd_case(ctx: Ctx) -> int:
-    """@brief ``-c CASE``: show one case; follow its log while it runs."""
-    t, c = parse_case_ref(ctx, ctx.args.case)
+    """@brief ``-c CASE...``: show cases; the log tail also of a running case."""
+    for ref in ctx.args.case:
+        show_case(ctx, ref)
+    return 0
+
+
+def show_case(ctx: Ctx, ref: str) -> int:
+    """@brief Show one case with the tail of its log."""
+    t, c = parse_case_ref(ctx, ref)
     st = Store(ctx.study, t)
     s = st.status(c)
     m = dict(st.matrix())

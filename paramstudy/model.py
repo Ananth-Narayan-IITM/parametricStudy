@@ -484,6 +484,28 @@ class Model:
         self.save()
         return n
 
+    def set_status(self, tag: str, case: str, status: str) -> bool:
+        """@brief Follow a hand-made status change (``--toggle``) in the history of the case.
+
+        The newest observation of the case gets the new status: a case set to ``FAILED`` stops teaching
+        the model, a case set to ``DONE`` starts to (the user judged the run to be valid).
+
+        @param tag Tag of the case.
+        @param case Case name.
+        @param status ``DONE`` or ``FAILED``.
+        @return True when an observation was changed.
+        """
+        for o in reversed(self.obs):
+            if o.tag == tag and o.case == case:
+                if o.status == status:
+                    return False
+                o.status = status
+                write_csv(self.obs_file, OBS_HEADER, [x.row() for x in self.obs])
+                self._refit()
+                self.save()
+                return True
+        return False
+
     def rename_cases(self, tag: str, mapping: dict[str, str]) -> None:
         """@brief Follow a case renumbering in the history.
 

@@ -52,6 +52,7 @@ Examples
   paramstudy --close-gaps -y                 renumber from 1, no gap
   paramstudy -C --default                    measure the nodes, keep it in models/default
   paramstudy --stop-node n3 -W "needed"      nobody new on n3 for the running suite
+  paramstudy --toggle P --case c3 c4         mark cases as passed (F = failed; no P/F flips them)
   paramstudy --excel                         write the Excel report
 """
 
@@ -62,6 +63,7 @@ COMMAND_DESTS = [
     "status",
     "clean",
     "case",
+    "toggle",
     "rerun",
     "delete_cases",
     "terminate_cases",
@@ -71,6 +73,7 @@ COMMAND_DESTS = [
     "append_from",
     "stop_node",
     "start_node",
+    "clean_containers",
     "plan",
     "calibrate",
     "show_timings",
@@ -141,7 +144,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     g = p.add_argument_group("Cases")
     g.add_argument(
-        "-c", "--case", metavar="NAME", help="show one case; shows the log tail (also of a running case)"
+        "-c",
+        "--case",
+        nargs="+",
+        metavar="NAME",
+        help="show cases with the log tail (also of a running case); with --toggle: the cases to change",
+    )
+    g.add_argument(
+        "--toggle",
+        nargs="*",
+        metavar="[P|F] [C]",
+        help="set finished cases to P (pass = DONE) or F (FAILED) by hand, or flip them when P/F is left out: "
+        "--toggle P --case c3 c4  (the solution is for you to judge); status table, history and model follow",
     )
     g.add_argument(
         "-R", "--rerun", nargs="+", metavar="C", help="rerun named cases from the base case (C or tag/C)"
@@ -211,6 +225,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --stop-node: stop the cases running there at once (they become TERMINATED)",
     )
     g.add_argument("--start-node", nargs="+", metavar="N", help="give the nodes back")
+    g.add_argument(
+        "--clean-containers",
+        action="store_true",
+        help="container runtime: remove the kept per-node containers (the next study compiles again)",
+    )
 
     g = p.add_argument_group("Scheduling and the timing model")
     g.add_argument(
@@ -325,6 +344,10 @@ def validate(a: argparse.Namespace) -> None:
     if a.stop_node and a.terminate is not None and not a.terminate:
         a.kill_running = True
         a.terminate = None
+        cmds = _active_commands(a)
+    if a.toggle is not None:  # --case names are the cases to toggle, not a second command
+        a.toggle_words = [*a.toggle, *(a.case or [])]
+        a.case = None
         cmds = _active_commands(a)
     if a.terminate:
         a.terminate_cases = a.terminate
@@ -482,12 +505,14 @@ def select_command(ctx: Ctx):
         (bool(a.append_from), adm.cmd_append_from, True),
         (bool(a.stop_node), adm.cmd_stop_node, False),
         (bool(a.start_node), adm.cmd_start_node, False),
+        (a.clean_containers, adm.cmd_clean_containers, False),
         (
             bool(getattr(a, "terminate_cases", None)),
             lambda c: adm.cmd_terminate_cases(c, a.terminate_cases),
             False,
         ),
         (a.clean, adm.cmd_clean, True),
+        (a.toggle is not None, adm.cmd_toggle, True),
         (bool(a.case), run.cmd_case, False),
         (bool(a.rerun), run.cmd_rerun, True),
         (a.resume, run.cmd_resume, True),

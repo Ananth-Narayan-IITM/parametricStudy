@@ -55,7 +55,7 @@ better name exists the old one stays as an alias.
 | Run control | `-r --resume`, `-R --rerun C...`, `-X --terminate C...`, `-W --reason`, `-n --dry-run`, `-y --yes` |
 | Inspect | `-l --status` (`-v`), `-m --metadata`, `-c --case`, `-H --history [N]`, `-k --check`, `-P --plan`, `--excel [FILE]` |
 | Tags and numbers | `-t --delete-tags` (`--unlist`, `--purge`), `-D --delete-cases`, `--renumber-tags T...` (`-S N`), **`--close-gaps`**, `-M --merge-tags`, `--append-from DIR` (`--on-duplicate`, `--prefer-model`) |
-| Nodes | `--stop-node N...` (`--kill-running`), `--start-node N...` |
+| Nodes | `--stop-node N...` (`--kill-running`), `--start-node N...`, `--clean-containers` |
 | Scheduling and model | `--schedule MODE`, `-C --calibrate [C...]` (`--node`, `--repeat`, `--default`), `--show-timings` (`--model-show`), `--forget-timings` (`--model-forget`) |
 | Look | `--theme NAME|FILE`, `--no-color` |
 | Setup | `-e --export`, `--completion`, `-V`, `-h` |
@@ -168,19 +168,37 @@ Not ported (refused or warned, with the legacy command to use): `coreScreening`,
 
 ## Container runtime (DAFoam)
 
-`workerRuntime container` follows the design of the bash engine, driven from the master:
+`workerRuntime container` keeps the design of the bash engine, driven from the master:
 
-1. Per node the source tree `containerSource` (`auto` = `$HOME/AM24D038/DAFoam`) is bind-mounted at
-   `containerMount` in **one container per node and study** (`docker run -d`, user `containerUser`, `containerShmSize`,
-   group `containerGroup`).
-2. With `containerAllmake true` `./Allmake` runs once in each container (log on failure, `containerAllmakeTimeout`),
-   so the solver of the tree (for example `ehdFoam_b4R11`) is built before the first case.
-3. Every case runs with `docker exec` in its job folder, which must lie inside the source tree (`tempRoot` of the node
-   in `nodes.conf`); it is deleted afterwards like any other job folder.  Files made by the container user are
-   world-writable (umask 000), so the folder can always be removed.
-4. The containers are removed when the run ends.  `-k` checks the image, the source folder and the tempRoot.
+* **One container per node**, named from the node, the source folder and the image
+  (`paramstudy-<node>-<hash>`).  The source tree `containerSource` (`auto` = `$HOME/AM24D038/DAFoam`) is
+  bind-mounted at `containerMount`.  `./Allmake` builds **inside** the container (the compiled solver and the
+  pip-installed package live in the container's own file system), so the container is what holds the build.
+* **Lazy**: a node is prepared only when the scheduler first sends a case there, and a second node only when the
+  nodes that are ready or being prepared cannot hold the waiting cases.  Other nodes keep working meanwhile.
+  * **New node** (no container): create it, run `./Allmake` once, write a stamp (newest source mtime) inside the
+    container, then the case starts.
+  * **Old node** (container running, same image, stamp equals the sources): nothing is compiled, the case just solves.
+  * **Changed sources** (stamp differs) or `containerAllmake always`: `./Allmake` again in the same container.
+    A changed image replaces the container (refused while it is busy with another study).
+* The decision and the build run on the node under `flock` on the source folder, so two studies never build the same
+  tree at the same time; the second finds the finished build.
+* Every case is started with `docker exec` in its job folder below the mount (`tempRoot` of the node must lie
+  inside `containerSource`), the results are copied back, the job folder is deleted.
+* The container stays after the run (`containerKeep true`, the default) so the next study does not compile;
+  `containerKeep false` removes it at the end, `paramstudy --clean-containers` removes the kept ones.
+* `containerAllmake`: `auto` (default, also `true`), `always`, `never` (also `false`).  `-k` tells for every node
+  whether the first case will compile.  A failed compile (or timeout, `containerAllmakeTimeout`) blocks only that
+  node, the cases go to the others, and the reason is in the log of the failed cases.
 
-Peak memory is not recorded in this mode.  Tested for real on `node1` (image `dafoam-stable:v6`).
+All cases get `OMP_NUM_THREADS=1` (`ompNumThreads`) and **MPI core binding off** (`mpiBinding none`; `keep` leaves
+the MPI default): Open MPI otherwise pins every job to cores 0,1,... so that concurrent cases share the same cores
+(measured on `node1`: two cases took 10:37 each instead of 3:20, eight ran at 12 % CPU each).
+Peak memory is not recorded in container mode.
+
+Not ported (refused or warned, with the legacy command to use): `coreScreening`, `continueFromPrevious`
+(chained runs) and `storeAllTime` reconstruction; `containerAllmakeLocal` (the master does not run in a container).
+`legacy/allParametric` keeps all of them.
 
 ## Development
 

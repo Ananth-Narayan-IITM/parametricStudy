@@ -64,9 +64,16 @@ def cmd_check(ctx: Ctx) -> int:
             solver = next((t.solver for t in study.tags if t.solver), "")
             if eng.containers is not None:
                 # the solver lives in the container image / source tree, not on the host
-                bad = eng.containers.validate(n)
+                bad = eng.containers.mode_problem() or eng.containers.validate(n)
                 if bad:
                     problems.append((bad, True))
+                else:
+                    st = eng.containers.build_state(n)
+                    ui.info(
+                        f"{n.name}: solver build is current (no compile at the first case)"
+                        if st == "current"
+                        else f"{n.name}: the solver will be compiled at the first case ({st or 'state unknown'})"
+                    )
             elif solver and n.spec.env_script != "none":
                 r = n.tp.run(f". '{n.spec.env_script}' >/dev/null 2>&1; command -v {solver} >/dev/null 2>&1")
                 if not r.ok:
@@ -408,6 +415,35 @@ def cmd_start_node(ctx: Ctx) -> int:
     return 0
 
 
+def cmd_clean_containers(ctx: Ctx) -> int:
+    """@brief ``--clean-containers``: remove the kept per-node containers (``-n`` only lists the nodes)."""
+    study, ui = ctx.study, ctx.ui
+    if study.settings.runtime != "container":
+        ui.info("workerRuntime is not 'container': there is nothing to remove")
+        return 0
+    eng = Engine(study, ui, ctx.model)
+    eng.connect()
+    if ctx.dry:
+        ui.info(
+            "would remove the paramstudy containers on: "
+            + ", ".join(n.name for n in eng.rt.values() if n.online)
+        )
+        return 0
+    if eng.containers is None:
+        return 0
+    total = 0
+    for n in eng.rt.values():
+        if not n.online:
+            ui.warn(f"{n.name}: not reachable, containers left")
+            continue
+        k = eng.containers.remove_all(n)
+        total += k
+        ui.info(f"{n.name}: {k} container(s) removed")
+    ctx.log_history([f"clean containers ({total})"])
+    ui.ok("done; the next study compiles the solver again on every node")
+    return 0
+
+
 # ----------------------------------------------------------------------
 # append-from
 # ----------------------------------------------------------------------
@@ -550,6 +586,92 @@ def _merge_models(ctx: Ctx, other: Study, mapping: dict[str, dict[str, str]]) ->
 
         write_csv(ctx.model.dir / "nodeSpeed.csv", SPEED_HEADER, list(mine.values()))
     ctx.ui.info(f"timing history: {added} observation(s) added")
+
+
+# ----------------------------------------------------------------------
+# toggle
+# ----------------------------------------------------------------------
+STATE_WORDS = {
+    "p": "DONE",
+    "pass": "DONE",
+    "passed": "DONE",
+    "done": "DONE",
+    "ok": "DONE",
+    "f": "FAILED",
+    "fail": "FAILED",
+    "failed": "FAILED",
+}
+
+
+def split_toggle(words: list[str]) -> tuple[str | None, list[str]]:
+    """@brief Split the values of ``--toggle`` into the wanted state and the case names.
+
+    @param words ``[STATE] [CASE...]`` as typed.
+    @return ``(state or None for flip, case references)``.
+    """
+    if words and words[0].lower() in STATE_WORDS:
+        return STATE_WORDS[words[0].lower()], words[1:]
+    return None, list(words)
+
+
+def cmd_toggle(ctx: Ctx) -> int:
+    """@brief ``--toggle [P|F] --case C...``: set or flip DONE and FAILED by hand.
+
+    Only the user knows whether a solution is good, so a case that the engine called FAILED (exit code, a
+    diverged but usable result) can be passed and a passed one can be failed.  Running and not yet run
+    cases are refused.  The status table, the history and the timing model follow.
+    """
+    study, ui = ctx.study, ctx.ui
+    state, refs = split_toggle(ctx.args.toggle_words)
+    if not refs:
+        raise UserError(
+            "no case given",
+            "paramstudy --toggle P --case c3 c4   (P = pass/DONE, F = fail; without it each case flips)",
+        )
+    plan: list[tuple[object, str, str, str]] = []  # tag, case, old, new
+    for r in refs:
+        t, c = parse_case_ref(ctx, r)
+        cur = Store(study, t).status(c)["state"]
+        if cur in ("RUNNING", "PENDING"):
+            hint = "stop it first (-X) or wait for it" if cur == "RUNNING" else "it has not been run yet"
+            raise UserError(f"{t.name}/{c} is {cur}: only finished cases can be toggled", hint)
+        if state is None:
+            if cur not in ("DONE", "FAILED"):
+                raise UserError(
+                    f"{t.name}/{c} is {cur}: say P or F to set it", "paramstudy --toggle P --case " + c
+                )
+            new = "FAILED" if cur == "DONE" else "DONE"
+        else:
+            new = state
+        plan.append((t, c, cur, new))
+    reason = ctx.reason("set by hand")
+    rows = []
+    changed = 0
+    for t, c, old, new in plan:
+        if old == new:
+            rows.append([c, t.name, old, new, "unchanged"])
+            continue
+        changed += 1
+        rows.append([c, t.name, old, new, "would change" if ctx.dry else "changed"])
+        if ctx.dry:
+            continue
+        st = Store(study, t)
+        st.update(c, state=new, reason=f"set to {new} by hand (was {old}): {reason}", manual=old)
+        st.rebuild_table()
+        ctx.model.set_status(t.name, c, new)
+    ui.table("Toggle", ["case", "tag", "was", "now", ""], rows, status_col="now")
+    if changed and not ctx.dry:
+        ctx.log_history([f"toggle {' '.join(refs)} -> {state or 'flip'}", f"reason: {reason}"])
+        try:
+            from .report import export_excel
+
+            export_excel(study, ctx.model, ctx.root / "parametricStudy.xlsx")
+        except OSError as exc:
+            ui.warn(f"Excel report not updated: {exc}")
+        ui.ok(f"{changed} case(s) changed; the timing model follows (a FAILED case no longer teaches it)")
+    elif not changed:
+        ui.info("nothing to change")
+    return 0
 
 
 # ----------------------------------------------------------------------
