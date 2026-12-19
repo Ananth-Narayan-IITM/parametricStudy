@@ -164,7 +164,7 @@ workbook that is open in a viewer is never half-written.
 ## Differences from the bash engine
 
 Not ported (refused or warned, with the legacy command to use): `coreScreening`, `continueFromPrevious`
-(chained runs) and `storeAllTime` reconstruction.  `legacy/allParametric` keeps all of them.
+(chained runs) and `storeAllTime` reconstruction, `containerAllmakeLocal`.  `legacy/allParametric` keeps all of them.
 
 ## Container runtime (DAFoam)
 
@@ -195,10 +195,6 @@ All cases get `OMP_NUM_THREADS=1` (`ompNumThreads`) and **MPI core binding off**
 the MPI default): Open MPI otherwise pins every job to cores 0,1,... so that concurrent cases share the same cores
 (measured on `node1`: two cases took 10:37 each instead of 3:20, eight ran at 12 % CPU each).
 Peak memory is not recorded in container mode.
-
-Not ported (refused or warned, with the legacy command to use): `coreScreening`, `continueFromPrevious`
-(chained runs) and `storeAllTime` reconstruction; `containerAllmakeLocal` (the master does not run in a container).
-`legacy/allParametric` keeps all of them.
 
 ## Development
 
