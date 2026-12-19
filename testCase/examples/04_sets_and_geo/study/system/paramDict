@@ -1,0 +1,15 @@
+FoamFile { version 2.0; format ascii; class dictionary; object paramDict; }
+// Suite settings.  Every key is explained in testCase/openfoam/system/paramDict.
+solver      standIn;
+prefix      ex;
+processors  1;
+tag         true;
+tagCases    (grid);
+distributed false;
+utilizationTarget 0.9;
+scheduling  auto;
+minSamples  3;
+smokeCases  0;
+logTimeZone Asia/Kolkata;
+pollInterval 0.5;
+

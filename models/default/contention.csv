@@ -1,0 +1,14 @@
+node,copies,slowdown,host
+local,1,1.000,poisson
+local,2,1.000,poisson
+local,3,1.000,poisson
+local,4,1.000,poisson
+local,5,1.000,poisson
+local,6,1.000,poisson
+local,7,1.000,poisson
+local,8,1.000,poisson
+local,9,1.000,poisson
+local,10,1.000,poisson
+pascal,1,1.000,
+pascal,2,1.000,
+pascal,3,1.000,

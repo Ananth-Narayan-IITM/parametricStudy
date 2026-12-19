@@ -1,0 +1,48 @@
+"""@file test_examples.py
+@brief Every example under testCase/examples must run to the end (they are the user's reference)."""
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+EX = Path(__file__).resolve().parent.parent / "testCase" / "examples"
+NAMES = sorted(p.name for p in EX.iterdir() if (p / "run.sh").is_file())
+
+EXPECT = {
+    "01_basic": ["all cases finished", "Plan (", "Excel report written"],
+    "02_failure_resume": ["FAILED", "all cases finished"],
+    "03_append_and_gaps": [
+        "gaps before appending: missing 2-3",
+        "7 case(s) renumbered",
+        "next case number  9",
+    ],
+    "04_sets_and_geo": ["Nx = 150;", "Nx = 10;"],
+    "05_nodes": ["-> nodeA", "-> nodeB", "taken away"],
+    "06_schedulers": ["Plan (fifo)", "Plan (bestFit)", "all cases finished"],
+    "07_model_feedback": ["estimate error per case", "observation(s) forgotten"],
+    "08_themes": ["unknown role 'okay'"],
+    "09_foreign_load": ["exceeded its capacity", "was over capacity 1 time(s)"],
+    "10_terminate_case": ["terminated manually: not converging", "stopped"],
+    "benchmark": ["Node speed (1.0 = fastest)", "stored in"],
+}
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_example_runs(name, tmp_path):
+    env = dict(os.environ, WORK=str(tmp_path / "work"))
+    p = subprocess.run(
+        ["bash", str(EX / name / "run.sh")], capture_output=True, text=True, env=env, timeout=600, check=False
+    )
+    out = p.stdout + p.stderr
+    assert p.returncode == 0, out[-3000:]
+    for needle in EXPECT.get(name, []):
+        assert needle in out, f"{name}: missing '{needle}'"
+
+
+def test_every_example_has_a_readme_and_is_listed():
+    index = (EX / "README.md").read_text()
+    for n in NAMES:
+        assert (EX / n / "README.md").is_file()
+        assert n in index

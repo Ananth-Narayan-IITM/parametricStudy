@@ -1,0 +1,234 @@
+"""@file test_cli.py
+@brief Tests of the command line: help, option rules, themes, completion."""
+
+import json
+
+import pytest
+from conftest import make_suite
+from helpers import matrix_names, states
+
+from paramstudy import __version__
+from paramstudy.cli import build_parser, completion_script
+from paramstudy.ui import DEFAULT_THEME, ROLES, UI, ThemeError, load_theme, validate_theme
+
+
+def test_help_lists_every_group_and_the_old_options(run):
+    rc, out = run("-h")
+    assert rc == 0
+    for word in (
+        "Most used",
+        "Run modes",
+        "Tags and numbering",
+        "Scheduling and the timing model",
+        "Safety",
+        "--close-gaps",
+        "--append-from",
+        "--stop-node",
+        "--calibrate",
+        "--show-timings",
+        "--forget-timings",
+        "--plan",
+        "--theme",
+        "Examples",
+    ):
+        assert word in out
+    for short in (
+        "-m,",
+        "-r,",
+        "-t T",
+        "-l,",
+        "-x,",
+        "-b,",
+        "-d,",
+        "-a,",
+        "-T T",
+        "-R C",
+        "-D C",
+        "-X",
+        "-P,",
+        "-C",
+        "-k,",
+        "-e,",
+        "-H",
+        "-V,",
+        "-n,",
+        "-y,",
+    ):
+        assert short in out, short
+
+
+def test_version_and_completion(run):
+    rc, out = run("-V")
+    assert rc == 0 and out.strip() == f"paramstudy {__version__}"
+    rc, out = run("--completion")
+    assert "complete -o default -F _paramstudy_complete paramstudy" in out and "--close-gaps" in out
+    assert completion_script().count("--") > 20
+
+
+@pytest.mark.parametrize(
+    "args,msg",
+    [
+        (["-x", "-m"], "two commands together"),
+        (["-d", "-a"], "-d with -a"),
+        (["-a", "-x"], "run mode"),
+        (["-S", "3", "-x"], "-S is used only"),
+        (["--unlist"], "only with -t"),
+        (["--model"], "only with -x"),
+        (["--repeat", "2"], "only with -C"),
+        (["--default", "-m"], "--default is used with"),
+        (["--node", "a", "-m"], "--node is used with"),
+        (["--on-duplicate", "skip"], "only with --append-from"),
+        (["--kill-running"], "only with --stop-node"),
+        (["--schedule", "zigzag", "-m"], "unknown scheduler"),
+        (["-X"], "-X needs case names"),
+    ],
+)
+def test_senseless_combinations_are_rejected_with_a_reason(run, suite, args, msg):
+    rc, out = run(suite, *args)
+    assert rc == 2 and msg in out, out
+
+
+def test_unknown_option_gives_usage_error(run, suite):
+    rc, out = run(suite, "--nonsense")
+    assert rc == 2
+
+
+def test_scheduler_aliases(run, suite):
+    run(suite, "-y")
+    rc, out = run(suite, "-P", "-d", "--schedule", "longest")
+    assert rc == 0 and "Plan (longestFirst)" in out
+    for name in ("fifo", "shortestFirst", "area", "bestFit", "lpt"):
+        assert run(suite, "-P", "-d", "--schedule", name)[0] == 0
+
+
+def test_old_names_still_work_as_aliases(run, suite):
+    run(suite, "-y")
+    assert run(suite, "--model-show")[0] == 0
+    assert run(suite, "--scheduler", "fifo", "-P", "-d")[0] == 0
+    assert run(suite, "--terminate-cases", "c1")[0] == 2  # not running: clear error, not a crash
+
+
+def test_study_folder_as_first_argument_or_dir(run, suite, monkeypatch, tmp_path):
+    assert run(suite, "-l")[0] == 0
+    assert run("--dir", suite, "-l")[0] == 0
+    monkeypatch.chdir(suite)
+    assert run("-l")[0] == 0
+    monkeypatch.chdir(tmp_path)
+    rc, out = run("-l")
+    assert rc == 2 and "not found" in out
+
+
+def test_theme_files_are_validated(tmp_path):
+    assert validate_theme({"ok": "bold green"})["ok"] == "bold green"
+    assert validate_theme({"_comment": "x"})["error"] == DEFAULT_THEME["error"]
+    with pytest.raises(ThemeError, match="unknown role"):
+        validate_theme({"okay": "green"})
+    with pytest.raises(ThemeError, match="invalid style"):
+        validate_theme({"ok": "not-a-colour-at-all"})
+    with pytest.raises(ThemeError, match="JSON object"):
+        validate_theme(["ok"])
+    f = tmp_path / "t.json"
+    f.write_text("{broken")
+    with pytest.raises(ThemeError, match="not valid JSON"):
+        load_theme(str(f))
+    with pytest.raises(ThemeError, match="not found"):
+        load_theme("nonexistent")
+
+
+def test_shipped_themes_are_complete_and_valid():
+    for name in ("default", "light", "colorblind", "mono"):
+        t = load_theme(name)
+        assert set(ROLES) <= set(t)
+
+
+def test_user_theme_via_option_env_and_home(run, suite, tmp_path, monkeypatch):
+    f = tmp_path / "my.json"
+    f.write_text(json.dumps({"ok": "bold magenta"}))
+    assert run(suite, "-l", "--theme", str(f))[0] == 0
+    monkeypatch.setenv("PARAMSTUDY_THEME", str(f))
+    assert run(suite, "-l")[0] == 0
+    monkeypatch.setenv("PARAMSTUDY_THEME", "")
+    home = tmp_path / "home" / ".config" / "paramstudy"
+    home.mkdir(parents=True)
+    (home / "theme.json").write_text(json.dumps({"warn": "blue"}))
+    assert load_theme(None)["warn"] == "blue"
+    rc, out = run(suite, "-l", "--theme", "nope")
+    assert rc == 2 and "theme" in out
+
+
+def test_colour_is_used_when_asked_and_off_otherwise(capsys):
+    ui = UI(load_theme("default"), color=True, width=80)
+    ui.warn("careful")
+    ui.ok("fine")
+    err = capsys.readouterr()
+    assert "\x1b[" in err.err and "\x1b[" in err.out
+    ui2 = UI(color=False)
+    ui2.warn("plain")
+    assert "\x1b[" not in capsys.readouterr().err
+
+
+def test_no_color_environment_variable(monkeypatch, capsys):
+    monkeypatch.setenv("NO_COLOR", "1")
+    ui = UI()
+    ui.table("T", ["a", "status"], [["x", "DONE"]], status_col="status")
+    assert "\x1b[" not in capsys.readouterr().out
+
+
+def test_confirm_behaviour_without_terminal(capsys):
+    ui = UI(color=False)
+    assert ui.confirm("go?", assume_yes=True) is True
+    assert ui.confirm("go?", assume_yes=False) is False
+    assert "no terminal" in capsys.readouterr().err
+
+
+def test_parser_has_no_duplicate_options():
+    seen = []
+    for a in build_parser()._actions:
+        seen += a.option_strings
+    assert len(seen) == len(set(seen))
+
+
+def test_append_from_another_study(run, tmp_path):
+    a = make_suite(tmp_path / "a", tags=("alpha",), m="1 2", t="1")
+    b = make_suite(tmp_path / "b", tags=("alpha",), m="1 2", t="1 2")
+    run(a, "-y")
+    run(b, "-y")
+    rc, out = run(a, "--append-from", b, "--on-duplicate", "skip", "-y")
+    assert rc == 0, out
+    assert matrix_names(a, "alpha") == ["c1", "c2", "c3", "c4"]  # b's c1,c3 repeat a's c1,c2: skipped
+    assert states(a) == dict.fromkeys(("c1", "c2", "c3", "c4"), "DONE")
+    assert (a / "tags" / "alpha" / "parametricStudy" / "c3" / "1" / "result").is_file()
+    assert "observation(s) added" in out
+    rc, out = run(a, "--append-from", b, "--on-duplicate", "keep", "-y")
+    assert matrix_names(a, "alpha")[-4:] == ["c5", "c6", "c7", "c8"]
+
+
+def test_append_from_unknown_tag_and_parameter_mismatch(run, tmp_path):
+    a = make_suite(tmp_path / "a", tags=("alpha",))
+    b = make_suite(tmp_path / "b", tags=("zeta",))
+    rc, out = run(a, "--append-from", b, "-y")
+    assert rc == 0 and "not in this study" in out
+    c = make_suite(tmp_path / "c", tags=("alpha",))
+    p = c / "tags" / "alpha" / "system" / "paramDict"
+    p.write_text(p.read_text().replace("parameters (M T);", "parameters (T M);"))
+    rc, out = run(a, "--append-from", c, "-y")
+    assert rc == 2 and "parameters differ" in out
+    rc, out = run(a, "--append-from", tmp_path / "nothing", "-y")
+    assert rc == 2
+    rc, out = run(a, "--append-from", a, "-y")
+    assert rc == 2 and "this study itself" in out
+
+
+def test_merge_tags_copies_into_main_tree(run, suite):
+    run(suite, "-y")
+    rc, out = run(suite, "-M")
+    assert rc == 0 and (suite / "parametricStudy" / "c1" / "1" / "result").is_file()
+    assert (suite / "paramDatabase" / "paramTable.csv").read_text().count("\n") == 9
+
+
+def test_export_setup_is_idempotent(run, tmp_path):
+    rc, out = run(tmp_path, "-e", "-y")
+    assert rc == 0
+    rc, out = run(tmp_path, "-e", "-y")
+    assert "already set up" in out
+    assert "# paramstudy" in (tmp_path / "home" / ".bashrc").read_text()

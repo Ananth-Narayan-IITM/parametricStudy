@@ -1,0 +1,9 @@
+{
+  "_comment": "Copy to ~/.config/paramstudy/theme.json to use it always.",
+  "ok": "bold #00ff88",
+  "warn": "bold #ffaa00",
+  "error": "bold white on red",
+  "header": "bold black on #00d7ff",
+  "done": "#00ff88",
+  "failed": "bold red"
+}

@@ -1,0 +1,4 @@
+# The same layout with real machines (see paramShaktiREADME.md for the ssh setup):
+local local 0 auto auto
+taylor ssh 6 auto /home/taylor/AM24D038/DAFoam/.parametricWork /home/taylor/.parametricStudy.env
+pascal ssh 1 auto /home/user/AM24D038/DAFoam/.parametricWork /home/user/.parametricStudy.env

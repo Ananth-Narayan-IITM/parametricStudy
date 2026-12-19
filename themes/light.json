@@ -1,0 +1,8 @@
+{
+  "_comment": "For terminals with a white background.",
+  "ok": "bold dark_green", "info": "blue", "warn": "bold dark_orange", "error": "bold red3",
+  "title": "bold purple4", "header": "bold white on dark_blue", "key": "bold blue", "value": "black",
+  "dim": "grey50", "pending": "dark_orange", "running": "bold blue", "done": "dark_green",
+  "failed": "bold red3", "terminated": "purple4", "node": "bold dark_blue", "tag": "bold purple4",
+  "border": "grey50"
+}

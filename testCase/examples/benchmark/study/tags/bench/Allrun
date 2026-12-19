@@ -1,0 +1,5 @@
+#!/bin/bash
+# CPU benchmark without any solver: a fixed amount of integer work (about 6 s on a 3 GHz core).
+cd "$(dirname "$0")" || exit 1
+awk 'BEGIN{ s=0; for(i=1;i<=60000000;i++){ s+=i%7 } print "checksum", s }' > result.txt
+mkdir -p 1; cp result.txt 1/result

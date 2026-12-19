@@ -1,0 +1,20 @@
+{
+  "_comment": "Default theme. Values are rich style strings: colour names, #rrggbb, bold, dim, italic, 'white on blue'.",
+  "ok": "bold green",
+  "info": "cyan",
+  "warn": "bold yellow",
+  "error": "bold red",
+  "title": "bold magenta",
+  "header": "bold white on blue",
+  "key": "bold cyan",
+  "value": "white",
+  "dim": "dim",
+  "pending": "yellow",
+  "running": "bold cyan",
+  "done": "green",
+  "failed": "bold red",
+  "terminated": "magenta",
+  "node": "bold blue",
+  "tag": "bold magenta",
+  "border": "blue"
+}

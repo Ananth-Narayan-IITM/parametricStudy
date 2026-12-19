@@ -1,0 +1,3 @@
+node,speed,host,wall,benchmark,source,updated,samples
+local,0.8310,poisson,5.3,bench/ex1,calibrated,1797671959,
+pascal,1.0000,,4.4,bench/ex1,calibrated,1797671959,

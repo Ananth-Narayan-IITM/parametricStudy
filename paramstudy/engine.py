@@ -1,0 +1,1072 @@
+"""@file engine.py
+@brief The run engine: connects to the nodes, schedules, launches, watches, collects.
+
+One :class:`Engine` object runs one batch of cases.  All decisions (which case,
+which node) come from :mod:`paramstudy.scheduler`; all node access goes through
+:mod:`paramstudy.transport`; all learning goes into :mod:`paramstudy.model`.
+
+Foreign load
+------------
+Every probe of a node reports how many cores are busy.  What is not explained by
+our own running ranks is *foreign* load (the owner of the node started something).
+When the node is then over its capacity the engine warns once per episode and
+**does nothing to the running cases**; the load is simply part of the next
+decision (no new case goes there until it has room, and the estimates for it
+include the slow-down).
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import math
+import os
+import re
+import shutil
+import signal
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import foamdict
+from .config import NodeSpec, Study, TagSpec, physical_cores_local
+from .context import UserError
+from .model import Model, Obs, params_string
+from .scheduler import Job, NodeView, choose, pick_policy
+from .store import Store
+from .transport import EXCLUDES, Transport, TransportError, make_transport
+from .ui import UI
+from .util import atomic_write, file_lock, fmt_duration
+
+#: Names that never belong into a case workspace.
+STUDY_ONLY = {"parametricSuite", "paramTimings", "tags", "parametricHistory.txt", "system/nodes.conf"}
+UNREACHABLE_GRACE = 600.0  # seconds a node may stay silent before its jobs are given up
+RAMP_SECONDS = 4.0  # a freshly started case needs this long to show in the CPU load
+
+
+class EngineError(UserError):
+    """@brief A run cannot continue; the message tells the user what to do."""
+
+
+@dataclass
+class ActiveJob:
+    """@brief A case that is running (or being started) on a node."""
+
+    tag: str
+    case: str
+    node: str
+    job_dir: str
+    ranks: int
+    params: dict[str, str]
+    launched: float
+    est: float = 0.0
+    state: str = "STARTING"
+    silent_since: float | None = None
+    lost_seen: int = 0
+    archive_to: Path | None = None  # calibration runs are archived elsewhere
+
+    @property
+    def key(self) -> str:
+        """@brief Unique key ``tag/case``."""
+        return f"{self.tag}/{self.case}"
+
+
+@dataclass
+class NodeRT:
+    """@brief Run-time state of one node."""
+
+    spec: NodeSpec
+    tp: Transport
+    online: bool = False
+    phys: int = 0
+    logical: int = 0
+    safe_ranks: int = 0
+    busy: float = 0.0
+    memfree_kb: int = 0
+    diskfree_kb: int = 0
+    stopped: bool = False
+    active: dict[str, ActiveJob] = field(default_factory=dict)
+    fail_since: float | None = None
+    last_probe: float = 0.0
+    launched_since_probe: int = 0
+    last_launch: float = 0.0
+    over_warned: bool = False
+    peak_foreign: float = 0.0
+    episodes: int = 0
+    error: str = ""
+
+    @property
+    def name(self) -> str:
+        """@brief Node name."""
+        return self.spec.name
+
+    def our_ranks(self) -> int:
+        """@brief Ranks of the cases we run here."""
+        return sum(a.ranks for a in self.active.values())
+
+    def foreign(self) -> float:
+        """@brief Busy cores that our cases do not explain."""
+        return max(0.0, self.busy - self.our_ranks())
+
+
+@dataclass
+class Summary:
+    """@brief Result of a run."""
+
+    done: int = 0
+    failed: int = 0
+    terminated: int = 0
+    skipped: int = 0
+    seconds: float = 0.0
+    predicted: float = 0.0
+    policy: str = ""
+    interrupted: bool = False
+    warnings: list[str] = field(default_factory=list)
+    errors_pct: list[float] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        """@brief ``True`` when every case finished DONE and no interrupt happened."""
+        return not (self.failed or self.terminated or self.skipped or self.interrupted)
+
+
+def cells_of(case_dir: Path) -> str:
+    """@brief Number of cells from the header note of ``constant/polyMesh/owner``.
+
+    @param case_dir Case folder.
+    @return The number as text, or an empty string.
+    """
+    for name in ("owner", "owner.gz"):
+        f = case_dir / "constant" / "polyMesh" / name
+        if not f.is_file():
+            continue
+        try:
+            if name.endswith(".gz"):
+                import gzip
+
+                with gzip.open(f, "rt", errors="replace") as gz:
+                    head = gz.read(4000)
+            else:
+                head = f.read_text(errors="replace")[:4000]
+        except OSError:
+            continue
+        m = re.search(r"nCells:\s*(\d+)", head)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def copy_base(src: Path, dst: Path, is_study_root: bool) -> None:
+    """@brief Copy a tag base to a workspace without generated folders.
+
+    @param src Tag folder.
+    @param dst New workspace (must not exist).
+    @param is_study_root ``True`` for an untagged study (its root also holds study files).
+    """
+    patterns = [e.rstrip("/") for e in EXCLUDES] + [r"\[backup*"]
+    patterns = [p.replace("[[]", "[").replace("[]]", "]") for p in patterns]
+
+    def ignore(folder: str, names: list[str]) -> set[str]:
+        skip: set[str] = set()
+        for n in names:
+            if (
+                any(
+                    fnmatch.fnmatch(n, p)
+                    for p in (
+                        "processor*",
+                        "dynamicCode",
+                        "log.*",
+                        "parametric*",
+                        "paramDatabase",
+                        "coreScalingLogs",
+                    )
+                )
+                or n.startswith("[backup")
+                or (is_study_root and Path(folder) == src and n in STUDY_ONLY)
+            ):
+                skip.add(n)
+        return skip
+
+    del patterns
+    shutil.copytree(src, dst, ignore=ignore, symlinks=True)
+
+
+class Engine:
+    """@brief Runs a batch of cases on the study's nodes."""
+
+    def __init__(
+        self,
+        study: Study,
+        ui: UI,
+        model: Model,
+        clock: Callable[[], float] = time.time,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        """@brief Create the engine.
+
+        @param study Loaded study.
+        @param ui Console.
+        @param model Timing model (learns from this run).
+        @param clock Time source (tests may replace it).
+        @param sleep Sleep function (tests may replace it).
+        """
+        self.study = study
+        self.ui = ui
+        self.model = model
+        self.clock = clock
+        self.sleep = sleep
+        self.s = study.settings
+        self.suite_id = time.strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
+        self.rt: dict[str, NodeRT] = {n.name: NodeRT(n, make_transport(n)) for n in study.nodes}
+        self.stores = {t.name: Store(study, t) for t in study.tags}
+        self.interrupted = False
+        self._hard_stop = False
+        self.summary = Summary()
+        self.walls: dict[str, float] = {}
+        self._sig_old: dict[int, object] = {}
+        self._wait_reported: set[str] = set()
+        self._lock = threading.Lock()
+        self.suite_dir = study.root / "parametricSuite"
+
+    # ------------------------------------------------------------------
+    # nodes
+    # ------------------------------------------------------------------
+    def connect(self, names: set[str] | None = None) -> None:
+        """@brief Probe the nodes (in parallel) and fix their capacity.
+
+        @param names Only these nodes (default: all).
+        """
+        targets = [n for n in self.rt.values() if names is None or n.name in names]
+        with ThreadPoolExecutor(max_workers=max(1, len(targets))) as ex:
+            list(ex.map(self._probe_one, targets))
+        for n in targets:
+            self._apply_stop_files(n)
+
+    def _probe_one(self, n: NodeRT) -> None:
+        """@brief Probe one node and update its state."""
+        jobs = [a.job_dir for a in n.active.values()]
+        now = self.clock()
+        try:
+            facts, lines = n.tp.probe(jobs)
+        except TransportError as exc:
+            n.error = str(exc)
+            if n.fail_since is None:
+                n.fail_since = now
+            if n.online:
+                self.ui.warn(
+                    f"node {n.name}: no answer ({n.error[:120]}); running cases there are kept and checked again"
+                )
+            n.online = False
+            return
+        was_off = not n.online and n.last_probe > 0
+        n.error = ""
+        n.fail_since = None
+        n.online = True
+        n.last_probe = now
+        n.launched_since_probe = 0 if now - n.last_launch >= RAMP_SECONDS else n.launched_since_probe
+        n.phys = int(facts.get("phys", "1") or 1)
+        n.logical = int(facts.get("logical", str(n.phys)) or n.phys)
+        n.busy = max(0.0, float(facts.get("busy", "0") or 0))
+        n.memfree_kb = int(facts.get("memfreekb", "0") or 0)
+        n.diskfree_kb = int(facts.get("diskfreekb", "0") or 0)
+        cores = n.phys if n.spec.cores == "auto" else int(n.spec.cores)
+        n.safe_ranks = max(1, math.floor(cores * self.s.utilization))
+        if facts.get("writable") == "0":
+            n.online = False
+            n.error = f"temp folder {n.spec.temp_root} is not writable"
+        elif n.diskfree_kb and n.diskfree_kb < self.s.min_free_disk_gb * 1048576:
+            n.online = False
+            n.error = f"only {n.diskfree_kb / 1048576:.1f} GB free in {n.spec.temp_root} (minFreeDiskGB {self.s.min_free_disk_gb:g})"
+        if was_off and n.online:
+            self.ui.info(f"node {n.name}: reachable again")
+        n.job_lines = lines  # type: ignore[attr-defined]
+
+    def _apply_stop_files(self, n: NodeRT) -> None:
+        """@brief Read ``parametricSuite/stopped.nodes`` (written by ``--stop-node``)."""
+        f = self.suite_dir / "stopped.nodes"
+        names = set(f.read_text().split()) if f.is_file() else set()
+        if n.name in names and not n.stopped:
+            self.ui.warn(f"node {n.name} taken away (--stop-node): no new case goes there")
+        if n.name not in names and n.stopped:
+            self.ui.info(f"node {n.name} given back")
+        n.stopped = n.name in names
+
+    def check_foreign_load(self, n: NodeRT) -> str | None:
+        """@brief Warn (once per episode) when a node is over capacity.
+
+        Nothing is stopped or moved: this only reports.  The condition re-arms
+        when the load falls below 90 % of the limit.
+
+        @param n Node state after a probe.
+        @return The warning text when one was printed.
+        """
+        if not n.online or n.phys <= 0:
+            return None
+        limit = float(n.safe_ranks)
+        over = n.busy > limit + 0.5
+        n.peak_foreign = max(n.peak_foreign, n.foreign())
+        if over and not n.over_warned and n.foreign() >= 1.0:
+            n.over_warned = True
+            msg = (
+                f"node {n.name} exceeded its capacity: {n.busy:.1f} cores busy (limit {limit:.0f} of {n.phys}); "
+                f"ours {n.our_ranks()}, others {n.foreign():.1f} - somebody else started work there. "
+                f"Running cases are left alone; no new case goes to {n.name} until it has room"
+            )
+            self.ui.warn(msg)
+            n.episodes += 1
+            return msg
+        if n.over_warned and n.busy < 0.9 * limit:
+            n.over_warned = False
+            self.ui.info(f"node {n.name}: load is back under its limit ({n.busy:.1f} busy)")
+        return None
+
+    def node_view(self, n: NodeRT, now: float) -> NodeView:
+        """@brief Scheduler view of a node."""
+        running = [(self._pred_end(a, now), a.ranks) for a in n.active.values()]
+        free: int | None = None
+        if self.s.load_guard and n.last_probe:
+            free = max(0, math.floor(n.phys - n.busy - self.s.load_margin) - n.launched_since_probe)
+        return NodeView(n.name, n.safe_ranks, running, free, n.online, n.stopped)
+
+    def _pred_end(self, a: ActiveJob, now: float) -> float:
+        """@brief Predicted end of a running case (never in the past)."""
+        end = a.launched + (a.est or 60.0)
+        if end <= now:
+            end = now + max(30.0, 0.2 * (a.est or 60.0))
+        return end
+
+    # ------------------------------------------------------------------
+    # jobs
+    # ------------------------------------------------------------------
+    def build_jobs(self, selection: dict[str, list[str]]) -> list[Job]:
+        """@brief Make scheduler jobs from case names.
+
+        @param selection Tag name to the case names to run (queue order).
+        @return Jobs with estimates filled in.
+        """
+        jobs: list[Job] = []
+        order = 0
+        for tag in self.study.tags:
+            names = selection.get(tag.name, [])
+            if not names:
+                continue
+            matrix = dict(self.stores[tag.name].matrix())
+            for c in names:
+                vals = matrix.get(c)
+                if vals is None:
+                    continue
+                params = dict(zip(tag.param_names, vals))
+                j = Job(tag.name, c, tag.processors, order, params)
+                e = self.model.estimate(tag.name, params, None)
+                j.base, j.known = e.seconds, e.confidence > 0 and e.seconds > 0
+                jobs.append(j)
+                order += 1
+        return jobs
+
+    def duration_fn(self, jobs: list[Job]) -> Callable[[Job, str, int], float]:
+        """@brief Build the duration function for the scheduler (model + current load)."""
+        known = [j.base for j in jobs if j.known]
+        fallback = (sum(known) / len(known)) if known else 1.0
+
+        def dur(job: Job, node: str, copies: int) -> float:
+            n = self.rt.get(node)
+            base = job.base if job.known else fallback
+            sp = self.model.speed(node)
+            sl = self.model.slowdown(node, copies, n.foreign() if n else 0.0, n.phys if n else 0, job.ranks)
+            return max(1e-6, base / sp * sl)
+
+        return dur
+
+    def allowed_nodes(self) -> Callable[[Job], list[str]]:
+        """@brief Tag affinity function."""
+        return lambda j: self.study.tag_nodes.get(j.tag, list(self.rt))
+
+    def confidence(self, jobs: list[Job]) -> float:
+        """@brief Mean confidence of the estimates of a queue."""
+        vals = []
+        for j in jobs:
+            e = self.model.estimate(j.tag, j.params, None)
+            vals.append(e.confidence)
+        return sum(vals) / len(vals) if vals else 0.0
+
+    # ------------------------------------------------------------------
+    # workspace and launch
+    # ------------------------------------------------------------------
+    def prepare_workspace(self, tag: TagSpec, case: str, values: list[str], dest: Path) -> None:
+        """@brief Build the case folder to send: base + parameter values.
+
+        @param tag The tag.
+        @param case Case name (for messages).
+        @param values Parameter values in ``tag.param_names`` order.
+        @param dest Folder to create.
+        @throws EngineError when a parameter cannot be applied.
+        """
+        copy_base(tag.root, dest, tag.root == self.study.root)
+        calc = dest / "calculationScript"
+        for name, value in zip(tag.param_names, values):
+            if name in tag.geo_params:
+                geo = dest / tag.mesh_file
+                if not foamdict.set_geo_variable(geo, name, value):
+                    raise EngineError(f"{case}: no line '{name} = ...;' in {tag.mesh_file}")
+            elif not foamdict.set_entry(calc, name, value):
+                raise EngineError(f"{case}: no entry '{name}' in calculationScript")
+        # the engine's own copy of the tag settings travels with the case (the solver script may read it)
+        pd = dest / "system" / "paramDict"
+        if pd.is_file():
+            foamdict.set_entry(pd, "processors", str(tag.processors))
+
+    def job_env(self, tag: TagSpec, case: str, node: NodeRT) -> dict[str, str]:
+        """@brief Content of ``job.env`` for the worker."""
+        e: dict[str, str] = {
+            "JOB_ID": f"{self.suite_id}-{case}",
+            "TAG": tag.name,
+            "CASE_NAME": case,
+            "RUNNER": tag.run_script,
+            "ENV_SCRIPT": node.spec.env_script,
+            "RUNTIME": self.s.runtime,
+            "NP": str(tag.processors),
+        }
+        if self.s.runtime == "container":
+            m = self.study.main
+            e.update(
+                IMAGE=str(m.get("containerImage", "")),
+                CUSER=str(m.get("containerUser", "")),
+                MOUNT=str(m.get("containerMount", "/work")),
+                CENV=str(m.get("containerEnvScript", "")),
+                SHM=str(m.get("containerShmSize", "1g")),
+            )
+        return e
+
+    def job_dir(self, node: NodeRT, tag: str, case: str) -> str:
+        """@brief Job folder on the node."""
+        return f"{node.spec.temp_root}/jobs/{self.suite_id}/{tag}/{case}"
+
+    def launch(self, job: Job, node: NodeRT, archive_to: Path | None = None) -> ActiveJob | None:
+        """@brief Prepare, send and start one case.
+
+        On failure the case is marked ``FAILED`` and ``None`` is returned; the
+        run goes on with the other cases.
+
+        @param job Scheduler job.
+        @param node Target node.
+        @param archive_to Archive the result here instead of the tag folder (calibration).
+        @return The active job, or ``None``.
+        """
+        tag = self.study.tag(job.tag)
+        store = self.stores[tag.name]
+        now = self.clock()
+        stage = self.suite_dir / "stage" / self.suite_id / tag.name / job.case
+        try:
+            shutil.rmtree(stage, ignore_errors=True)
+            values = [job.params.get(n, "") for n in tag.param_names]
+            self.prepare_workspace(tag, job.case, values, stage)
+        except (EngineError, OSError) as exc:
+            self._fail_launch(store, job, str(exc), archive_to)
+            shutil.rmtree(stage, ignore_errors=True)
+            return None
+        jd = self.job_dir(node, tag.name, job.case)
+        err = ""
+        for attempt in range(1, self.s.launch_retries + 1):
+            r = node.tp.prepare_job(stage, jd)
+            if r.ok:
+                r = node.tp.launch(jd, self.job_env(tag, job.case, node))
+            if r.ok:
+                err = ""
+                break
+            err = (
+                (r.err or r.out or f"exit {r.rc}").strip().splitlines()[-1][:200]
+                if (r.err or r.out)
+                else f"exit {r.rc}"
+            )
+            if attempt < self.s.launch_retries:
+                self.ui.warn(
+                    f"starting {job.tag}/{job.case} on {node.name} failed (attempt {attempt}): {err}; retrying"
+                )
+                self.sleep(min(self.s.launch_delay * attempt, 6.0))
+        shutil.rmtree(stage, ignore_errors=True)
+        if err:
+            self._fail_launch(store, job, f"cannot start on {node.name}: {err}", archive_to)
+            return None
+        est = self.model.estimate(
+            job.tag, job.params, node.name, len(node.active) + 1, node.foreign(), node.phys, job.ranks
+        ).seconds
+        a = ActiveJob(
+            job.tag, job.case, node.name, jd, job.ranks, job.params, now, est, "RUNNING", None, archive_to
+        )
+        node.active[a.key] = a
+        node.launched_since_probe += job.ranks
+        node.last_launch = now
+        if archive_to is None:
+            store.update(
+                job.case,
+                state="RUNNING",
+                node=node.name,
+                start=int(now),
+                suite=self.suite_id,
+                job=f"{self.suite_id}-{job.case}",
+                ranks=job.ranks,
+                comment=tag.comment,
+                runTag=tag.run_tag,
+                note=tag.note,
+                end=None,
+                elapsed=None,
+                rc=None,
+                reason=None,
+            )
+            store.rebuild_table()
+            self._register(a)
+        self.ui.line(
+            f"  START  {job.tag}/{job.case} -> {node.name}  ({job.ranks} ranks"
+            + (f", estimate {fmt_duration(est)}" if est else "")
+            + ")",
+            "running",
+        )
+        return a
+
+    def _fail_launch(self, store: Store, job: Job, reason: str, archive_to: Path | None) -> None:
+        """@brief Record a case that could not be started."""
+        self.ui.error(f"{job.tag}/{job.case}: {reason}")
+        self.summary.failed += 1
+        if archive_to is None:
+            store.update(job.case, state="FAILED", reason=reason, end=int(self.clock()))
+            store.rebuild_table()
+
+    # ---- registry of active jobs (survives a crash of the master) ---------
+    @property
+    def registry_file(self) -> Path:
+        """@brief ``parametricSuite/jobs.json``."""
+        return self.suite_dir / "jobs.json"
+
+    def _read_registry(self) -> dict[str, dict[str, object]]:
+        """@brief Read the registry; a damaged file counts as empty."""
+        try:
+            return json.loads(self.registry_file.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def _register(self, a: ActiveJob | None, remove: str | None = None) -> None:
+        """@brief Add or remove a registry entry."""
+        with file_lock(self.suite_dir / ".registry.lock"):
+            reg = self._read_registry()
+            if a is not None:
+                reg[a.key] = {
+                    "tag": a.tag,
+                    "case": a.case,
+                    "node": a.node,
+                    "job_dir": a.job_dir,
+                    "ranks": a.ranks,
+                    "launched": a.launched,
+                    "est": a.est,
+                    "suite": self.suite_id,
+                    "params": a.params,
+                }
+            if remove:
+                reg.pop(remove, None)
+            atomic_write(self.registry_file, json.dumps(reg, indent=1))
+
+    def recover(self) -> int:
+        """@brief Re-adopt jobs left by an earlier run (master crash or double Ctrl-C).
+
+        @return Number of jobs taken over.
+        """
+        reg = self._read_registry()
+        n = 0
+        for key, d in reg.items():
+            node = self.rt.get(str(d["node"]))
+            if node is None or key in node.active:
+                continue
+            a = ActiveJob(
+                str(d["tag"]),
+                str(d["case"]),
+                node.name,
+                str(d["job_dir"]),
+                int(d["ranks"]),  # type: ignore[call-overload]
+                dict(d.get("params", {})),
+                float(d.get("launched", self.clock())),
+                float(d.get("est", 0.0)),  # type: ignore[arg-type]
+                "RUNNING",
+            )
+            node.active[key] = a
+            n += 1
+            self.ui.info(f"taking over {key} on {node.name} from an earlier run")
+        return n
+
+    # ------------------------------------------------------------------
+    # the run loop
+    # ------------------------------------------------------------------
+    def run(self, jobs: list[Job], policy: str = "auto") -> Summary:
+        """@brief Run the jobs to the end.
+
+        @param jobs Cases to run, in queue order.
+        @param policy Scheduler name from settings or command line.
+        @return The summary.
+        """
+        t0 = self.clock()
+        pending = list(jobs)
+        self._install_signals()
+        try:
+            self.connect()
+            self._report_nodes()
+            self.recover()
+            self._loop(pending, policy, t0)
+        finally:
+            self._restore_signals()
+            self._finalize(t0)
+        return self.summary
+
+    def _report_nodes(self) -> None:
+        """@brief Print the node table and complain about unusable nodes."""
+        rows = []
+        for n in self.rt.values():
+            state = "online" if n.online else "OFFLINE"
+            if n.stopped:
+                state += " (stopped)"
+            rows.append(
+                [
+                    n.name,
+                    state,
+                    n.phys or "-",
+                    n.safe_ranks or "-",
+                    f"{n.busy:.1f}" if n.online else "-",
+                    f"{self.model.speed(n.name):.2f}",
+                    self.model.speed_source(n.name),
+                    n.error[:50],
+                ]
+            )
+        self.ui.table(
+            "Nodes",
+            ["node", "state", "cores", "safe ranks", "busy", "speed", "speed from", "problem"],
+            rows,
+            right=["cores", "safe ranks", "busy", "speed"],
+        )
+        if not any(n.online for n in self.rt.values()):
+            raise EngineError("no node answers; check nodes.conf and the ssh connection (paramstudy -k)")
+
+    def _loop(self, pending: list[Job], policy: str, t0: float) -> None:
+        """@brief Main loop: poll, collect, launch."""
+        resolved, spans, why = self._resolve_policy(pending, policy)
+        self.summary.policy = resolved
+        if spans:
+            self.summary.predicted = spans.get(resolved, 0.0)
+        self.ui.info(f"scheduler: {resolved} - {why}")
+        if spans:
+            self.ui.info(
+                "predicted lead time: " + ", ".join(f"{k} {fmt_duration(v)}" for k, v in spans.items())
+            )
+        smoke_done = self.s.smoke_cases <= 0 or len(pending) <= self.s.smoke_cases
+        smoke_started = False
+        smoke_deadline = 0.0
+        smoke_keys: set[str] = set()
+        last_progress = 0.0
+        while pending or self._active_total():
+            now = self.clock()
+            if self.interrupted:
+                self._stop_everything()
+                break
+            self._refresh(now)
+            done_before = self.summary.done
+            self._collect(now)
+            self._apply_controls()
+            if self.summary.done != done_before and policy.lower() == "auto":
+                resolved, spans, why = self._resolve_policy(pending, policy)
+            # smoke test: the cheapest cases first, on different nodes
+            if not smoke_done and not smoke_started:
+                smoke_started = True
+                smoke = sorted(pending, key=lambda j: (j.base if j.known else 1e18, j.order))[
+                    : self.s.smoke_cases
+                ]
+                used: set[str] = set()
+                for j in smoke:
+                    cands = [n for n in self.rt.values() if self._can_start(n, j, now)]
+                    cands.sort(key=lambda n: (n.name in used, -self.model.speed(n.name)))
+                    if cands:
+                        a = self.launch(j, cands[0])
+                        pending.remove(j)
+                        used.add(cands[0].name)
+                        if a:
+                            smoke_keys.add(a.key)
+                smoke_deadline = now + self.s.smoke_wait
+            if smoke_started and not smoke_done:
+                running_smoke = any(k in n.active for n in self.rt.values() for k in smoke_keys)
+                if self.summary.done > 0 or not running_smoke or now > smoke_deadline:
+                    smoke_done = True
+                    if (
+                        self.summary.done == 0
+                        and not running_smoke
+                        and self.summary.failed >= len(smoke_keys) > 0
+                        and self.s.smoke_fail_fast
+                    ):
+                        self.ui.error(
+                            "every smoke case failed: starting nothing else",
+                            "fix the cause (see the case logs), then run -r",
+                        )
+                        self._skip(pending, "smoke test failed")
+                        pending.clear()
+                        continue
+            if smoke_done:
+                self._launch_ready(pending, resolved, now)
+            self._check_stuck(pending, now)
+            if now - last_progress > 30 and (pending or self._active_total()):
+                last_progress = now
+                self.ui.info(
+                    f"progress: {self.summary.done} done, {self.summary.failed} failed, "
+                    f"{self._active_total()} running, {len(pending)} waiting, elapsed {fmt_duration(now - t0)}"
+                )
+            if pending or self._active_total():
+                self.sleep(self.s.poll_interval)
+
+    def _resolve_policy(self, pending: list[Job], policy: str) -> tuple[str, dict[str, float], str]:
+        """@brief Turn ``auto`` into a concrete policy using the current model."""
+        now = self.clock()
+        for j in pending:  # refresh estimates with what has been learned
+            e = self.model.estimate(j.tag, j.params, None)
+            j.base, j.known = e.seconds, e.confidence > 0 and e.seconds > 0
+        views = [self.node_view(n, now) for n in self.rt.values() if n.online]
+        for v in views:
+            v.free_now = None  # planning ignores momentary load
+        return pick_policy(
+            policy,
+            pending,
+            views,
+            self.duration_fn(pending),
+            self.confidence(pending),
+            self.allowed_nodes(),
+            self.s.tag_fallback,
+        )
+
+    def _can_start(self, n: NodeRT, j: Job, now: float) -> bool:
+        """@brief Can this node take the job right now?"""
+        return self.node_view(n, now).free_ranks() >= j.ranks
+
+    def _launch_ready(self, pending: list[Job], policy: str, now: float) -> None:
+        """@brief Start as many jobs as the scheduler allows."""
+        if self.s.continue_from_previous and self._active_total() >= 1:
+            return
+        guard = 0
+        while pending and guard < 1000:
+            guard += 1
+            views = [self.node_view(n, now) for n in self.rt.values()]
+            pick = choose(
+                policy,
+                pending,
+                views,
+                self.duration_fn(pending),
+                now,
+                self.allowed_nodes(),
+                self.s.tag_fallback,
+            )
+            if pick is None:
+                break
+            job, view = pick
+            pending.remove(job)
+            node = self.rt[view.name]
+            if self.launch(job, node) is None:
+                continue
+            self._wait_reported.discard(job.case)
+
+    def _active_total(self) -> int:
+        """@brief Number of running cases."""
+        return sum(len(n.active) for n in self.rt.values())
+
+    def _refresh(self, now: float) -> None:
+        """@brief Probe nodes that are due; check foreign load."""
+        due = []
+        for n in self.rt.values():
+            interval = self.s.poll_interval if n.active else float(self.s.load_interval)
+            if not n.online:
+                interval = max(interval, 10.0)
+            if now - n.last_probe >= interval or (
+                not n.online
+                and n.fail_since is not None
+                and now - n.fail_since >= 0
+                and now - n.last_probe >= 10
+            ):
+                due.append(n)
+        if due:
+            with ThreadPoolExecutor(max_workers=len(due)) as ex:
+                list(ex.map(self._probe_one, due))
+            for n in due:
+                self._apply_stop_files(n)
+                self.check_foreign_load(n)
+            for n in due:
+                if not n.online and n.fail_since is None:
+                    n.fail_since = now
+
+    def _collect(self, now: float) -> None:
+        """@brief Look at the job states reported by the last probes."""
+        for n in list(self.rt.values()):
+            if not n.active:
+                continue
+            if not n.online:
+                for a in list(n.active.values()):
+                    a.silent_since = a.silent_since or now
+                    if now - a.silent_since > UNREACHABLE_GRACE:
+                        self._finish_lost(
+                            n, a, f"node {n.name} unreachable for more than {int(UNREACHABLE_GRACE)} s"
+                        )
+                continue
+            lines = getattr(n, "job_lines", {})
+            for a in list(n.active.values()):
+                a.silent_since = None
+                f = lines.get(a.job_dir)
+                if not f:
+                    continue
+                state = f[0]
+                if state in ("DONE", "FAILED", "TERMINATED"):
+                    self._complete(n, a, state, f)
+                elif state in ("LOST", "MISSING"):
+                    a.lost_seen += 1  # one bad reading is not enough: a transient must not kill a case
+                    if a.lost_seen >= 2:
+                        self._finish_lost(n, a, "the worker on the node died or the job folder vanished")
+                else:
+                    a.state = state
+                    a.lost_seen = 0
+
+    def _finish_lost(self, n: NodeRT, a: ActiveJob, reason: str) -> None:
+        """@brief A job whose worker is gone without a result."""
+        n.active.pop(a.key, None)
+        self.summary.failed += 1
+        self.ui.error(f"{a.key} on {n.name}: {reason}", "run -r to repeat it")
+        if a.archive_to is None:
+            st = self.stores[a.tag]
+            st.update(a.case, state="FAILED", reason=reason, end=int(self.clock()))
+            st.rebuild_table()
+            self._register(None, remove=a.key)
+
+    def _complete(self, n: NodeRT, a: ActiveJob, state: str, f: list[str]) -> None:
+        """@brief Collect the results of a finished job and learn from it."""
+        rc = int(f[1]) if f[1].lstrip("-").isdigit() else -1
+        start = float(f[2]) if f[2] not in ("-", "") else a.launched
+        end = float(f[3]) if f[3] not in ("-", "") else self.clock()
+        peak = f[4] if f[4] != "-" else ""
+        load = float(f[5]) if len(f) > 5 and f[5] not in ("-", "") else 0.0
+        wall = max(0.0, end - start)
+        tag = self.study.tag(a.tag)
+        store = self.stores[a.tag]
+        tmp = self.suite_dir / "pull" / self.suite_id / a.tag / a.case
+        shutil.rmtree(tmp, ignore_errors=True)
+        res = None
+        for _ in range(3):
+            res = n.tp.pull_dir(a.job_dir, tmp, ["processor*/", "dynamicCode/", "worker.sh", "job.env"])
+            if res.ok:
+                break
+            self.sleep(1.0)
+        n.active.pop(a.key, None)
+        if res is None or not res.ok:
+            msg = f"results of {a.key} could not be copied from {n.name} (job folder kept: {a.job_dir})"
+            self.ui.error(msg, "run -r after fixing the connection")
+            self.summary.failed += 1
+            if a.archive_to is None:
+                store.update(a.case, state="FAILED", reason=msg, end=int(end))
+                store.rebuild_table()
+                self._register(None, remove=a.key)
+            return
+        reason = ""
+        if state == "FAILED":
+            reason = f"exit code {rc}"
+        elif state == "TERMINATED":
+            rf = self.suite_dir / "reasons" / f"{a.case}.txt"
+            reason = "terminated manually: " + (rf.read_text().strip() if rf.is_file() else "no reason given")
+        dest = a.archive_to if a.archive_to is not None else tag.study_dir / a.case
+        shutil.rmtree(dest, ignore_errors=True)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if (tmp / "case").is_dir():
+            shutil.move(str(tmp / "case"), str(dest))
+        else:
+            dest.mkdir(parents=True, exist_ok=True)
+        log_src = tmp / "case.log"
+        if log_src.is_file():
+            shutil.copy2(log_src, dest / "log.Allrun.full")
+            if a.archive_to is None:
+                tag.log_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(log_src, tag.log_dir / f"{a.case}.log")
+        shutil.rmtree(tmp, ignore_errors=True)
+        n.tp.remove_job(a.job_dir)
+        cells = cells_of(dest)
+        self.walls[a.case] = wall
+        elapsed = round(wall)
+        if state == "DONE":
+            self.summary.done += 1
+        elif state == "TERMINATED":
+            self.summary.terminated += 1
+        else:
+            self.summary.failed += 1
+        if a.archive_to is None:
+            store.update(
+                a.case,
+                state=state,
+                node=n.name,
+                start=int(start),
+                end=int(end),
+                elapsed=elapsed,
+                rc=rc,
+                reason=reason or None,
+                peakKB=peak or None,
+                cells=cells or None,
+            )
+            store.rebuild_table()
+            self._register(None, remove=a.key)
+        if a.archive_to is None or state == "DONE":
+            ob = Obs(
+                end,
+                a.tag,
+                a.case,
+                n.name,
+                wall,
+                a.ranks,
+                tag.solver,
+                cells,
+                peak,
+                load,
+                state,
+                a.est,
+                "py",
+                dict(a.params),
+                n.phys,
+            )
+            if a.archive_to is None:
+                self.model.observe(ob)
+            if state == "DONE" and a.est > 0 and wall > 0:
+                pct = (a.est - wall) / wall * 100
+                self.summary.errors_pct.append(pct)
+        role = {"DONE": "done", "FAILED": "failed", "TERMINATED": "terminated"}[state]
+        extra = ""
+        if state == "DONE" and a.est > 0:
+            extra = f"  (estimate {fmt_duration(a.est)}, {(a.est - wall) / max(wall, 1) * 100:+.0f} %)"
+        self.ui.line(
+            f"  {state:<6} {a.key} on {n.name}  {fmt_duration(wall)}{extra}"
+            + (f"  {reason}" if reason else ""),
+            role,
+        )
+
+    # ---- controls from other commands ------------------------------------------
+    def _apply_controls(self) -> None:
+        """@brief Act on ``--stop-node --terminate`` (file ``terminate.nodes``)."""
+        f = self.suite_dir / "terminate.nodes"
+        if not f.is_file():
+            return
+        names = set(f.read_text().split())
+        for nm in names:
+            n = self.rt.get(nm)
+            if not n:
+                continue
+            for a in list(n.active.values()):
+                self.ui.warn(f"stopping {a.key} on {nm} (node taken away)")
+                n.tp.signal(a.job_dir, "TERM")
+        f.unlink(missing_ok=True)
+
+    def _stop_everything(self) -> None:
+        """@brief After Ctrl-C: stop the running cases and mark them."""
+        self.ui.warn("interrupted: stopping the running cases (press Ctrl-C again to leave them running)")
+        self.summary.interrupted = True
+        for n in self.rt.values():
+            for a in n.active.values():
+                atomic_write(self.suite_dir / "reasons" / f"{a.case}.txt", "interrupted (Ctrl-C of the run)")
+                n.tp.signal(a.job_dir, "TERM")
+        deadline = self.clock() + 30
+        while self._active_total() and self.clock() < deadline and not self._hard_stop:
+            self.sleep(1.0)
+            for n in self.rt.values():
+                if n.active:
+                    self._probe_one(n)
+            self._collect(self.clock())
+        for n in self.rt.values():
+            for a in list(n.active.values()):
+                self._finish_lost(n, a, "interrupted")
+
+    def _skip(self, pending: list[Job], reason: str) -> None:
+        """@brief Mark waiting cases as failed without running them."""
+        for j in pending:
+            st = self.stores[j.tag]
+            st.update(j.case, state="FAILED", reason=reason, end=int(self.clock()))
+            st.rebuild_table()
+            self.summary.skipped += 1
+
+    def _check_stuck(self, pending: list[Job], now: float) -> None:
+        """@brief Detect cases that can never run, and report waiting for capacity once."""
+        if not pending:
+            return
+        for j in list(pending):
+            fits = [n for n in self.rt.values() if n.online and n.safe_ranks >= j.ranks and not n.stopped]
+            if (
+                not fits
+                and not any(n.safe_ranks >= j.ranks for n in self.rt.values())
+                and all(n.last_probe for n in self.rt.values())
+            ):
+                st = self.stores[j.tag]
+                reason = f"no node has {j.ranks} safe ranks (utilizationTarget {self.s.utilization})"
+                self.ui.error(
+                    f"{j.tag}/{j.case}: {reason}",
+                    "lower processors, raise cores/utilizationTarget, or add a node",
+                )
+                st.update(j.case, state="FAILED", reason=reason, end=int(now))
+                st.rebuild_table()
+                self.summary.failed += 1
+                pending.remove(j)
+        if (
+            self._active_total() == 0
+            and pending
+            and any(n.online and not n.stopped for n in self.rt.values())
+        ):
+            if self.s._s("capacityWaitReport", "true") != "false":
+                j = pending[0]
+                if j.case not in self._wait_reported:
+                    self._wait_reported.add(j.case)
+                    parts = ", ".join(
+                        f"{n.name}: {n.busy:.1f}/{n.phys} busy" for n in self.rt.values() if n.online
+                    )
+                    self.ui.warn(f"waiting for capacity for {j.tag}/{j.case} ({j.ranks} ranks) - {parts}")
+        elif self._active_total() == 0 and pending and not any(n.online for n in self.rt.values()):
+            # all nodes silent: give them the grace period, then give up
+            since = min((n.fail_since or now) for n in self.rt.values())
+            if now - since > UNREACHABLE_GRACE:
+                self.ui.error("no node answers any more", "check the connection, then run -r")
+                self._skip(pending, "no node reachable")
+                pending.clear()
+
+    def _finalize(self, t0: float) -> None:
+        """@brief Write the closing records; refine the default model."""
+        self.summary.seconds = self.clock() - t0
+        for n in self.rt.values():
+            if n.episodes:
+                self.summary.warnings.append(
+                    f"node {n.name} was over capacity {n.episodes} time(s); other users peaked at "
+                    f"{n.peak_foreign:.1f} busy cores (nothing was stopped; later cases were planned around it)"
+                )
+        try:
+            if self.s.update_default_model and self.summary.done:
+                self.model.sync_default()
+        except OSError as exc:  # a read-only repo must not break a finished run
+            self.ui.warn(f"default model not updated: {exc}")
+
+    # ---- signals -----------------------------------------------------------
+    def _install_signals(self) -> None:
+        """@brief Catch Ctrl-C and SIGTERM (only in the main thread)."""
+        if threading.current_thread() is not threading.main_thread():
+            return
+
+        def handler(signum: int, frame: object) -> None:
+            if self.interrupted:
+                self._hard_stop = True
+                raise KeyboardInterrupt
+            self.interrupted = True
+
+        for s in (signal.SIGINT, signal.SIGTERM):
+            self._sig_old[s] = signal.signal(s, handler)
+
+    def _restore_signals(self) -> None:
+        """@brief Put the old handlers back."""
+        for s, h in self._sig_old.items():
+            signal.signal(s, h)  # type: ignore[arg-type]
+        self._sig_old.clear()
+
+
+def local_cores() -> int:
+    """@brief Physical cores of this PC (re-exported for the commands)."""
+    return physical_cores_local()
+
+
+_ = params_string  # used by the command layer through this module

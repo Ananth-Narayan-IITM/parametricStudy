@@ -1,0 +1,7 @@
+{
+  "_comment": "No hue: bold, dim and reverse only.",
+  "ok": "bold", "info": "", "warn": "bold", "error": "bold reverse", "title": "bold underline",
+  "header": "bold reverse", "key": "bold", "value": "", "dim": "dim", "pending": "dim",
+  "running": "bold", "done": "", "failed": "bold reverse", "terminated": "italic", "node": "bold",
+  "tag": "bold", "border": "dim"
+}

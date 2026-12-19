@@ -1,0 +1,13 @@
+#!/bin/bash
+# Test double for rsync over ssh: drops "-e <cmd>" and "host:" prefixes.
+real=/usr/bin/rsync
+args=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -e) shift 2 ;;
+        --rsh=*) shift ;;
+        *:*) if [[ "$1" == */* ]] && [[ "${1%%:*}" != */* ]]; then args+=("${1#*:}"); else args+=("$1"); fi; shift ;;
+        *) args+=("$1"); shift ;;
+    esac
+done
+exec "$real" "${args[@]}"

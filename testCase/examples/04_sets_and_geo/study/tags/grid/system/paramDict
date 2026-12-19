@@ -1,0 +1,22 @@
+FoamFile { version 2.0; format ascii; class dictionary; object paramDict; }
+solver      standIn;          // the solver name (only informative here)
+prefix      ex;               // case names: ex1, ex2, ...
+processors  1;
+meshFile    "Mesh/x.geo";
+meshOut     "Mesh/x.msh";
+runComment  "example tag grid";
+runTag      "demo";
+authorNote  "see the README of this example";
+parameters (M Nx);
+geoParameters (Nx);
+
+M (1);
+Nx (50 100);
+// explicit rows replace the Cartesian product:
+sets
+(
+    (1 50)
+    (2 100)
+    (3 150)
+);
+

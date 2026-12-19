@@ -44,5 +44,26 @@ testCase/container/tags/*/postProcessing/
 testCase/container/tags/*/dynamicCode/
 
 # The default model of a PC (allParametric --calibrate ... --default) is local data, not code
-core/model/*.csv
-core/model/*.log
+legacy/core/model/*.csv
+legacy/core/model/*.log
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+docs/doxygen/
+*.egg-info/
+build/
+dist/
+
+models/default/.lock
+docs/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+__pycache__/

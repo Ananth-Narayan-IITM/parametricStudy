@@ -1,0 +1,8 @@
+{
+  "_comment": "Okabe-Ito inspired palette: safe for red-green colour blindness.",
+  "ok": "bold #009E73", "info": "#56B4E9", "warn": "bold #E69F00", "error": "bold #D55E00",
+  "title": "bold #CC79A7", "header": "bold white on #0072B2", "key": "bold #56B4E9", "value": "white",
+  "dim": "dim", "pending": "#E69F00", "running": "bold #56B4E9", "done": "#009E73",
+  "failed": "bold #D55E00", "terminated": "#CC79A7", "node": "bold #0072B2", "tag": "bold #CC79A7",
+  "border": "#0072B2"
+}
