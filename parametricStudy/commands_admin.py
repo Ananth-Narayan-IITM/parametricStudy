@@ -8,7 +8,7 @@ import shutil
 import time
 from pathlib import Path
 
-from .commands_run import parse_case_ref, selected_tags, warn_gaps
+from .commands_run import parse_case_ref, selected_tags, show_cases, warn_gaps
 from .config import ConfigError, Study
 from .context import Ctx, UserError
 from .engine import Engine
@@ -153,6 +153,9 @@ def cmd_delete_tags(ctx: Ctx) -> int:
     for t in tags:
         n = len(Store(study, t).matrix())
         ui.info(f"tag {t.name}: {n} case(s) -> {what}")
+    show_cases(
+        ctx, [(t, [c for c, _ in Store(study, t).matrix()]) for t in tags], "To be deleted (no backup)"
+    )
     if ctx.dry:
         return 0
     if not ui.confirm_destructive("delete these results? No backup is made.", ctx.yes):
@@ -176,8 +179,10 @@ def cmd_delete_tags(ctx: Ctx) -> int:
 def cmd_delete_cases(ctx: Ctx) -> int:
     """@brief ``-D C...``: delete cases, their logs and rows."""
     refs = [parse_case_ref(ctx, r) for r in ctx.args.delete_cases]
+    by_tag: dict[str, tuple[object, list[str]]] = {}
     for t, c in refs:
-        ctx.ui.info(f"delete {t.name}/{c}")
+        by_tag.setdefault(t.name, (t, []))[1].append(c)
+    show_cases(ctx, list(by_tag.values()), "To be deleted")  # type: ignore[arg-type]
     if ctx.dry:
         return 0
     if not ctx.ui.confirm_destructive(f"delete {len(refs)} case(s)?", ctx.yes):
@@ -287,6 +292,7 @@ def cmd_clean(ctx: Ctx) -> int:
         "removes: results, tables, logs, status, [backup..] folders, parametricSuite"
         + ("; and the study's timing model" if ctx.args.model else "")
     )
+    show_cases(ctx, [(t, [c for c, _ in Store(study, t).matrix()]) for t in study.tags], "To be deleted")
     if ctx.dry:
         return 0
     if not ui.confirm_destructive("clean everything generated (results, tables, logs, backups)?", ctx.yes):

@@ -147,13 +147,17 @@ Cases are numbered `prefix1, prefix2, ...` over all tags.  Deleting cases (`-t`,
 | Smoke test (`smokeCases`) | the cheapest cases first on different nodes; if all fail nothing else starts |
 | Damaged observation row | skipped, never fatal |
 
-## Deleting results: the typed code
+## Deleting results: the list and the typed code
 
-`-d` (delete earlier results), `-x` (clean), `-t`/`--delete-tags`, `-D` (delete cases) and `--forget-timings` cannot be
-undone, so on a terminal they print a random 5-character code and delete only if you type it.  This applies **even
-with `-y`**: `-y` skips ordinary questions, never this one.  Anything else typed cancels, and nothing is deleted.
-Without a terminal (scripts, cron) there is nobody to ask: `-y` confirms, no `-y` refuses.  `-n` previews without
-asking.  Backups (`[backupN]`, the default when starting a run) are not deleted and need no code.
+`-d` (delete earlier results), `-x` (clean), `-t`/`--delete-tags` and `-D` (delete cases) first print a table of **every
+case that will be deleted**: tag, case, state, parameters and the comment of the tag from paramDict (`runComment`,
+`runTag`, `authorNote`).  The table is printed with `-n` and with `-y` too.
+
+They (and `--forget-timings`) cannot be undone, so without `-y`, on a terminal, a random 5-character code is shown in
+bold, in its own colour (theme role `captcha`), with a bar and a space between the characters, for example
+`K | 7 | m | 2 | x`.  It is mixed case (upper and lower), never contains the look-alikes `i I l L o O 0 1`, cannot be copied and pasted, and is case sensitive: read it and type `K7m2x`.  Anything else cancels and nothing is
+deleted.  With `-y` there is no question (scripts, cron); without a terminal and without `-y` the answer is no.
+Backups (`[backupN]`, the default when starting a run) are not deleted and need no code.
 
 ## Colours
 

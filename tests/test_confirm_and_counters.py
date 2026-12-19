@@ -11,40 +11,71 @@ from parametricStudy.ui import UI
 
 
 def tty(monkeypatch, answer):
-    """@brief Pretend to be on a terminal; the person types ``answer`` (a function of the shown prompt)."""
-    shown = {}
-
-    def fake_input(prompt=""):
-        shown["prompt"] = prompt
-        return answer(prompt)
-
+    """@brief Pretend to be on a terminal; the person types ``answer`` (a function of the prompt)."""
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
-    monkeypatch.setattr("builtins.input", fake_input)
-    return shown
+    monkeypatch.setattr("builtins.input", lambda prompt="": answer(prompt))
 
 
-def code_of(prompt):
-    return re.search(r"Type\s+(\S+)\s+to confirm", prompt).group(1)
+def fixed_code(monkeypatch, code="AbCdE"):
+    """@brief Make the random code predictable."""
+    it = iter(code)
+    monkeypatch.setattr("parametricStudy.ui.secrets.choice", lambda alphabet: next(it))
+    return code
 
 
-def test_the_right_code_confirms_even_with_yes(monkeypatch):
-    tty(monkeypatch, lambda p: code_of(p))
-    assert UI(color=False).confirm_destructive("delete x?", assume_yes=True) is True
+def test_the_right_code_confirms(monkeypatch):
+    code = fixed_code(monkeypatch)
+    tty(monkeypatch, lambda p: code)
+    assert UI(color=False).confirm_destructive("delete x?", assume_yes=False) is True
 
 
-@pytest.mark.parametrize("reply", ["", "y", "yes", "WRONG"])
-def test_anything_else_cancels(monkeypatch, reply):
+@pytest.mark.parametrize("reply", ["", "y", "yes", "WRONG", "A | b | C | d | E"])
+def test_anything_else_cancels_even_the_pasted_display(monkeypatch, reply):
+    fixed_code(monkeypatch)
     tty(monkeypatch, lambda p: reply)
-    assert UI(color=False).confirm_destructive("delete x?", assume_yes=True) is False
+    assert UI(color=False).confirm_destructive("delete x?", assume_yes=False) is False
 
 
-def test_the_code_is_random_and_readable(monkeypatch):
+def test_yes_skips_the_code_even_on_a_terminal(monkeypatch):
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+
+    def boom(prompt=""):
+        raise AssertionError("must not ask with --yes")
+
+    monkeypatch.setattr("builtins.input", boom)
+    assert UI(color=False).confirm_destructive("q", True) is True
+
+
+def test_the_code_is_shown_bold_in_its_own_colour_with_bars_and_spaces(monkeypatch, capfd):
+    from parametricStudy.ui import load_theme
+
+    fixed_code(monkeypatch)
+    tty(monkeypatch, lambda p: "")
+    UI(load_theme("default"), color=True, width=100).confirm_destructive("delete x?", False)
+    out = capfd.readouterr().out
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", out)
+    assert "A | b | C | d | E" in plain and "AbCdE" not in plain
+    assert re.search(r"\x1b\[1;[0-9;]*mA", out) or "\x1b[1" in out, "bold styling is applied"
+
+
+def test_every_theme_defines_the_captcha_role():
+    from parametricStudy.ui import load_theme
+
+    for name in ("default", "light", "colorblind", "mono"):
+        assert load_theme(name).get("captcha"), name
+
+
+def test_the_code_is_random_and_readable(monkeypatch, capfd):
     seen = set()
+    tty(monkeypatch, lambda p: "")
     for _ in range(20):
-        shown = tty(monkeypatch, lambda p: "")
         UI(color=False).confirm_destructive("q", False)
-        seen.add(code_of(shown["prompt"]))
-    assert len(seen) > 10 and all(len(c) == 5 and not set(c) & set("01OI") for c in seen)
+        plain = capfd.readouterr().out
+        seen.add(re.search(r"(\S( \| \S){4})", plain).group(1).replace(" | ", ""))
+    assert len(seen) > 10
+    for c in seen:
+        assert len(c) == 5 and not set(c) & set("01iIlLoO"), c
+        assert any(x.isupper() for x in c) and any(x.islower() for x in c), c
 
 
 def test_without_a_terminal_yes_confirms_and_no_yes_refuses(monkeypatch):
@@ -53,31 +84,42 @@ def test_without_a_terminal_yes_confirms_and_no_yes_refuses(monkeypatch):
     assert UI(color=False).confirm_destructive("q", False) is False
 
 
-def test_delete_run_needs_the_code_on_a_terminal(run, tmp_path, monkeypatch):
-    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+def test_delete_run_asks_for_the_code_without_yes_and_lists_the_cases(run, tmp_path, monkeypatch):
+    root = make_suite(tmp_path / "s", tags=("a",), m="1 2", t="1")
     assert run(root, "-y")[0] == 0
+    code = fixed_code(monkeypatch)
     tty(monkeypatch, lambda p: "nope")
-    rc, out = run(root, "-d", "-y")
+    rc, out = run(root, "-d")
     assert rc != 0 and "nothing was deleted" in out
-    assert states(root) == {"c1": "DONE"}, "the results are still there"
-    tty(monkeypatch, lambda p: code_of(p))
-    rc, out = run(root, "-d", "-y")
+    assert "To be deleted (no backup): 2 case(s)" in out and "c1" in out and "c2" in out
+    assert "comment-a" in out, "the runComment of paramDict is shown"
+    assert states(root) == {"c1": "DONE", "c2": "DONE"}, "the results are still there"
+    fixed_code(monkeypatch, code)
+    tty(monkeypatch, lambda p: code)
+    rc, out = run(root, "-d")
     assert rc == 0, out
-    assert states(root) == {"c1": "DONE"}
 
 
-def test_clean_and_case_delete_need_the_code(run, tmp_path, monkeypatch):
+def test_yes_deletes_without_asking_but_still_lists(run, tmp_path, monkeypatch):
+    root = make_suite(tmp_path / "s", tags=("a",), m="1 2", t="1")
+    assert run(root, "-y")[0] == 0
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": (_ for _ in ()).throw(AssertionError("asked")))
+    rc, out = run(root, "-D", "c1", "-y")
+    assert rc == 0, out
+    assert "To be deleted: 1 case(s)" in out and "comment-a" in out and "M=1" in out
+    assert set(states(root)) == {"c2"}
+
+
+def test_clean_needs_the_code_without_yes(run, tmp_path, monkeypatch):
     root = make_suite(tmp_path / "s", tags=("a",), m="1 2", t="1")
     assert run(root, "-y")[0] == 0
     tty(monkeypatch, lambda p: "")
+    rc, out = run(root, "-x")
+    assert rc != 0 and "aborted" in out and "c1" in out
+    assert states(root) == {"c1": "DONE", "c2": "DONE"}
     rc, out = run(root, "-x", "-y")
-    assert rc != 0 and "aborted" in out
-    rc, out = run(root, "-D", "c1", "-y")
-    assert rc != 0 and states(root) == {"c1": "DONE", "c2": "DONE"}
-    tty(monkeypatch, lambda p: code_of(p))
-    rc, out = run(root, "-D", "c1", "-y")
-    assert rc == 0, out
-    assert set(states(root)) == {"c2"}
+    assert rc == 0 and states(root) == {}
 
 
 def test_lines_show_running_and_queued_counts_and_no_periodic_progress(run, tmp_path):

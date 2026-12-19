@@ -304,7 +304,8 @@ def build_parser() -> argparse.ArgumentParser:
         "-y",
         "--yes",
         action="store_true",
-        help="skip ordinary safety questions (required without a terminal); big deletions (-d, -x, -t, -D, --forget-timings) \nstill ask for a typed code on a terminal",
+        help="answer yes to every question, including the typed code of big deletions (-d, -x, -t, -D); required "
+        "without a terminal",
     )
 
     g = p.add_argument_group("Setup and help")

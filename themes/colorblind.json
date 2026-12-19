@@ -4,5 +4,6 @@
   "title": "bold #CC79A7", "header": "bold white on #0072B2", "key": "bold #56B4E9", "value": "white",
   "dim": "dim", "pending": "#E69F00", "running": "bold #56B4E9", "done": "#009E73",
   "failed": "bold #D55E00", "terminated": "#CC79A7", "node": "bold #0072B2", "tag": "bold #CC79A7",
+  "captcha": "bold black on #E69F00",
   "border": "#0072B2"
 }

@@ -4,5 +4,6 @@
   "title": "bold purple4", "header": "bold white on dark_blue", "key": "bold blue", "value": "black",
   "dim": "grey50", "pending": "dark_orange", "running": "bold blue", "done": "dark_green",
   "failed": "bold red3", "terminated": "purple4", "node": "bold dark_blue", "tag": "bold purple4",
+  "captcha": "bold white on red",
   "border": "grey50"
 }

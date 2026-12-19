@@ -189,6 +189,32 @@ def preflight(ctx: Ctx) -> None:
         )
 
 
+def show_cases(ctx: Ctx, items: list[tuple[TagSpec, list[str]]], title: str) -> None:
+    """@brief List the cases that are about to be deleted, with what ``paramDict`` says about them.
+
+    @param ctx Command context.
+    @param items ``(tag, case names)`` pairs.
+    @param title Heading of the table.
+    """
+    rows = []
+    total = 0
+    for tag, names in items:
+        st = Store(ctx.study, tag)
+        values = dict(st.matrix())
+        note = "; ".join(x for x in (tag.comment, tag.run_tag, tag.note) if x)
+        for c in sorted(names, key=natural_key):
+            total += 1
+            params = " ".join(f"{n}={v}" for n, v in zip(tag.param_names, values.get(c, [])))
+            rows.append([tag.name, c, st.status(c)["state"], params, note])
+    if rows:
+        ctx.ui.table(
+            f"{title}: {total} case(s)",
+            ["tag", "case", "state", "parameters", "comment (paramDict)"],
+            rows,
+            "state",
+        )
+
+
 def cmd_run(ctx: Ctx) -> int:
     """@brief Start a run (default command): backup / delete / append modes.
 
@@ -241,6 +267,12 @@ def cmd_run(ctx: Ctx) -> int:
     # destructive step: make sure
     if mode in ("backup", "delete"):
         existing = [t for t in tags if Store(study, t).matrix()]
+        if existing and mode == "delete":
+            show_cases(
+                ctx,
+                [(t, [c for c, _ in Store(study, t).matrix()]) for t in existing],
+                "To be deleted (no backup)",
+            )
         if (
             existing
             and mode == "delete"

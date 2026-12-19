@@ -40,6 +40,7 @@ ROLES = (
     "node",
     "tag",
     "border",
+    "captcha",
 )
 
 DEFAULT_THEME: dict[str, str] = {
@@ -60,6 +61,7 @@ DEFAULT_THEME: dict[str, str] = {
     "node": "bold blue",
     "tag": "bold magenta",
     "border": "blue",
+    "captcha": "bold black on bright_yellow",
 }
 
 #: Folder of the shipped themes.
@@ -129,7 +131,9 @@ def load_theme(spec: str | None = None) -> dict[str, str]:
         raise ThemeError(f"{path}: not valid JSON: {exc}") from exc
 
 
-CAPTCHA_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I: easy to read and type
+CAPTCHA_ALPHABET = (
+    "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"  # mixed case; no i I l L o O 0 1 (look alike)
+)
 
 
 class UI:
@@ -305,23 +309,30 @@ class UI:
     def confirm_destructive(self, question: str, assume_yes: bool) -> bool:
         """@brief Confirm a deletion that cannot be undone by typing a random code.
 
-        On a terminal the code must always be typed, even with ``--yes``: the option keeps scripts working, but a
-        person who types ``-d -y`` in a hurry still has to stop and read.  Without a terminal there is nobody to
-        ask: ``--yes`` then confirms (a script chose it on purpose), otherwise the answer is no.
+        With ``--yes`` the deletion is confirmed without asking (the person chose to skip questions).  Otherwise, on a
+        terminal, a random code is shown bold, in its own colour, with ``|`` and spaces between the characters: it
+        cannot be copied and pasted, it has to be read and typed.  Without a terminal there is nobody to ask and the
+        answer is no.
 
         @param question What will be deleted.
         @param assume_yes ``True`` for ``--yes``.
         @return ``True`` when the deletion is confirmed.
         """
+        if assume_yes:
+            return True
         if not sys.stdin.isatty():
-            if assume_yes:
-                return True
             self.warn(f"{question} -- no terminal and no --yes: answering no")
             return False
         code = "".join(secrets.choice(CAPTCHA_ALPHABET) for _ in range(5))
+        while not (any(c.isupper() for c in code) and any(c.islower() for c in code)):  # always mixed case
+            code = "".join(secrets.choice(CAPTCHA_ALPHABET) for _ in range(5))
         self.warn(f"{question}  This cannot be undone.")
+        shown = Text(" | ".join(code), style=self.style("captcha") or "bold reverse")
+        self.console.print(
+            Text("Type the characters without spaces or bars:  ") + Text(" ") + shown + Text(" ")
+        )
         try:
-            reply = input(f"Type  {code}  to confirm (anything else cancels): ").strip()
+            reply = input("code (anything else cancels): ").strip()
         except EOFError:
             return False
         if reply != code:

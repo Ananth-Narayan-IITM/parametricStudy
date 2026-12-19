@@ -16,5 +16,6 @@
   "terminated": "magenta",
   "node": "bold blue",
   "tag": "bold magenta",
+  "captcha": "bold black on bright_yellow",
   "border": "blue"
 }
