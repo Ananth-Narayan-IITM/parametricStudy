@@ -24,10 +24,13 @@ RUNNER=${RUNNER:-Allrun}
 cd case || exit 2
 
 if [ "${RUNTIME:-openfoam}" = container ]; then
-    CNAME="ps-${JOB_ID:-$$}"
-    setsid docker run --rm --name "$CNAME" --shm-size "${SHM:-1g}" \
-        ${CUSER:+--user "$CUSER"} -v "$JOB/case:${MOUNT:-/work}/case" -w "${MOUNT:-/work}/case" \
-        "$IMAGE" bash -c "${CENV:+. $CENV >/dev/null 2>&1; }bash ./$RUNNER" > "$JOB/case.log" 2>&1 &
+    # the case runs in the study's container (docker exec) at the same place seen through the mount.
+    # The container user is another uid: it must be able to write the case, and what it creates
+    # (umask 000 in the container) must stay deletable by us when the job folder is removed.
+    chmod -R a+rwX "$JOB/case" 2>/dev/null
+    rm -f "$JOB/inner.pid"
+    INNER="echo \$\$ > '$CPATH/inner.pid'; umask 000; cd '$CPATH/case' || exit 2; ${CENV:+. $CENV >/dev/null 2>&1;} exec bash ./$RUNNER"
+    setsid docker exec "$CONTAINER" setsid -w bash -c "$INNER" > "$JOB/case.log" 2>&1 &
 else
     setsid bash "./$RUNNER" > "$JOB/case.log" 2>&1 &
 fi
@@ -53,14 +56,17 @@ echo "$CHILD" > "$JOB/job.child"
             awk -v s="$sum" -v n="$n" 'BEGIN{printf "%.2f\n", s/n}' > "$JOB/job.load"
         fi
         prev_idle=$idle; prev_tot=$tot
-        echo "$peak" > "$JOB/job.peak"
+        # in a container the pid group on the host is only the docker client: no memory figure then
+        [ "${RUNTIME:-openfoam}" = container ] || echo "$peak" > "$JOB/job.peak"
     done
 ) &
 SAMPLER=$!
 
 on_term() {
     touch "$JOB/job.killed"
-    if [ "${RUNTIME:-openfoam}" = container ]; then docker stop "ps-${JOB_ID:-$$}" >/dev/null 2>&1; fi
+    if [ "${RUNTIME:-openfoam}" = container ] && [ -s "$JOB/inner.pid" ]; then
+        docker exec "$CONTAINER" bash -c "kill -TERM -- -$(cat "$JOB/inner.pid") 2>/dev/null || kill -TERM $(cat "$JOB/inner.pid") 2>/dev/null"
+    fi
     kill -TERM -- "-$CHILD" 2>/dev/null || kill -TERM "$CHILD" 2>/dev/null
 }
 trap on_term TERM INT HUP

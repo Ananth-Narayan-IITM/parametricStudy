@@ -150,3 +150,15 @@ def test_speed_conf(tmp_path):
     f = tmp_path / "s.conf"
     f.write_text("a 1.5 # fast\nb zero\nc -1\n# d 2\n")
     assert parse_speed_conf(f) == {"a": 1.5}
+
+
+def test_atomic_write_keeps_files_readable_for_others(tmp_path):
+    """A case file written atomically must not become 0600 (the container user could not read it)."""
+    from paramstudy.util import atomic_write
+
+    f = tmp_path / "d" / "x.txt"
+    atomic_write(f, "a")
+    assert f.stat().st_mode & 0o044 == 0o044
+    f.chmod(0o640)
+    atomic_write(f, "b")
+    assert f.stat().st_mode & 0o777 == 0o640 and f.read_text() == "b"

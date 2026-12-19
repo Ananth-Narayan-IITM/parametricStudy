@@ -35,6 +35,15 @@ def atomic_write(path: Path | str, text: str) -> None:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
+        # mkstemp makes the file private (0600); keep the mode of the file it replaces, else the
+        # normal one (a container user or a colleague on a node must be able to read case files)
+        try:
+            mode = p.stat().st_mode & 0o7777
+        except OSError:
+            um = os.umask(0)
+            os.umask(um)
+            mode = 0o666 & ~um
+        os.chmod(tmp, mode)
         os.replace(tmp, p)
     except BaseException:
         with suppress(OSError):

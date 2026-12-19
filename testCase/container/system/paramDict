@@ -87,7 +87,7 @@ containerEnvScript     /home/dafoamuser/dafoam/loadDAFoam.sh;
 containerGroup         daFoamReadWrite;
 containerShmSize       4g;
 containerAllmake       true;
-containerAllmakeLocal  true;
+containerAllmakeLocal false;       // not used by the Python master
 containerAllmakeTimeout 900;
 containerKeepOnFailure true;
 

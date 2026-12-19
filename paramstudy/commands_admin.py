@@ -62,7 +62,12 @@ def cmd_check(ctx: Ctx) -> int:
             if n.busy > n.safe_ranks:
                 problems.append((f"busy {n.busy:.1f} > safe ranks {n.safe_ranks}: cases will wait", False))
             solver = next((t.solver for t in study.tags if t.solver), "")
-            if solver and n.spec.env_script != "none":
+            if eng.containers is not None:
+                # the solver lives in the container image / source tree, not on the host
+                bad = eng.containers.validate(n)
+                if bad:
+                    problems.append((bad, True))
+            elif solver and n.spec.env_script != "none":
                 r = n.tp.run(f". '{n.spec.env_script}' >/dev/null 2>&1; command -v {solver} >/dev/null 2>&1")
                 if not r.ok:
                     problems.append((f"solver '{solver}' not found after sourcing {n.spec.env_script}", True))

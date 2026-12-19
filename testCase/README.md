@@ -31,6 +31,8 @@ cases in about one minute) and with the fake-solver suite on `pascal`.
 
 ## container/
 
-DAFoam case with `workerRuntime container`: each case runs in `docker run --rm` on the node
-(`containerImage`, `containerUser`, `containerShmSize`, `containerMount`, `containerEnvScript`).  The Docker
-daemon is not available on the development PC, so this path is covered by tests with a fake docker only.
+DAFoam case with `workerRuntime container`: one container per node and study, the solver tree
+(`containerSource`) is compiled once with `./Allmake`, every case runs with `docker exec` (see the README, "Container
+runtime").  `nodes.conf` lists `node1`; its `tempRoot` must lie inside `containerSource`.  Tested for real on `node1`
+(image `dafoam-stable:v6`, one case with 2 ranks: 2 min 40 s).  The solver `ehdFoam_b4R11` is built by `./Allmake`
+from the source tree on the node.

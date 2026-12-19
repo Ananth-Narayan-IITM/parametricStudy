@@ -14,5 +14,5 @@
 * Safer: atomic state files, study lock, job registry for crash recovery, retries with backoff, disk guard,
   double-checked lost jobs, confirmations refuse without a terminal.
 * Colour themes (JSON profiles, four shipped), rich tables, styled Excel workbook.
-* Not ported: `coreScreening`, `continueFromPrevious`, `storeAllTime`, persistent worker containers
-  (see README, "Differences from the bash engine").
+* Container runtime: one persistent container per node and study, `./Allmake` once, cases with `docker exec`.
+* Not ported: `coreScreening`, `continueFromPrevious`, `storeAllTime` (see README, "Differences from the bash engine").

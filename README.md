@@ -164,9 +164,23 @@ workbook that is open in a viewer is never half-written.
 ## Differences from the bash engine
 
 Not ported (refused or warned, with the legacy command to use): `coreScreening`, `continueFromPrevious`
-(chained runs), `storeAllTime` reconstruction, persistent worker containers with `docker exec`/Allmake
-(the container runtime here uses one `docker run --rm` per case; it is tested with a fake docker only).
-`legacy/allParametric` keeps all of them.
+(chained runs) and `storeAllTime` reconstruction.  `legacy/allParametric` keeps all of them.
+
+## Container runtime (DAFoam)
+
+`workerRuntime container` follows the design of the bash engine, driven from the master:
+
+1. Per node the source tree `containerSource` (`auto` = `$HOME/AM24D038/DAFoam`) is bind-mounted at
+   `containerMount` in **one container per node and study** (`docker run -d`, user `containerUser`, `containerShmSize`,
+   group `containerGroup`).
+2. With `containerAllmake true` `./Allmake` runs once in each container (log on failure, `containerAllmakeTimeout`),
+   so the solver of the tree (for example `ehdFoam_b4R11`) is built before the first case.
+3. Every case runs with `docker exec` in its job folder, which must lie inside the source tree (`tempRoot` of the node
+   in `nodes.conf`); it is deleted afterwards like any other job folder.  Files made by the container user are
+   world-writable (umask 000), so the folder can always be removed.
+4. The containers are removed when the run ends.  `-k` checks the image, the source folder and the tempRoot.
+
+Peak memory is not recorded in this mode.  Tested for real on `node1` (image `dafoam-stable:v6`).
 
 ## Development
 

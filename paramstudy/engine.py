@@ -33,6 +33,7 @@ from pathlib import Path
 
 from . import foamdict
 from .config import NodeSpec, Study, TagSpec, physical_cores_local
+from .containers import ContainerManager
 from .context import UserError
 from .model import Model, Obs, params_string
 from .scheduler import Job, NodeView, choose, pick_policy
@@ -97,6 +98,7 @@ class NodeRT:
     peak_foreign: float = 0.0
     episodes: int = 0
     error: str = ""
+    blocked: str = ""
 
     @property
     def name(self) -> str:
@@ -230,6 +232,7 @@ class Engine:
         self._wait_reported: set[str] = set()
         self._lock = threading.Lock()
         self.suite_dir = study.root / "parametricSuite"
+        self.containers = ContainerManager(self) if self.s.runtime == "container" else None
 
     # ------------------------------------------------------------------
     # nodes
@@ -280,6 +283,9 @@ class Engine:
         elif n.diskfree_kb and n.diskfree_kb < self.s.min_free_disk_gb * 1048576:
             n.online = False
             n.error = f"only {n.diskfree_kb / 1048576:.1f} GB free in {n.spec.temp_root} (minFreeDiskGB {self.s.min_free_disk_gb:g})"
+        if n.blocked:
+            n.online = False
+            n.error = n.blocked
         if was_off and n.online:
             self.ui.info(f"node {n.name}: reachable again")
         n.job_lines = lines  # type: ignore[attr-defined]
@@ -429,14 +435,12 @@ class Engine:
             "RUNTIME": self.s.runtime,
             "NP": str(tag.processors),
         }
-        if self.s.runtime == "container":
-            m = self.study.main
+        if self.containers is not None and node.name in self.containers.info:
+            cm = self.containers
             e.update(
-                IMAGE=str(m.get("containerImage", "")),
-                CUSER=str(m.get("containerUser", "")),
-                MOUNT=str(m.get("containerMount", "/work")),
-                CENV=str(m.get("containerEnvScript", "")),
-                SHM=str(m.get("containerShmSize", "1g")),
+                CONTAINER=cm.info[node.name].name,
+                CPATH=cm.container_path(node.name, self.job_dir(node, tag.name, case)),
+                CENV=cm.env_script,
             )
         return e
 
@@ -609,11 +613,15 @@ class Engine:
         self._install_signals()
         try:
             self.connect()
+            if self.containers is not None:
+                self.containers.prepare([n for n in self.rt.values() if n.online])
             self._report_nodes()
             self.recover()
             self._loop(pending, policy, t0)
         finally:
             self._restore_signals()
+            if self.containers is not None:
+                self.containers.teardown()
             self._finalize(t0)
         return self.summary
 
