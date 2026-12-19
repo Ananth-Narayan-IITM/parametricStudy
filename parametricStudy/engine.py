@@ -234,6 +234,7 @@ class Engine:
         self._sig_old: dict[int, object] = {}
         self._wait_reported: set[str] = set()
         self._allow_new = True  # may the scheduler pick a node whose container is not prepared yet?
+        self._pending_ref: list[Job] = []
         self._reserved: dict[str, str] = {}  # case -> node that is preparing its container for it
         self._lock = threading.Lock()
         self.suite_dir = study.root / "parametricSuite"
@@ -625,7 +626,7 @@ class Engine:
         self.ui.line(
             f"  START  {job.tag}/{job.case} -> {node.name}  ({job.ranks} ranks"
             + (f", estimate {fmt_duration(est)}" if est else "")
-            + ")",
+            + f")  {self._counts(f'{job.tag}/{job.case}', True)}",
             "running",
         )
         return a
@@ -770,7 +771,7 @@ class Engine:
         smoke_started = False
         smoke_deadline = 0.0
         smoke_keys: set[str] = set()
-        last_progress = 0.0
+        self._pending_ref = pending
         while pending or self._active_total():
             now = self.clock()
             if self.interrupted:
@@ -797,15 +798,29 @@ class Engine:
                     : self.s.smoke_cases
                 ]
                 used: set[str] = set()
+                plan: list[tuple[Job, NodeRT]] = []
                 for j in smoke:
                     cands = [n for n in self.rt.values() if self._can_start(n, j, now)]
                     cands.sort(key=lambda n: (n.name in used, -self.model.speed(n.name)))
                     if cands:
-                        a = self.launch(j, cands[0])
-                        pending.remove(j)
                         used.add(cands[0].name)
-                        if a:
-                            smoke_keys.add(a.key)
+                        plan.append((j, cands[0]))
+                if self.containers is not None:
+                    # container runtime: the smoke nodes are prepared (and compiled) first, all at once
+                    for _, node in plan:
+                        if node.prep == "":
+                            self.ui.info(f"node {node.name}: preparing the container for the smoke test")
+                            self.containers.begin(node)
+                    for th in list(self.containers.threads):
+                        th.join()
+                    now = self.clock()
+                for j, node in plan:
+                    if self.containers is not None and node.prep != "ready":
+                        continue  # failed to prepare: the error is shown, the case goes back to the normal queue
+                    a = self.launch(j, node)
+                    pending.remove(j)
+                    if a:
+                        smoke_keys.add(a.key)
                 smoke_deadline = now + self.s.smoke_wait
             if smoke_started and not smoke_done:
                 running_smoke = any(k in n.active for n in self.rt.values() for k in smoke_keys)
@@ -827,14 +842,18 @@ class Engine:
             if smoke_done:
                 self._launch_ready(pending, resolved, now)
             self._check_stuck(pending, now)
-            if now - last_progress > 30 and (pending or self._active_total()):
-                last_progress = now
-                self.ui.info(
-                    f"progress: {self.summary.done} done, {self.summary.failed} failed, "
-                    f"{self._active_total()} running, {len(pending)} waiting, elapsed {fmt_duration(now - t0)}"
-                )
             if pending or self._active_total():
                 self.sleep(self.s.poll_interval)
+
+    def _counts(self, key: str, starting: bool = False) -> str:
+        """@brief ``[running n, queued m]`` as the bash engine printed it.
+
+        @param key Case ``tag/case`` the line is about; it is never counted as queued.
+        @param starting ``True`` for a START line (the case counts as running), else it does not.
+        """
+        running = sum(1 for n in self.rt.values() for k in n.active if k != key) + (1 if starting else 0)
+        queued = sum(1 for j in self._pending_ref if f"{j.tag}/{j.case}" != key)
+        return f"[running {running}, queued {queued}]"
 
     def _resolve_policy(self, pending: list[Job], policy: str) -> tuple[str, dict[str, float], str]:
         """@brief Turn ``auto`` into a concrete policy using the current model."""
@@ -1106,7 +1125,8 @@ class Engine:
             extra = f"  (estimate {fmt_duration(a.est)}, {(a.est - wall) / max(wall, 1) * 100:+.0f} %)"
         self.ui.line(
             f"  {state:<6} {a.key} on {n.name}  {fmt_duration(wall)}{extra}"
-            + (f"  {reason}" if reason else ""),
+            + (f"  {reason}" if reason else "")
+            + f"  {self._counts(a.key)}",
             role,
         )
 

@@ -376,3 +376,14 @@ def test_container_case_gets_threads_and_binding_too(run, tmp_path, monkeypatch)
     assert go(run, root)[0] == 0
     text = (root / "tags/a/parametricStudy/c1/env.txt").read_text()
     assert "OMP_NUM_THREADS=1" in text and "binding_policy=none" in text and "NP=1" in text
+
+
+def test_smoke_test_waits_for_the_containers_of_its_nodes(run, tmp_path, monkeypatch):
+    """Regression: smokeCases > 0 started cases before any container existed ("container name is empty")."""
+    e = Env(tmp_path, monkeypatch)
+    root = e.study(m="1 2 3 4", nodes=2, extra="smokeCases 2;\n")
+    rc, out = go(run, root)
+    assert rc == 0, out
+    assert set(states(root).values()) == {"DONE"}
+    assert "preparing the container for the smoke test" in out
+    assert e.built == 2 and len(e.containers()) == 2

@@ -245,7 +245,7 @@ def cmd_forget_timings(ctx: Ctx) -> int:
     ui.info(f"forget {what} of the {scope}")
     if ctx.dry:
         return 0
-    if not ui.confirm("forget it?", ctx.yes):
+    if not ui.confirm_destructive("forget the learned timings?", ctx.yes):
         raise UserError("aborted")
     if a.default:
         m.forget_calibration(True, nodes or None)

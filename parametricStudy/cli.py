@@ -301,7 +301,10 @@ def build_parser() -> argparse.ArgumentParser:
     g = p.add_argument_group("Safety")
     g.add_argument("-n", "--dry-run", action="store_true", help="show what would happen; change nothing")
     g.add_argument(
-        "-y", "--yes", action="store_true", help="skip safety questions (required without a terminal)"
+        "-y",
+        "--yes",
+        action="store_true",
+        help="skip ordinary safety questions (required without a terminal); big deletions (-d, -x, -t, -D, --forget-timings) \nstill ask for a typed code on a terminal",
     )
 
     g = p.add_argument_group("Setup and help")

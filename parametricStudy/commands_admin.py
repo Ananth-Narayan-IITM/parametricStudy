@@ -155,7 +155,7 @@ def cmd_delete_tags(ctx: Ctx) -> int:
         ui.info(f"tag {t.name}: {n} case(s) -> {what}")
     if ctx.dry:
         return 0
-    if not ui.confirm("delete these results? No backup is made.", ctx.yes):
+    if not ui.confirm_destructive("delete these results? No backup is made.", ctx.yes):
         raise UserError("aborted: nothing was deleted")
     for t in tags:
         Store(study, t).clear_results()
@@ -180,7 +180,7 @@ def cmd_delete_cases(ctx: Ctx) -> int:
         ctx.ui.info(f"delete {t.name}/{c}")
     if ctx.dry:
         return 0
-    if not ctx.ui.confirm(f"delete {len(refs)} case(s)?", ctx.yes):
+    if not ctx.ui.confirm_destructive(f"delete {len(refs)} case(s)?", ctx.yes):
         raise UserError("aborted: nothing was deleted")
     by: dict[str, list[str]] = {}
     for t, c in refs:
@@ -289,7 +289,7 @@ def cmd_clean(ctx: Ctx) -> int:
     )
     if ctx.dry:
         return 0
-    if not ui.confirm("clean everything generated?", ctx.yes):
+    if not ui.confirm_destructive("clean everything generated (results, tables, logs, backups)?", ctx.yes):
         raise UserError("aborted")
     for t in study.tags:
         Store(study, t).clear_results()

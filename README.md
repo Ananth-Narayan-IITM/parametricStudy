@@ -147,6 +147,14 @@ Cases are numbered `prefix1, prefix2, ...` over all tags.  Deleting cases (`-t`,
 | Smoke test (`smokeCases`) | the cheapest cases first on different nodes; if all fail nothing else starts |
 | Damaged observation row | skipped, never fatal |
 
+## Deleting results: the typed code
+
+`-d` (delete earlier results), `-x` (clean), `-t`/`--delete-tags`, `-D` (delete cases) and `--forget-timings` cannot be
+undone, so on a terminal they print a random 5-character code and delete only if you type it.  This applies **even
+with `-y`**: `-y` skips ordinary questions, never this one.  Anything else typed cancels, and nothing is deleted.
+Without a terminal (scripts, cron) there is nobody to ask: `-y` confirms, no `-y` refuses.  `-n` previews without
+asking.  Backups (`[backupN]`, the default when starting a run) are not deleted and need no code.
+
 ## Colours
 
 Colours come from a JSON profile mapping roles to `rich` styles (`ok warn error title header key value dim pending running
@@ -155,6 +163,10 @@ done failed terminated node tag border info`).  Shipped: `themes/default.json`, 
 in a theme name the role.  `NO_COLOR=1` / `--no-color` switch colour off, `FORCE_COLOR=1` forces it into a pipe.
 
 ## Output
+
+Every START and result line ends with the counters of the bash engine, e.g.
+`START  h0R20/c3 -> node1  (8 ranks)  [running 2, queued 4]`.  The periodic "elapsed" progress line is gone;
+look at `-l -v` for the state at any time.
 
 Tables are drawn with `rich`; the Excel workbook (`parametricStudy.xlsx`, also `--excel`) has a Summary sheet,
 a sheet with all cases, one sheet per tag (status colours, frozen header, filters, auto widths), the Timings

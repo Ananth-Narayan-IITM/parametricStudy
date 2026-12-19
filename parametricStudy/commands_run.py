@@ -244,7 +244,7 @@ def cmd_run(ctx: Ctx) -> int:
         if (
             existing
             and mode == "delete"
-            and not ui.confirm(
+            and not ui.confirm_destructive(
                 f"delete the earlier results of {', '.join(t.name for t in existing)}?", ctx.yes
             )
         ):

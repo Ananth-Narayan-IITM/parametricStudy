@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import sys
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -126,6 +127,9 @@ def load_theme(spec: str | None = None) -> dict[str, str]:
         return validate_theme(json.loads(path.read_text()))
     except json.JSONDecodeError as exc:
         raise ThemeError(f"{path}: not valid JSON: {exc}") from exc
+
+
+CAPTCHA_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I: easy to read and type
 
 
 class UI:
@@ -297,3 +301,30 @@ class UI:
         except EOFError:
             return False
         return default if not reply else reply in ("y", "yes")
+
+    def confirm_destructive(self, question: str, assume_yes: bool) -> bool:
+        """@brief Confirm a deletion that cannot be undone by typing a random code.
+
+        On a terminal the code must always be typed, even with ``--yes``: the option keeps scripts working, but a
+        person who types ``-d -y`` in a hurry still has to stop and read.  Without a terminal there is nobody to
+        ask: ``--yes`` then confirms (a script chose it on purpose), otherwise the answer is no.
+
+        @param question What will be deleted.
+        @param assume_yes ``True`` for ``--yes``.
+        @return ``True`` when the deletion is confirmed.
+        """
+        if not sys.stdin.isatty():
+            if assume_yes:
+                return True
+            self.warn(f"{question} -- no terminal and no --yes: answering no")
+            return False
+        code = "".join(secrets.choice(CAPTCHA_ALPHABET) for _ in range(5))
+        self.warn(f"{question}  This cannot be undone.")
+        try:
+            reply = input(f"Type  {code}  to confirm (anything else cancels): ").strip()
+        except EOFError:
+            return False
+        if reply != code:
+            self.info("the code did not match: nothing was deleted")
+            return False
+        return True
