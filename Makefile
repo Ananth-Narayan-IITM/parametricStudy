@@ -29,7 +29,8 @@ lint:
 	$(RUFF) format --check parametricStudy tests
 
 test:
-	$(PYTEST) --cov=parametricStudy --cov-report=term-missing:skip-covered
+	$(PYTEST) -n auto --dist loadfile -m "not serial" --cov=parametricStudy --cov-report=term-missing:skip-covered
+	$(PYTEST) -m serial --no-cov   # tests that watch the real load of this PC run alone
 
 docs:
 	mkdir -p docs && doxygen Doxyfile

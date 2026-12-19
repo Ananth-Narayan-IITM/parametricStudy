@@ -47,6 +47,8 @@ def cmd_check(ctx: Ctx) -> int:
     ui.title("Nodes")
     eng = Engine(study, ui, ctx.model)
     eng.connect()
+    for n in eng.rt.values():
+        eng.assess(n, eng.clock())
     rows = []
     problem_lines: list[tuple[str, str, bool]] = []
     need = max((t.processors for t in study.tags), default=1)
@@ -59,8 +61,8 @@ def cmd_check(ctx: Ctx) -> int:
                 problems.append((f"safe ranks {n.safe_ranks} < processors {need}", True))
             if n.diskfree_kb and n.diskfree_kb < 5 * 1024 * 1024:
                 problems.append((f"only {n.diskfree_kb / 1048576:.1f} GB free", n.diskfree_kb < 1024 * 1024))
-            if n.busy > n.safe_ranks:
-                problems.append((f"busy {n.busy:.1f} > safe ranks {n.safe_ranks}: cases will wait", False))
+            if n.state in ("BUSY", "STALE", "UNKNOWN"):
+                problems.append((f"{n.state}: {n.state_reason}; cases will wait", False))
             solver = next((t.solver for t in study.tags if t.solver), "")
             if eng.containers is not None:
                 # the solver lives in the container image / source tree, not on the host
@@ -85,19 +87,22 @@ def cmd_check(ctx: Ctx) -> int:
             [
                 n.name,
                 n.spec.transport,
-                "online" if n.online else "OFFLINE",
+                n.state,
                 n.phys or "-",
                 n.safe_ranks or "-",
                 f"{n.busy:.1f}" if n.online else "-",
+                f"{n.foreign():.1f}" if n.online else "-",
+                n.free_now if n.online else "-",
                 f"{n.diskfree_kb / 1048576:.0f} GB" if n.diskfree_kb else "-",
                 "ok" if not problems else "see below",
             ]
         )
     ui.table(
         "",
-        ["node", "transport", "state", "cores", "safe ranks", "busy", "disk free", "check"],
+        ["node", "transport", "state", "cores", "safe ranks", "busy", "others", "free", "disk free", "check"],
         rows,
-        right=["cores", "safe ranks", "busy"],
+        status_col="state",
+        right=["cores", "safe ranks", "busy", "others", "free"],
     )
     for name, text, is_error in problem_lines:
         (ui.error if is_error else ui.warn)(f"{name}: {text}")

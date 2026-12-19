@@ -167,15 +167,17 @@ def test_our_own_ranks_are_not_foreign_load(tmp_path):
 
 
 def test_load_guard_holds_cases_back_while_a_node_is_busy(tmp_path):
-    s = Study(make_suite(tmp_path / "s", tags=("a",), procs=4))
+    s = Study(make_suite(tmp_path / "s", tags=("a",), procs=4, extra_main="nodeLoadGuard true;"))
     eng = Engine(s, UI(color=False), Model(tmp_path / "m"))
     n = eng.rt["local"]
     n.online, n.phys, n.safe_ranks, n.busy, n.last_probe = True, 12, 10, 10.0, 1.0
     assert eng.node_view(n, 0.0).free_ranks() == 2  # only 2 cores are really free
     n.busy = 0.0
     assert eng.node_view(n, 0.0).free_ranks() == 10
-    n.launched_since_probe = 4  # a case started a moment ago has not shown up in the load yet
-    assert eng.node_view(n, 0.0).free_ranks() == 8  # 12 cores - 4 about to be busy
+    # a case started a moment ago has not shown up in the load yet, but its ranks are reserved at once
+    n.active = {"t/c": type("A", (), {"ranks": 4, "job_dir": "x", "launched": 0.0, "est": 0.0})()}
+    v = eng.node_view(n, 0.0)
+    assert v.free_ranks() == 6  # 12 cores - 4 reserved leave 8; 10 safe ranks - 4 leave 6
 
 
 def test_foreign_load_slows_the_estimate_for_the_next_case(tmp_path):
@@ -184,12 +186,20 @@ def test_foreign_load_slows_the_estimate_for_the_next_case(tmp_path):
     assert m.slowdown("n", 1, busy=20, cores=12, ranks=4) == pytest.approx(2.0)
 
 
+@pytest.mark.serial
 def test_real_foreign_load_warns_but_the_case_finishes(run, tmp_path, monkeypatch):
     """The "owner" starts work on the node while our case runs: one warning, nothing is stopped."""
     import threading
 
-    ncpu = os.cpu_count() or 4
-    root = make_suite(tmp_path / "s", tags=("alpha",), m="1", t="1", nodes="local local 0 2 auto\n")
+    ncpu = 4  # more than the 2 cores of the node; more would only starve the other tests
+    root = make_suite(
+        tmp_path / "s",
+        tags=("alpha",),
+        m="1",
+        t="1",
+        nodes="local local 0 2 auto\n",
+        extra_main="nodeLoadGuard true;",
+    )
     burners: list[subprocess.Popen] = []
 
     def start_burners():
@@ -217,12 +227,20 @@ def test_real_foreign_load_warns_but_the_case_finishes(run, tmp_path, monkeypatc
     assert states(root) == {"c1": "DONE"}
 
 
+@pytest.mark.serial
 def test_a_busy_node_holds_the_next_case_back_until_it_has_room(run, tmp_path):
     """Load that exists before the start: the case waits (one message), then runs when the load is gone."""
     import threading
 
-    ncpu = os.cpu_count() or 4
-    root = make_suite(tmp_path / "s", tags=("alpha",), m="1", t="1", nodes="local local 0 2 auto\n")
+    ncpu = 4  # more than the 2 cores of the node; more would only starve the other tests
+    root = make_suite(
+        tmp_path / "s",
+        tags=("alpha",),
+        m="1",
+        t="1",
+        nodes="local local 0 2 auto\n",
+        extra_main="nodeLoadGuard true;",
+    )
     burners = [subprocess.Popen(["sh", "-c", "while :; do :; done"]) for _ in range(ncpu)]
     timer = threading.Timer(3.0, lambda: [b.kill() for b in burners])
     timer.start()
@@ -302,6 +320,7 @@ def test_master_crash_leaves_jobs_that_the_next_run_takes_over(tmp_path):
     root = make_suite(tmp_path / "s", tags=("alpha",), m="1", t="1")
     p = run_async(root, "-y", env={"FAKE_SLEEP": "6"})
     assert wait_for(lambda: states(root).get("c1") == "RUNNING")
+    assert wait_for(lambda: (root / "parametricSuite" / "jobs.json").is_file())
     p.kill()  # no cleanup possible
     p.communicate()
     reg = json.loads((root / "parametricSuite" / "jobs.json").read_text())

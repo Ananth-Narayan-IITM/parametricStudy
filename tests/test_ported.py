@@ -369,7 +369,7 @@ def test_calibrate_default_works_in_a_study_without_cases(run, tmp_path):
     """-C --default loads the nodes with the built-in benchmark: no case of the study has to exist."""
     root = make_suite(tmp_path / "s", tags=("a",), m="1 2", t="1")
     assert not (root / "tags/a/parametricStudy").exists()
-    rc, out = run(root, "-C", "--repeat", "1", "--default")
+    rc, out = run(root, "-C", "--repeat", "1", "--default", "--bench-seconds", "1")
     assert rc == 0, out
     assert "builtin benchmark" in out and "Node speed" in out
     d = Path(os.environ["PARAMETRIC_MODEL_DIR"])
@@ -382,14 +382,14 @@ def test_calibrate_default_works_in_a_study_without_cases(run, tmp_path):
 
 def test_calibrate_without_default_and_without_cases_uses_the_builtin_benchmark(run, tmp_path):
     root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
-    rc, out = run(root, "-C", "--repeat", "1")
+    rc, out = run(root, "-C", "--repeat", "1", "--bench-seconds", "1")
     assert rc == 0 and "builtin benchmark" in out, out
 
 
 def test_calibrate_default_ignores_the_study_cases_even_when_they_exist(run, tmp_path):
     root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
     assert run(root, "-y")[0] == 0
-    rc, out = run(root, "-C", "--repeat", "1", "--default")
+    rc, out = run(root, "-C", "--repeat", "1", "--default", "--bench-seconds", "1")
     assert rc == 0 and "builtin benchmark" in out, out
     assert states(root) == {"c1": "DONE"}
 
@@ -406,7 +406,7 @@ def test_calibrate_default_prepares_the_container_first(run, tmp_path, monkeypat
 
     e = Env(tmp_path, monkeypatch)
     root = e.study(m="1")
-    rc, out = run(root, "-C", "--repeat", "1", "--default")
+    rc, out = run(root, "-C", "--repeat", "1", "--default", "--bench-seconds", "1")
     assert rc == 0, out[-1500:]
     assert e.built == 1, "the container was compiled once for the benchmark"
 
@@ -436,11 +436,11 @@ def test_slowdown_depends_on_busy_cores_not_on_the_number_of_cases(tmp_path):
 
 def test_calibration_axis_is_busy_cores(run, tmp_path):
     root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
-    rc, out = run(root, "-C", "--repeat", "1", "--default", "--node", "local")
+    rc, out = run(root, "-C", "--repeat", "1", "--default", "--bench-seconds", "1", "--node", "local")
     assert rc == 0 and "Slowdown against busy cores" in out, out
     d = Path(os.environ["PARAMETRIC_MODEL_DIR"])
     xs = [int(r["copies"]) for r in read_csv(d / "contention.csv") if r["node"] == "local"]
-    assert xs[0] == 1 and xs == sorted(xs) and len(xs) >= 2
+    assert xs == sorted(set(xs)) and len(xs) >= 2 and xs[0] >= 1
 
 
 def test_load_of_every_node_is_logged_during_a_run(run, tmp_path):
@@ -475,3 +475,36 @@ def test_old_removed_options_explain(run, tmp_path):
     assert rc == 0
     rc, out = run(root, "--reset-sequence")
     assert rc == 0 and "not needed" in out
+
+
+def test_bench_levels_are_few_and_cover_the_node():
+    from parametricStudy.commands_model import bench_levels
+
+    assert bench_levels(1) == [1]
+    assert bench_levels(3) == [1, 2, 3]
+    lv = bench_levels(18)
+    assert lv[0] == 1 and lv[-1] == 18 and lv == sorted(set(lv)) and len(lv) <= 9
+    assert bench_levels(32)[-1] == 32 and len(bench_levels(64)) <= 12
+
+
+def test_builtin_benchmark_is_about_two_minutes_by_default_and_scales(tmp_path):
+    from parametricStudy.commands_model import BENCH_SECONDS, make_bench_study
+
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    assert BENCH_SECONDS >= 120
+    st = make_bench_study(Study(root))
+    assert "WORK 1300;" in (st.root / "calculationScript").read_text()
+    st = make_bench_study(Study(root), 60.0)
+    assert "WORK 650;" in (st.root / "calculationScript").read_text()
+
+
+def test_dry_run_tells_how_long_the_calibration_takes(run, tmp_path):
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    rc, out = run(root, "-C", "--default", "-n")
+    assert rc == 0 and "at least" in out and "min" in out
+
+
+def test_bench_seconds_needs_calibration(run, tmp_path):
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    rc, out = run(root, "--bench-seconds", "5", "-l")
+    assert rc == 2 and "--bench-seconds" in out

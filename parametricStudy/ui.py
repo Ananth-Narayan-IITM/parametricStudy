@@ -244,6 +244,15 @@ class UI:
             "PENDING": "pending",
             "TERMINATED": "terminated",
             "SKIPPED": "pending",
+            "AVAILABLE": "done",
+            "FULL": "running",
+            "BUSY": "failed",
+            "STALE": "failed",
+            "OFFLINE": "failed",
+            "BLOCKED": "failed",
+            "UNKNOWN": "pending",
+            "PREPARING": "pending",
+            "STOPPED": "terminated",
         }.get(status.upper(), "value")
         return Text(status, style=self.style(role))
 

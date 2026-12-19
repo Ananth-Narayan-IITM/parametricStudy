@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import math
 import shutil
+import threading
 import time
 from pathlib import Path
 
 from .commands_run import parse_case_ref, preflight
 from .config import Study
 from .context import Ctx, UserError
-from .engine import ActiveJob, Engine
+from .engine import ActiveJob, Engine, NodeRT
 from .scheduler import Job
 from .store import Store
 from .util import fmt_duration, natural_key
@@ -62,15 +63,35 @@ def _bench_cases(ctx: Ctx) -> list[tuple[str, str]]:
 
 BENCH_CASE = Path(__file__).resolve().parent.parent / "benchmark" / "bench"
 BENCH_NAME = "builtin benchmark"
+BENCH_SECONDS = 120.0  # one copy alone takes about this long on a 3 GHz core (WORK 1300 in the case)
+BENCH_WORK = 1300  # millions of loop iterations that take BENCH_SECONDS
 
 
-def make_bench_study(study: Study) -> Study:
+def bench_levels(kmax: int) -> list[int]:
+    """@brief Numbers of simultaneous copies measured for a node with ``kmax`` free ranks.
+
+    A long benchmark cannot be repeated for every number of copies, so a node measures 1, 2, 3, 4 and then
+    steps that double (6, 8, 12, 16 ...) up to ``kmax``; the slowdown between two levels is interpolated.
+
+    @param kmax Largest number of copies the node can take.
+    @return Increasing list that starts with 1 and ends with ``kmax``.
+    """
+    out = {1, 2, 3, 4, kmax}
+    k = 4
+    while k < kmax:
+        k = k + max(2, k // 2)
+        out.add(min(k, kmax))
+    return sorted(x for x in out if 1 <= x <= kmax)
+
+
+def make_bench_study(study: Study, seconds: float = BENCH_SECONDS) -> Study:
     """@brief A throw-away study that runs the built-in solver-free benchmark on the nodes of ``study``.
 
     It reuses the settings of the real study (nodes, ssh, runtime, container, load guard ...) but has its own case: a
     fixed amount of CPU work.  The folder is ``parametricSuite/benchStudy`` and is removed after the calibration.
 
     @param study The real study.
+    @param seconds Wanted run time of one copy alone (the work is scaled from ``BENCH_SECONDS``).
     @return The benchmark study.
     """
     root = study.root / "parametricSuite" / "benchStudy"
@@ -80,6 +101,14 @@ def make_bench_study(study: Study) -> Study:
     nodes = study.root / str(study.main.get("nodesFile", "system/nodes.conf"))
     if nodes.is_file():  # a study that runs on this PC only may have no node list
         shutil.copy2(nodes, root / "system" / "nodes.conf")
+    work = max(1, round(BENCH_WORK * seconds / BENCH_SECONDS))
+    calc = root / "calculationScript"
+    calc.write_text(
+        "".join(
+            f"WORK {work};\n" if ln.split()[:1] == ["WORK"] else ln + "\n"
+            for ln in calc.read_text().splitlines()
+        )
+    )
     own = (root / "system" / "paramDict").read_text()
     overrides = """
 // -- the benchmark itself (later entries win over the settings copied from the real study) --
@@ -116,7 +145,7 @@ def cmd_calibrate(ctx: Ctx) -> int:
     builtin = not named and (bool(a.default) or not benches)
     cstudy = study
     if builtin:
-        cstudy = make_bench_study(study)
+        cstudy = make_bench_study(study, float(a.bench_seconds or BENCH_SECONDS))
         benches = [(cstudy.tags[0].name, f"{cstudy.tags[0].prefix}1")]
         ui.info(f"{BENCH_NAME}: a fixed amount of CPU work, the study's own cases are not used")
     eng = Engine(cstudy, ui, ctx.model)
@@ -133,18 +162,20 @@ def cmd_calibrate(ctx: Ctx) -> int:
             nodes.append(yard)
     if not nodes:
         raise UserError("no online node to calibrate")
-    reps = max(1, a.repeat or 2)
+    reps = max(1, a.repeat or (1 if builtin else 2))  # the built-in runs are long: one run per level
     if ctx.dry:
+        secs = float(a.bench_seconds or BENCH_SECONDS) if builtin else 0.0
         for n in nodes:
             k = max(
                 1,
                 min(n.safe_ranks, max(0, int(n.phys - n.busy)))
                 // max(1, cstudy.tag(benches[0][0]).processors),
             )
-            ui.info(
-                f"{n.name}: alone x{reps}, then 1..{k} copies x{reps} "
-                f"(benchmark {BENCH_NAME if builtin else benches[0][1]})"
-            )
+            lv = bench_levels(k) if builtin else list(range(1, k + 1))
+            msg = f"{n.name}: {len(lv)} level(s) of {' '.join(map(str, lv))} copies x{reps} (benchmark {BENCH_NAME if builtin else benches[0][1]})"
+            if builtin:
+                msg += f"; at least {len(lv) * reps * secs / 60:.0f} min"
+            ui.info(msg)
         if builtin:
             shutil.rmtree(cstudy.root, ignore_errors=True)
         return 0
@@ -159,43 +190,64 @@ def cmd_calibrate(ctx: Ctx) -> int:
     others: dict[str, list[float]] = {}  # node -> busy cores of other people seen before each batch
     base = study.root / "parametricSuite" / "calibration"
     shutil.rmtree(base, ignore_errors=True)
-    try:
+    errors: list[BaseException] = []
+    lock = threading.Lock()
+
+    def measure(n: NodeRT) -> None:
+        """@brief The whole ladder of one node (nodes are measured at the same time: they do not disturb each other)."""
         for tn, cn in benches:
             tag = cstudy.tag(tn)
             if builtin:
                 params = dict.fromkeys(tag.param_names, "1")
             else:
                 params = dict(zip(tag.param_names, dict(Store(study, tag).matrix())[cn]))
-            for n in nodes:
-                # never more copies than the node's safe ranks, and never more than its FREE cores:
-                # a shared machine must not be pushed over by a measurement
-                free_cores = max(0, int(n.phys - n.busy))
-                kmax = max(1, min(n.safe_ranks, free_cores) // max(1, tag.processors))
-                ladder = [1] if (yard is not None and n is yard) else list(range(1, kmax + 1))
-                for k in ladder:
-                    for rep in range(reps):
-                        eng._probe_one(n)  # nothing of ours runs now: everything busy is somebody else's
+            # never more copies than the node's safe ranks, and never more than its FREE cores:
+            # a shared machine must not be pushed over by a measurement
+            free_cores = max(0, int(n.phys - n.busy))
+            kmax = max(1, min(n.safe_ranks, free_cores) // max(1, tag.processors))
+            every = list(range(1, kmax + 1))
+            ladder = [1] if (yard is not None and n is yard) else (bench_levels(kmax) if builtin else every)
+            for k in ladder:
+                for rep in range(reps):
+                    eng._probe_one(n)  # nothing of ours runs now: everything busy is somebody else's
+                    with lock:
                         others.setdefault(n.name, []).append(n.busy)
-                        batch: list[ActiveJob] = []
-                        for i in range(k):
-                            j = Job(tn, f"__cal_{n.name}_{k}_{rep}_{i}", tag.processors, 0, params)
-                            act = eng.launch(j, n, archive_to=base / n.name / j.case)
-                            if act:
-                                batch.append(act)
-                        # wall times come from the observations of the engine through job end/start
-                        before = eng.summary.done
-                        if not _wait(eng, n.name, batch):
-                            raise UserError("calibration interrupted or timed out")
-                        if eng.summary.done - before < len(batch) or len(batch) < k:
-                            raise UserError(
-                                f"calibration run failed on {n.name}",
-                                "see parametricSuite/calibration for the logs",
-                            )
-                        ws = _walls(eng, [b.case for b in batch])
+                    batch: list[ActiveJob] = []
+                    for i in range(k):
+                        j = Job(tn, f"__cal_{n.name}_{k}_{rep}_{i}", tag.processors, 0, params)
+                        act = eng.launch(j, n, archive_to=base / n.name / j.case)
+                        if act:
+                            batch.append(act)
+                    if not _wait(eng, n.name, batch):
+                        raise UserError("calibration interrupted or timed out")
+                    ws = _walls(eng, [b.case for b in batch])
+                    if len(batch) < k or not all(w > 0 for w in ws):
+                        raise UserError(
+                            f"calibration run failed on {n.name}",
+                            "see parametricSuite/calibration for the logs",
+                        )
+                    with lock:
                         if k == 1:
                             walls.setdefault(n.name, {}).setdefault(cn, math.inf)
                             walls[n.name][cn] = min(walls[n.name][cn], ws[0])
                         lad.setdefault(n.name, {}).setdefault(k, []).extend(ws)
+
+    def guarded(n: NodeRT) -> None:
+        try:
+            measure(n)
+        except BaseException as exc:  # reported by the main thread
+            errors.append(exc)
+
+    try:
+        if len(nodes) > 1:
+            ui.info(f"measuring {len(nodes)} nodes at the same time")
+        threads = [threading.Thread(target=guarded, args=(n,), name=f"cal-{n.name}") for n in nodes]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        if errors:
+            raise errors[0]
     finally:
         shutil.rmtree(base, ignore_errors=True)
         if builtin:

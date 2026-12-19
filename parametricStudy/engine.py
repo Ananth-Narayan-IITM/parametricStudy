@@ -31,7 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import foamdict
+from . import foamdict, guard
 from .config import NodeSpec, Study, TagSpec, physical_cores_local
 from .containers import ContainerManager
 from .context import UserError
@@ -46,7 +46,6 @@ from .util import atomic_write, file_lock, fmt_duration, natural_key
 STUDY_ONLY = {"parametricSuite", "paramTimings", "tags", "parametricHistory.txt", "system/nodes.conf"}
 UNREACHABLE_GRACE = 600.0  # seconds a node may stay silent before its jobs are given up
 PREP_ETA = 120.0  # a node that prepares its container looks busy for this long (re-evaluated every tick)
-RAMP_SECONDS = 4.0  # a freshly started case needs this long to show in the CPU load
 
 
 class EngineError(UserError):
@@ -93,7 +92,13 @@ class NodeRT:
     active: dict[str, ActiveJob] = field(default_factory=dict)
     fail_since: float | None = None
     last_probe: float = 0.0
-    launched_since_probe: int = 0
+    window: guard.LoadWindow = field(default_factory=guard.LoadWindow)
+    last_good: float = 0.0  # time of the last valid load reading
+    bad_readings: int = 0
+    cores: int = 0  # usable physical cores (probe, limited by the nodes list)
+    state: str = guard.UNKNOWN
+    state_reason: str = ""
+    free_now: int = 0
     last_launch: float = 0.0
     over_warned: bool = False
     peak_foreign: float = 0.0
@@ -113,7 +118,10 @@ class NodeRT:
         return sum(a.ranks for a in self.active.values())
 
     def foreign(self) -> float:
-        """@brief Busy cores that our cases do not explain."""
+        """@brief Other people's busy cores: smoothed over the last readings (the latest one when there are none)."""
+        w = getattr(self, "window", None)
+        if w is not None and w.n:
+            return w.effective()
         return max(0.0, self.busy - self.our_ranks())
 
 
@@ -236,6 +244,7 @@ class Engine:
         self._allow_new = True  # may the scheduler pick a node whose container is not prepared yet?
         self._pending_ref: list[Job] = []
         self._load_logged: dict[str, float] = {}
+        self._collect_lock = threading.RLock()  # calibration measures several nodes at once
         self._reserved: dict[str, str] = {}  # case -> node that is preparing its container for it
         self._lock = threading.Lock()
         self.suite_dir = study.root / "parametricSuite"
@@ -276,13 +285,32 @@ class Engine:
         n.fail_since = None
         n.online = True
         n.last_probe = now
-        n.launched_since_probe = 0 if now - n.last_launch >= RAMP_SECONDS else n.launched_since_probe
-        n.phys = int(facts.get("phys", "1") or 1)
+        n.phys = max(1, int(facts.get("phys", "1") or 1))
         n.logical = int(facts.get("logical", str(n.phys)) or n.phys)
-        n.busy = max(0.0, float(facts.get("busy", "0") or 0))
+        if was_off:
+            n.window.clear()  # the old readings are not true any more
+        try:
+            reading = float(facts.get("busy", "-1"))
+        except ValueError:
+            reading = -1.0
+        if reading < 0 or reading > 4 * max(
+            n.logical, n.phys
+        ):  # the probe reports -1 when it could not measure
+            n.bad_readings += 1
+            if n.bad_readings == 3:
+                self.ui.warn(
+                    f"node {n.name}: the load readings are invalid ({facts.get('busy', 'none')}); "
+                    "no new case goes there until they are valid again"
+                )
+        else:
+            n.bad_readings = 0
+            n.busy = reading
+            n.last_good = now
+            n.window.add(now, reading, n.our_ranks())
         n.memfree_kb = int(facts.get("memfreekb", "0") or 0)
         n.diskfree_kb = int(facts.get("diskfreekb", "0") or 0)
         cores = n.phys if n.spec.cores == "auto" else int(n.spec.cores)
+        n.cores = min(cores, n.phys) if cores > 0 else n.phys
         n.safe_ranks = max(1, math.floor(cores * self.s.utilization))
         if facts.get("writable") == "0":
             n.online = False
@@ -307,6 +335,26 @@ class Engine:
             self.ui.info(f"node {n.name} given back")
         n.stopped = n.name in names
 
+    def _note_state(self, n: NodeRT, now: float) -> None:
+        """@brief Assess a node after a probe and say so when it changes into or out of a state that stops new cases.
+
+        BUSY is announced by :meth:`check_foreign_load` (with who loaded it); here are the data problems: readings that
+        became stale or invalid, and the way back.
+
+        @param n Node after a probe.
+        @param now Time now.
+        """
+        before = n.state
+        self.assess(n, now)
+        if n.state == before:
+            return
+        if n.state in (guard.STALE, guard.UNKNOWN) and n.online:
+            self.ui.warn(
+                f"node {n.name}: {n.state_reason}; no new case goes there until the load is known again"
+            )
+        elif before in (guard.STALE, guard.UNKNOWN) and n.state not in (guard.STALE, guard.UNKNOWN):
+            self.ui.info(f"node {n.name}: load readings are valid again ({n.state})")
+
     def _log_load(self, n: NodeRT, now: float) -> None:
         """@brief Append the load of a node to ``parametricSuite/load.csv`` (at most every 30 s per node).
 
@@ -325,9 +373,10 @@ class Engine:
             new = not f.is_file()
             with f.open("a", encoding="utf-8") as fh:
                 if new:
-                    fh.write("time,node,busy,ours,foreign,running_cases\n")
+                    fh.write("time,node,state,busy,ours,foreign,free,running_cases\n")
                 fh.write(
-                    f"{int(now)},{n.name},{n.busy:.2f},{n.our_ranks()},{n.foreign():.2f},{len(n.active)}\n"
+                    f"{int(now)},{n.name},{n.state},{n.busy:.2f},{n.our_ranks()},{n.foreign():.2f},"
+                    f"{n.free_now},{len(n.active)}\n"
                 )
         except OSError:
             pass  # a full disk must not stop a run
@@ -344,33 +393,67 @@ class Engine:
         if not n.online or n.phys <= 0:
             return None
         limit = float(n.safe_ranks)
-        over = n.busy > limit + 0.5
+        total = n.foreign() + n.our_ranks()  # smoothed: one quiet reading does not end an episode
+        over = total > limit + 0.5
         n.peak_foreign = max(n.peak_foreign, n.foreign())
         if over and not n.over_warned and n.foreign() >= 1.0:
             n.over_warned = True
             msg = (
-                f"node {n.name} exceeded its capacity: {n.busy:.1f} cores busy (limit {limit:.0f} of {n.phys}); "
+                f"node {n.name} exceeded its capacity: {total:.1f} cores busy (limit {limit:.0f} of {n.phys}); "
                 f"ours {n.our_ranks()}, others {n.foreign():.1f} - somebody else started work there. "
                 f"Running cases are left alone; no new case goes to {n.name} until it has room"
             )
             self.ui.warn(msg)
             n.episodes += 1
             return msg
-        if n.over_warned and n.busy < 0.9 * limit:
+        if n.over_warned and total < 0.9 * limit:
             n.over_warned = False
             self.ui.info(f"node {n.name}: load is back under its limit ({n.busy:.1f} busy)")
         return None
 
+    def stale_after(self) -> float:
+        """@brief Age after which a load reading is no longer trusted (a few probe intervals, at least 20 s)."""
+        return max(20.0, 4.0 * max(self.s.poll_interval, float(self.s.load_interval)))
+
+    def assess(self, n: NodeRT, now: float) -> guard.Assessment:
+        """@brief State of a node for the scheduler (see :mod:`parametricStudy.guard`); remembered for the hysteresis.
+
+        @param n Node.
+        @param now Time now.
+        @return The assessment.
+        """
+        a = guard.assess(
+            online=n.online,
+            blocked=n.blocked,
+            stopped=n.stopped,
+            preparing=n.prep == "building",
+            error=n.error,
+            last_good=n.last_good
+            or (n.last_probe if n.last_probe and not n.window.n and not n.bad_readings else 0.0),
+            now=now,
+            stale_after=self.stale_after(),
+            cores=n.cores or n.phys,
+            safe_ranks=n.safe_ranks,
+            ours=n.our_ranks(),
+            foreign=n.foreign(),
+            margin=self.s.load_margin,
+            guard_on=self.s.load_guard,
+            previous=n.state,
+        )
+        n.state, n.state_reason, n.free_now = a.state, a.reason, a.free
+        return a
+
     def node_view(self, n: NodeRT, now: float) -> NodeView:
-        """@brief Scheduler view of a node."""
+        """@brief Scheduler view of a node: its state decides whether it takes a case, and how many ranks."""
         running = [(self._pred_end(a, now), a.ranks) for a in n.active.values()]
+        a = self.assess(n, now)
         free: int | None = None
         if self.s.load_guard and n.last_probe:
-            free = max(0, math.floor(n.phys - n.busy - self.s.load_margin) - n.launched_since_probe)
+            free = a.free
         if n.prep == "building":
             # being prepared (container start, maybe a compile): looks full until it is ready
             running = [*running, (now + PREP_ETA, n.safe_ranks)]
-        online = n.online
+        online = n.online and a.state not in (guard.STALE, guard.UNKNOWN, guard.BLOCKED)
         if self.containers is not None and n.prep == "" and not self._allow_new:
             online = False  # the prepared nodes can take everything that waits: do not compile another one
         return NodeView(n.name, n.safe_ranks, running, free, online, n.stopped)
@@ -628,9 +711,9 @@ class Engine:
             archive_to=archive_to,
         )
         node.active[a.key] = a
-        node.launched_since_probe += job.ranks
         node.last_launch = now
         if archive_to is None:
+            self._register(a)  # first: a crash after this line is recovered; the status file follows
             store.update(
                 job.case,
                 state="RUNNING",
@@ -648,7 +731,6 @@ class Engine:
                 reason=None,
             )
             store.rebuild_table()
-            self._register(a)
         self.ui.line(
             f"  START  {job.tag}/{job.case} -> {node.name}  ({job.ranks} ranks"
             + (f", estimate {fmt_duration(est)}" if est else "")
@@ -751,29 +833,42 @@ class Engine:
         return self.summary
 
     def _report_nodes(self) -> None:
-        """@brief Print the node table and complain about unusable nodes."""
+        """@brief Print the node table (state, load, free ranks) and complain about unusable nodes."""
+        now = self.clock()
         rows = []
         for n in self.rt.values():
-            state = "online" if n.online else "OFFLINE"
-            if n.stopped:
-                state += " (stopped)"
+            self.assess(n, now)
             rows.append(
                 [
                     n.name,
-                    state,
+                    n.state,
                     n.phys or "-",
                     n.safe_ranks or "-",
                     f"{n.busy:.1f}" if n.online else "-",
+                    f"{n.foreign():.1f}" if n.online else "-",
+                    n.free_now if n.online else "-",
                     f"{self.model.speed(n.name):.2f}",
                     self.model.speed_source(n.name),
-                    n.error[:50],
+                    (n.error or n.state_reason)[:50] if n.state not in (guard.AVAILABLE, guard.FULL) else "",
                 ]
             )
         self.ui.table(
             "Nodes",
-            ["node", "state", "cores", "safe ranks", "busy", "speed", "speed from", "problem"],
+            [
+                "node",
+                "state",
+                "cores",
+                "safe ranks",
+                "busy",
+                "others",
+                "free",
+                "speed",
+                "speed from",
+                "problem",
+            ],
             rows,
-            right=["cores", "safe ranks", "busy", "speed"],
+            status_col="state",
+            right=["cores", "safe ranks", "busy", "others", "free", "speed"],
         )
         if not any(n.online for n in self.rt.values()):
             raise EngineError("no node answers; check nodes.conf and the ssh connection (parametricStudy -k)")
@@ -1004,13 +1099,19 @@ class Engine:
             for n in due:
                 self._apply_stop_files(n)
                 self.check_foreign_load(n)
+                self._note_state(n, now)
                 self._log_load(n, now)
             for n in due:
                 if not n.online and n.fail_since is None:
                     n.fail_since = now
 
     def _collect(self, now: float) -> None:
-        """@brief Look at the job states reported by the last probes."""
+        """@brief Look at the job states reported by the last probes (one thread at a time)."""
+        with self._collect_lock:
+            self._collect_unlocked(now)
+
+    def _collect_unlocked(self, now: float) -> None:
+        """@brief Body of :meth:`_collect`."""
         for n in list(self.rt.values()):
             if not n.active:
                 continue
@@ -1237,7 +1338,9 @@ class Engine:
                 if j.case not in self._wait_reported:
                     self._wait_reported.add(j.case)
                     parts = ", ".join(
-                        f"{n.name}: {n.busy:.1f}/{n.phys} busy" for n in self.rt.values() if n.online
+                        f"{n.name}: {n.state} ({n.busy:.1f}/{n.phys} busy, others {n.foreign():.1f})"
+                        for n in self.rt.values()
+                        if n.online
                     )
                     self.ui.warn(f"waiting for capacity for {j.tag}/{j.case} ({j.ranks} ranks) - {parts}")
         elif self._active_total() == 0 and pending and not any(n.online for n in self.rt.values()):

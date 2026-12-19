@@ -36,7 +36,12 @@ EXPECT = {
 }
 
 
-@pytest.mark.parametrize("name", NAMES)
+SERIAL = {"09_foreign_load"}  # reacts to the real load of the PC
+
+
+@pytest.mark.parametrize(
+    "name", [pytest.param(n, marks=pytest.mark.serial) if n in SERIAL else n for n in NAMES]
+)
 def test_example_runs(name, tmp_path):
     env = dict(os.environ, WORK=str(tmp_path / "work"))
     p = subprocess.run(

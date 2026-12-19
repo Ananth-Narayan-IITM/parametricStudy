@@ -20,6 +20,9 @@
 * Cases get `OMP_NUM_THREADS=1` and MPI core binding off (`ompNumThreads`, `mpiBinding`): concurrent MPI cases no longer share cores.
 * Big deletions (`-d`, `-x`, `-t`, `-D`, `--forget-timings`) list the cases to be deleted with the comments of paramDict and, on a terminal, ask for a typed random code (bold, own colour, mixed case without look-alike characters, shown as `A | b | C | d | E` so it cannot be pasted); `-y` skips the code.
 * START/DONE/FAILED lines show `[running n, queued m]` like the bash engine; the 30-second progress line is removed.
+* Node guard rebuilt (`guard.py`): one state per node (AVAILABLE, FULL, BUSY, PREPARING, STALE, UNKNOWN, STOPPED, BLOCKED, OFFLINE), smoothed load window, hysteresis, our ranks reserved in full, invalid readings never counted as idle, stale data stops new cases; shown in the node tables, `-k` and `load.csv`.
+* Built-in benchmark takes 2+ minutes per copy (`--bench-seconds`), measures levels 1,2,3,4,6,8,12..., all nodes at the same time.
+* Tests run in parallel (`pytest -n`, pytest-xdist; `make test`); the tests no longer depend on the load of the PC.
 * `-C` / `-C --default` work without any case: built-in solver-free benchmark (`benchmark/`); the node is probed before each level and other people's load is reported.
 * Scheduling model: the slowdown is a function of the busy cores in total (ours + other people's), relative to the cores of the case alone; `contention.csv` is indexed by busy cores.
 * `parametricSuite/load.csv`: load of every node during a run.

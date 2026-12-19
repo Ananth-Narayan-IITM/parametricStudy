@@ -151,13 +151,14 @@ Cases are numbered `prefix1, prefix2, ...` over all tags.  Deleting cases (`-t`,
 
 `-C` measures two things per node:
 
-1. **speed**: the benchmark alone on the node (relative to the fastest node = 1.0);
-2. **slowdown against busy cores**: 1, 2, 3 ... copies run at once (up to the free cores of the node), and the
+1. **speed**: the benchmark alone on the node (1 copy) (relative to the fastest node = 1.0);
+2. **slowdown against busy cores**: copies run at once (1, 2, 3, 4, then growing steps up to the free cores; a long
+   benchmark cannot try every number, the curve is interpolated).  All nodes are measured at the same time, and the
    wall time of each level is divided by the time alone.  Memory bandwidth, caches and clock speed make a core slower
    when its neighbours work; the table `contention.csv` (column `copies` = busy cores) is that curve.
 
-With **no case named** `-C` runs the built-in solver-free benchmark (`benchmark/bench`, about 10 s of integer work per
-copy): `-C --default` always, and `-C` on a study whose cases have not run yet.  It needs no OpenFOAM, no mesh and no
+With **no case named** `-C` runs the built-in solver-free benchmark (`benchmark/bench`, a fixed amount of integer work: about 2 to 2.5 minutes per copy;
+`--bench-seconds S` rescales it, shorter is less exact): `-C --default` always, and `-C` on a study whose cases have not run yet.  It needs no OpenFOAM, no mesh and no
 finished case of your study, runs on every node (also in the container runtime, which is prepared first) and leaves
 nothing in the study.  Name a case (`-C c1`) to calibrate with your own solver instead.  Before each level the node is
 probed: cores that were busy with *somebody else's* work are recorded, the table is shifted by them, and a warning says
@@ -170,17 +171,52 @@ over-subscription did), two 8-rank cases and one 16-rank case see the same curve
 which already contains the contention of its own ranks, is not counted twice.  Beyond the physical cores the factor
 grows with `total / cores`.  The feedback bias per node still corrects what the curve misses.
 
+### The node guard: available, full, busy
+
+Every node has **one state**, decided in one place (`parametricStudy/guard.py`) from the same numbers, and the
+scheduler obeys it.  The state is in the node table of every run and of `-k`, and in `parametricSuite/load.csv`.
+
+| state | meaning | new cases |
+|---|---|---|
+| `AVAILABLE` | room for at least one more rank, inside the safe ranks **and** on free physical cores | yes, up to `free` ranks |
+| `FULL` | our own cases fill the safe ranks (`cores x utilizationTarget`) | no, until one finishes |
+| `BUSY` | other people's work leaves no room | no, until the load has really gone |
+| `PREPARING` | container runtime: the container is being made | no |
+| `STALE` | the last valid load reading is older than 4 probe intervals (at least 20 s) | no |
+| `UNKNOWN` | no valid load reading yet | no |
+| `STOPPED` | taken away with `--stop-node` | no |
+| `BLOCKED` | a failure that will not go away (container build ...) | no |
+| `OFFLINE` | no answer, disk full, temp folder not writable | no |
+
+Rules that make it robust:
+
+* **Smoothed.**  The "others" load of the last 30 s (`<= 16` readings) is kept; the planning value is the larger of the
+  latest reading and the window mean.  A spike counts at once, a drop only when the window agrees, so a node does not
+  flap between `BUSY` and `AVAILABLE`.
+* **Our ranks are reserved in full.**  `free = floor(cores - nodeLoadMargin - others - our ranks)`: a case that was
+  just started, or is in a serial phase, still holds all its ranks.  (Before, the guess "ranks that have not yet
+  shown up" could be wrong in either direction.)
+* **Hysteresis.**  `BUSY` starts when others leave no room and ends when others are below 1 core or the total load is
+  below 90 % of the safe ranks.
+* **Invalid readings are never an idle node.**  A failed reading (`-1`) used to look like 0 busy cores.  Now it is
+  dropped, counted, warned about after three in a row, and the node turns `STALE` / `UNKNOWN` until a valid one comes.
+* **A node that was away forgets its old readings.**
+* **Cores** are the probed physical cores, limited by the node list (`cores` column), so a node you limited to 8 is
+  never planned with 24.
+* Running cases are **never** touched by any state; the queued cases are planned again every second, so a
+  state change takes effect at the next launch decision.  `nodeLoadGuard false` switches the load check off (states
+  that do not depend on the load stay).
+
 ### Load monitoring
 
 The load is **monitored all the time**, not only at start: every node is probed every `pollInterval` seconds while it
-has our cases and every `nodeLoadInterval` seconds (default 5) otherwise; a probe samples the CPU for about a second
-and reports busy cores, load average, memory, free disk and the states of our jobs.  A node that does not answer is
-re-tried every 10 s.  Every probe feeds the foreign-load check above and the scheduler; `parametricSuite/load.csv`
-records `time,node,busy,ours,foreign,running_cases` (at most every 30 s per node) so you can see afterwards who loaded
-what and when.  Known limits: *foreign* load is `busy - our ranks`, so while one of our cases is in a serial phase
-(meshing, `decomposePar`) it uses fewer cores than ranks and a little foreign load is hidden; a one-second sample can
-miss a short spike.
-
+has our cases and every `nodeLoadInterval` seconds (default 5) otherwise; a probe samples the CPU for about half a
+second and reports busy cores, load average, memory, free disk and the states of our jobs.  A node that does not answer
+is re-tried every 10 s.  Every probe feeds the guard and the foreign-load warning; `parametricSuite/load.csv` records
+`time,node,state,busy,ours,foreign,free,running_cases` (at most every 30 s per node).  Known limits: *others* is
+`busy - our ranks` per reading, so while one of our cases is in a serial phase (meshing, `decomposePar`) it uses fewer
+cores than ranks and a little foreign load is hidden; a half-second sample can miss a short spike (the window
+softens that, it does not remove it).
 
 ## Deleting results: the list and the typed code
 

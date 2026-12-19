@@ -11,7 +11,7 @@ requires-python = ">=3.10"
 dependencies = ["rich>=13", "openpyxl>=3.1", "numpy>=1.24"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.5"]
+dev = ["pytest>=8", "pytest-cov>=5", "pytest-xdist>=3", "ruff>=0.5"]
 
 [project.scripts]
 parametricStudy = "parametricStudy.cli:main"
@@ -35,4 +35,7 @@ ignore = ["E501", "SIM108", "RUF012", "RUF001", "RUF002", "RUF003", "B905", "UP0
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
-markers = ["remote: needs a real ssh node (set PARAMETRICSTUDY_REMOTE_NODE)"]
+markers = [
+    "remote: needs a real ssh node (set PARAMETRICSTUDY_REMOTE_NODE)",
+    "serial: measures the real load of this PC, so it must not run beside other tests (run after the parallel ones)",
+]

@@ -273,7 +273,19 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument(
         "--node", "--nodes", nargs="+", metavar="N", help="with -C or --forget-timings: only these nodes"
     )
-    g.add_argument("--repeat", "--repeats", type=int, metavar="N", help="with -C: runs per level (default 2)")
+    g.add_argument(
+        "--repeat",
+        "--repeats",
+        type=int,
+        metavar="N",
+        help="with -C: runs per level (default 2; 1 for the built-in one)",
+    )
+    g.add_argument(
+        "--bench-seconds",
+        type=float,
+        metavar="S",
+        help="with -C and the built-in benchmark: time of one copy alone (default 120 s; shorter is less exact)",
+    )
     g.add_argument(
         "--default",
         action="store_true",
@@ -416,6 +428,8 @@ def validate(a: argparse.Namespace) -> None:
         raise UserError("--model is used only with -x")
     if (a.on_duplicate or a.prefer_model) and not a.append_from:
         raise UserError("--on-duplicate/--prefer-model are used only with --append-from")
+    if a.bench_seconds is not None and (a.calibrate is None or a.bench_seconds <= 0):
+        raise UserError("--bench-seconds is used with -C and must be positive")
     if a.repeat is not None and a.calibrate is None:
         raise UserError("--repeat is used only with -C")
     if a.default and not (a.calibrate is not None or a.forget_timings is not None or a.clean):
