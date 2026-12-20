@@ -1,0 +1,23 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  Benchmark study: calibrates every node of system/nodes.conf with the built-in
+  solver-free benchmark (see README.md).  Run:  ./run.sh
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      paramDict;
+}
+
+solver          benchmark;
+studyType       parametricStudy;
+prefix          bench;
+processors      1;
+
+distributed     true;
+nodesFile       system/nodes.conf;
+nodeLoadGuard   true;
+
+parameters      (M);
+M               (1);
