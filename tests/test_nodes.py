@@ -193,13 +193,13 @@ def test_real_foreign_load_warns_but_the_case_finishes(run, tmp_path, monkeypatc
     """The "owner" starts work on the node while our case runs: one warning, nothing is stopped."""
     import threading
 
-    ncpu = 4  # more than the 2 cores of the node; more would only starve the other tests
+    ncpu = 10  # more than the safe cores of the node, also when the desktop is busy
     root = make_suite(
         tmp_path / "s",
         tags=("alpha",),
         m="1",
         t="1",
-        nodes="local local 0 2 auto\n",
+        nodes="local local 0 6 auto\n",
         extra_main="nodeLoadGuard true;",
     )
     burners: list[subprocess.Popen] = []
@@ -234,13 +234,13 @@ def test_a_busy_node_holds_the_next_case_back_until_it_has_room(run, tmp_path):
     """Load that exists before the start: the case waits (one message), then runs when the load is gone."""
     import threading
 
-    ncpu = 4  # more than the 2 cores of the node; more would only starve the other tests
+    ncpu = 10  # more than the safe cores of the node, also when the desktop is busy
     root = make_suite(
         tmp_path / "s",
         tags=("alpha",),
         m="1",
         t="1",
-        nodes="local local 0 2 auto\n",
+        nodes="local local 0 6 auto\n",
         extra_main="nodeLoadGuard true;",
     )
     burners = [subprocess.Popen(["sh", "-c", "while :; do :; done"]) for _ in range(ncpu)]

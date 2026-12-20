@@ -45,6 +45,12 @@ def atomic_write(path: Path | str, text: str) -> None:
             mode = 0o666 & ~um
         os.chmod(tmp, mode)
         os.replace(tmp, p)
+        with suppress(OSError):  # the rename itself must survive a power cut as well
+            dfd = os.open(p.parent, os.O_RDONLY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
     except BaseException:
         with suppress(OSError):
             os.unlink(tmp)

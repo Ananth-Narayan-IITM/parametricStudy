@@ -701,6 +701,13 @@ class Engine:
             return None
         jd = self.job_dir(node, tag.name, job.case)
         err = ""
+        if archive_to is None:
+            # write-ahead: the master knows about the job BEFORE anything starts on the node.  A power cut at any
+            # later point finds the entry, looks at the node and either takes the job over or queues it again.
+            self._register(
+                ActiveJob(job.tag, job.case, node.name, jd, job.ranks, dict(job.params), now, 0.0, "STARTING")
+            )
+            self._crash_point("registered")
         for attempt in range(1, self.s.launch_retries + 1):
             r = node.tp.prepare_job(stage, jd)
             if r.ok:
@@ -720,8 +727,11 @@ class Engine:
                 self.sleep(min(self.s.launch_delay * attempt, 6.0))
         shutil.rmtree(stage, ignore_errors=True)
         if err:
+            if archive_to is None:
+                self._register(None, remove=f"{job.tag}/{job.case}")
             self._fail_launch(store, job, f"cannot start on {node.name}: {err}", archive_to)
             return None
+        self._crash_point("launched")
         ours_after = node.our_ranks() + job.ranks
         est = self.model.estimate(
             job.tag,
@@ -797,8 +807,19 @@ class Engine:
         except (OSError, ValueError):
             return {}
 
-    def _register(self, a: ActiveJob | None, remove: str | None = None) -> None:
-        """@brief Add or remove a registry entry."""
+    def _crash_point(self, name: str) -> None:
+        """@brief Test hook: die like a power cut (``SIGKILL``) at the named point when ``PARAMETRIC_TEST_CRASH_POINT`` says so."""
+        if os.environ.get("PARAMETRIC_TEST_CRASH_POINT") == name:
+            os.kill(os.getpid(), signal.SIGKILL)
+
+    def _register(self, a: ActiveJob | None, remove: str | None = None, lost: str = "") -> None:
+        """@brief Add or remove a registry entry.
+
+        @param a Job to record (``None`` when only removing).
+        @param remove Key to remove.
+        @param lost Reason text when the node was unreachable: the entry stays so that the results can still be
+            fetched from the node when it answers again.
+        """
         with file_lock(self.suite_dir / ".registry.lock"):
             reg = self._read_registry()
             if a is not None:
@@ -812,6 +833,7 @@ class Engine:
                     "est": a.est,
                     "suite": self.suite_id,
                     "params": a.params,
+                    **({"lost": lost} if lost else {}),
                 }
             if remove:
                 reg.pop(remove, None)
@@ -827,6 +849,31 @@ class Engine:
         for key, d in reg.items():
             node = self.rt.get(str(d["node"]))
             if node is None or key in node.active:
+                continue
+            tag_name, _, case = key.partition("/")
+            if (
+                tag_name in self.stores
+                and self.stores[tag_name].status(case).get("state")
+                in (
+                    "DONE",
+                    "FAILED",
+                    "TERMINATED",
+                )
+                and not d.get("lost")
+            ):
+                # the master finished this case (status written) but died before the node was cleaned up
+                self.ui.info(
+                    f"{key}: finished before the earlier run died; removing its job folder on {node.name}"
+                )
+                if node.online:
+                    node.tp.remove_job(str(d["job_dir"]))
+                    self._register(None, remove=key)
+                continue
+            if d.get("lost") and not node.online:
+                self.ui.warn(
+                    f"{key}: its results may still be on {node.name}:{d['job_dir']} (node unreachable); "
+                    "the case is run again elsewhere, or fetched when the node answers in a later run"
+                )
                 continue
             a = ActiveJob(
                 str(d["tag"]),
@@ -1215,7 +1262,10 @@ class Engine:
                     a.silent_since = a.silent_since or now
                     if now - a.silent_since > UNREACHABLE_GRACE:
                         self._finish_lost(
-                            n, a, f"node {n.name} unreachable for more than {int(UNREACHABLE_GRACE)} s"
+                            n,
+                            a,
+                            f"node {n.name} unreachable for more than {int(UNREACHABLE_GRACE)} s",
+                            unreachable=True,
                         )
                 continue
             lines = getattr(n, "job_lines", {})
@@ -1235,7 +1285,7 @@ class Engine:
                     a.state = state
                     a.lost_seen = 0
 
-    def _finish_lost(self, n: NodeRT, a: ActiveJob, reason: str) -> None:
+    def _finish_lost(self, n: NodeRT, a: ActiveJob, reason: str, unreachable: bool = False) -> None:
         """@brief A job whose worker is gone without a result.
 
         A job that was taken over from an earlier run (the master lost power while it ran) is not a failure of the
@@ -1255,9 +1305,17 @@ class Engine:
         self.ui.error(f"{a.key} on {n.name}: {reason}", "run -r to repeat it")
         if a.archive_to is None:
             st = self.stores[a.tag]
-            st.update(a.case, state="FAILED", reason=reason, end=int(self.clock()))
+            st.update(
+                a.case,
+                state="FAILED",
+                reason=reason + (f" (results may still be on {n.name}:{a.job_dir})" if unreachable else ""),
+                end=int(self.clock()),
+            )
             st.rebuild_table()
-            self._register(None, remove=a.key)
+            if unreachable:
+                self._register(a, lost=reason)  # kept: the next run fetches the results when the node answers
+            else:
+                self._register(None, remove=a.key)
 
     def _complete(self, n: NodeRT, a: ActiveJob, state: str, f: list[str]) -> None:
         """@brief Collect the results of a finished job and learn from it."""
@@ -1293,6 +1351,7 @@ class Engine:
         elif state == "TERMINATED":
             rf = self.suite_dir / "reasons" / f"{a.case}.txt"
             reason = "terminated manually: " + (rf.read_text().strip() if rf.is_file() else "no reason given")
+        self._crash_point("pulled")
         dest = a.archive_to if a.archive_to is not None else tag.study_dir / a.case
         shutil.rmtree(dest, ignore_errors=True)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1307,7 +1366,8 @@ class Engine:
                 tag.log_dir.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(log_src, tag.log_dir / f"{a.case}.log")
         shutil.rmtree(tmp, ignore_errors=True)
-        n.tp.remove_job(a.job_dir)
+        os.sync()  # the results are on the master's disk before anything else is changed: the node still has them
+        self._crash_point("archived")
         cells = cells_of(dest)
         self.walls[a.case] = wall
         elapsed = round(wall)
@@ -1331,7 +1391,11 @@ class Engine:
                 cells=cells or None,
             )
             store.rebuild_table()
+        self._crash_point("recorded")  # status written, the node still has its copy
+        n.tp.remove_job(a.job_dir)  # last: only now the node's copy may go
+        if a.archive_to is None:
             self._register(None, remove=a.key)
+        self._crash_point("cleaned")
         if a.archive_to is None or state == "DONE":
             ob = Obs(
                 end,

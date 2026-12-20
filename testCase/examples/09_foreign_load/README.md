@@ -12,5 +12,5 @@ It works in a temporary copy (the repo stays clean) and uses a stand-in solver, 
 
 What it runs:
 
-- node limited to 2 cores (`nodes.conf`) so the warning is certain
+- node limited to 6 cores (10 burners exceed it even when the PC is busy) (`nodes.conf`) so the warning is certain
 - burners start after 3 s and stop after 8 s

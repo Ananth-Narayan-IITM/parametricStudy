@@ -2,6 +2,15 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
+* Crash-safe case life cycle: the job is written to `jobs.json` BEFORE it starts on the node; on completion the results
+  are synced to disk and the status written BEFORE the node's copy is removed and the registry entry dropped;
+  `atomic_write` also syncs the folder.  A power cut at any point loses nothing: the next run takes the job over, or
+  removes the leftover, or runs it again once (`tests/test_crash_points.py`).
+* A job lost to an unreachable node keeps its registry entry (`lost`) and the status names where the results are
+  (`node:dir`); when the node answers again the finished job is fetched, not recomputed.
+* `-k`: a node with fewer safe ranks than `processors` is a warning; an error only when no node can run the cases.
+* Tests of the foreign-load example and node tests no longer depend on an idle desktop.
+
 * Power-cut safe renumbering: write-ahead journal (`renumber.journal`, relative paths, copies of the tables),
   rollback by the next command that changes the study, `-k` reports leftovers; refuses a stray final name first.
 * `--close-gaps --by-tag`: one block of numbers per tag.

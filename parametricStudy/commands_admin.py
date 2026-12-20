@@ -74,7 +74,12 @@ def cmd_check(ctx: Ctx) -> int:
             problems.append((n.error or "no answer", False))
         else:
             if n.safe_ranks < need:
-                problems.append((f"safe ranks {n.safe_ranks} < processors {need}", True))
+                problems.append(
+                    (
+                        f"safe ranks {n.safe_ranks} < processors {need}: cases of that size will not run here",
+                        False,
+                    )
+                )
             if n.diskfree_kb and n.diskfree_kb < 5 * 1024 * 1024:
                 problems.append((f"only {n.diskfree_kb / 1048576:.1f} GB free", n.diskfree_kb < 1024 * 1024))
             if n.state in ("BUSY", "STALE", "UNKNOWN"):
@@ -122,6 +127,12 @@ def cmd_check(ctx: Ctx) -> int:
     )
     for name, text, is_error in problem_lines:
         (ui.error if is_error else ui.warn)(f"{name}: {text}")
+    usable = [n for n in eng.rt.values() if n.online]
+    if usable and all(n.safe_ranks < need for n in usable):
+        errors += 1
+        ui.error(
+            f"no node can take a case of {need} ranks", "raise the cores in nodes.conf or reduce processors"
+        )
     if not any(n.online for n in eng.rt.values()):
         errors += 1
         ui.error("no node is usable", "check nodes.conf, the ssh connection and the temp folders")

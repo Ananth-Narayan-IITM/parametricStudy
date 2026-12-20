@@ -17,6 +17,7 @@ mkdir -p 0.5 processor0/0.5
 echo partial > 0.5/partial
 echo "solver iteration 1 residual 1e-3"
 M=$(grep -E '^M[[:space:]]' calculationScript | awk '{print $2}' | tr -d ';')
+[ -n "$FAKE_RUNLOG" ] && echo "M=$M T=$(grep -E '^T[[:space:]]' calculationScript | awk '{print $2}' | tr -d ';')" >> "$FAKE_RUNLOG"
 n=$(( ${FAKE_SLEEP:-0} * 5 ))
 while [ "$n" -gt 0 ] && [ ! -f ABORT ]; do sleep 0.2; n=$((n - 1)); done
 [ -f ABORT ] && exit 0
