@@ -8,13 +8,14 @@ import shutil
 import time
 from pathlib import Path
 
+from . import renumber
+from .appendfrom import cmd_append_from  # noqa: F401 - re-exported for the command table
 from .commands_run import parse_case_ref, selected_tags, show_cases, warn_gaps
 from .config import ConfigError, Study
 from .context import Ctx, UserError
 from .engine import Engine
-from .model import Model, Obs
-from .store import Store, all_cases, find_gaps, plan_close_gaps, read_kv, write_kv
-from .util import atomic_write, natural_key, read_csv, split_case, write_csv
+from .store import Store, all_cases, find_gaps, plan_by_tag, plan_close_gaps
+from .util import atomic_write, natural_key, read_csv, write_csv
 
 
 # ----------------------------------------------------------------------
@@ -36,6 +37,21 @@ def cmd_check(ctx: Ctx) -> int:
             ui.error(i.message, i.hint)
         else:
             ui.warn(i.message + (f"  ({i.hint})" if i.hint else ""))
+    if renumber.pending(study.root):
+        errors += 1
+        ui.error(
+            "a renumbering was interrupted (parametricSuite/renumber.journal)",
+            "the next command that changes the study rolls it back; or run  parametricStudy --close-gaps -n",
+        )
+    for p in renumber.leftovers(study):
+        ui.warn(f"leftover of an interrupted renumbering: {p}")
+    from .appendfrom import unfinished
+
+    for d in unfinished(study.root):
+        errors += 1
+        ui.error(
+            f"an import did not finish ({d.name})", "the next command that changes the study rolls it back"
+        )
     if not issues:
         ui.ok("paramDict, tags, parameters and scripts are consistent")
     cases = sum(len(t.combos) for t in study.tags)
@@ -207,14 +223,24 @@ def cmd_delete_cases(ctx: Ctx) -> int:
 # numbering
 # ----------------------------------------------------------------------
 def apply_renaming(ctx: Ctx, plan: dict[str, dict[str, str]]) -> None:
-    """@brief Rename cases of several tags consistently (results, tables, model history).
+    """@brief Rename cases of several tags consistently (results, tables, model history), power-cut safe.
+
+    A journal is written first (:mod:`parametricStudy.renumber`); a cut at any point is rolled back by the
+    next command that changes the study.
 
     @param ctx Command context.
     @param plan Per tag: old name to new name.
     """
-    for tn, mapping in plan.items():
-        Store(ctx.study, ctx.study.tag(tn)).rename_cases(mapping)
-        ctx.model.rename_cases(tn, mapping)
+
+    def after(crash) -> None:  # type: ignore[no-untyped-def]
+        for tn, mapping in plan.items():
+            Store(ctx.study, ctx.study.tag(tn)).rename_in_tables({a: b for a, b in mapping.items() if a != b})
+            crash.tick()
+        for tn, mapping in plan.items():
+            ctx.model.rename_cases(tn, mapping)
+        crash.tick()
+
+    renumber.apply(ctx.study, plan, after, [ctx.model.obs_file])
 
 
 def _show_plan(ctx: Ctx, plan: dict[str, dict[str, str]]) -> int:
@@ -234,7 +260,8 @@ def cmd_close_gaps(ctx: Ctx) -> int:
     """@brief ``--close-gaps``: renumber every case from ``-S`` (default 1) without a gap."""
     study, ui = ctx.study, ctx.ui
     start = ctx.args.start or 1
-    plan = plan_close_gaps(study, start)
+    by_tag = bool(ctx.args.by_tag)
+    plan = plan_by_tag(study, start) if by_tag else plan_close_gaps(study, start)
     n = _show_plan(ctx, plan)
     if not n:
         ui.ok("case numbers are already continuous: nothing to do")
@@ -245,7 +272,9 @@ def cmd_close_gaps(ctx: Ctx) -> int:
     if not ui.confirm(f"rename {n} case(s)?", ctx.yes):
         raise UserError("aborted")
     apply_renaming(ctx, plan)
-    ctx.log_history([f"close gaps: {n} case(s) renumbered from {start}"])
+    ctx.log_history(
+        [f"close gaps{' (one block per tag)' if by_tag else ''}: {n} case(s) renumbered from {start}"]
+    )
     ui.ok(f"{n} case(s) renumbered; numbers are now {start}..{start + len(all_cases(study)) - 1}")
     return 0
 
@@ -453,150 +482,6 @@ def cmd_clean_containers(ctx: Ctx) -> int:
     ctx.log_history([f"clean containers ({total})"])
     ui.ok("done; the next study compiles the solver again on every node")
     return 0
-
-
-# ----------------------------------------------------------------------
-# append-from
-# ----------------------------------------------------------------------
-def cmd_append_from(ctx: Ctx) -> int:
-    """@brief ``--append-from DIR``: add the cases of another study to this one.
-
-    Cases get the next free numbers; their results, logs, status and the timing
-    history come along (case names renamed consistently).
-
-    @param ctx Command context.
-    @return Exit code.
-    """
-    study, ui, a = ctx.study, ctx.ui, ctx.args
-    src_dir = Path(a.append_from).expanduser()
-    try:
-        other = Study(src_dir)
-    except ConfigError as exc:
-        raise UserError(f"cannot read {src_dir}: {exc}") from exc
-    if other.root == study.root:
-        raise UserError("the folder is this study itself")
-    warn_gaps(ctx, "before appending")
-    wanted = set(a.tag or [])
-    number = max([c.number for c in all_cases(study)], default=0) + 1
-    mapping: dict[str, dict[str, str]] = {}
-    plan = []
-    for ot in other.tags:
-        if wanted and ot.name not in wanted:
-            continue
-        try:
-            mine = study.tag(ot.name)
-        except ConfigError:
-            ui.warn(
-                f"tag '{ot.name}' of {src_dir} is not in this study: skipped (add it to tagCases to take it)"
-            )
-            continue
-        if mine.param_names != ot.param_names:
-            raise UserError(
-                f"tag '{ot.name}': parameters differ ({' '.join(ot.param_names)} here {' '.join(mine.param_names)})"
-            )
-        have = {tuple(v): c for c, v in Store(study, mine).matrix()}
-        for c, vals in sorted(Store(other, ot).matrix(), key=lambda r: natural_key(r[0])):
-            if split_case(c, other.prefix) is None:
-                continue
-            if tuple(vals) in have:
-                choice = a.on_duplicate
-                if choice is None:
-                    choice = (
-                        "keep"
-                        if ui.confirm(
-                            f"{ot.name}/{c} repeats {have[tuple(vals)]}; keep it under a new number?", ctx.yes
-                        )
-                        else "skip"
-                    )
-                if choice == "skip":
-                    continue
-            new = f"{study.prefix}{number}"
-            number += 1
-            mapping.setdefault(ot.name, {})[c] = new
-            plan.append((ot.name, c, new, vals))
-    if not plan:
-        ui.info("nothing to add")
-        return 0
-    ui.table(
-        "Appending", ["tag", "from", "to", "values"], [[t, c, n, " ".join(v)] for t, c, n, v in plan[:100]]
-    )
-    if ctx.dry:
-        ui.info(f"{len(plan)} case(s) would be added")
-        return 0
-    for tn, c, new, vals in plan:
-        mine, ot = study.tag(tn), other.tag(tn)
-        so, sm = Store(other, ot), Store(study, mine)
-        sm.add_cases([(new, vals)])
-        shutil.copytree(ot.study_dir / c, mine.study_dir / new, dirs_exist_ok=True) if (
-            ot.study_dir / c
-        ).is_dir() else None
-        if (ot.log_dir / f"{c}.log").is_file():
-            mine.log_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ot.log_dir / f"{c}.log", mine.log_dir / f"{new}.log")
-        st = read_kv(so.status_file(c))
-        if st:
-            write_kv(sm.status_file(new), st)
-    for t in study.tags:
-        Store(study, t).rebuild_table()
-    _merge_models(ctx, other, mapping)
-    ctx.log_history([f"append-from {src_dir}: {len(plan)} case(s) {plan[0][2]}..{plan[-1][2]}"])
-    ui.ok(f"{len(plan)} case(s) added ({plan[0][2]} .. {plan[-1][2]})")
-    return 0
-
-
-def _merge_models(ctx: Ctx, other: Study, mapping: dict[str, dict[str, str]]) -> None:
-    """@brief Bring the observations and node speeds of another study into this one."""
-    om = Model(other.timings_dir, overrides=other.speed_override, host=ctx.model.host)
-    added = 0
-    for o in om.obs:
-        if o.tag in mapping and o.case in mapping[o.tag]:
-            ctx.model.observe(
-                Obs(
-                    o.epoch,
-                    o.tag,
-                    mapping[o.tag][o.case],
-                    o.node,
-                    o.wall,
-                    o.ranks,
-                    o.solver,
-                    o.cells,
-                    o.peak_kb,
-                    o.load,
-                    o.status,
-                    o.est,
-                    o.engine,
-                    dict(o.params),
-                    o.cores,
-                )
-            )
-            added += 1
-    mine = {r["node"]: r for r in read_csv(ctx.model.dir / "nodeSpeed.csv")}
-    theirs = read_csv(other.timings_dir / "nodeSpeed.csv")
-    changed = False
-    for r in theirs:
-        cur = mine.get(r["node"])
-        if cur is None or cur.get("speed") == r.get("speed"):
-            mine.setdefault(r["node"], r)
-            changed = True
-            continue
-        pick = ctx.args.prefer_model
-        if pick is None:
-            pick = (
-                "incoming"
-                if ctx.ui.confirm(
-                    f"node {r['node']}: speed {cur['speed']} here, {r['speed']} there; take the incoming value?",
-                    False,
-                )
-                else "existing"
-            )
-        if pick == "incoming":
-            mine[r["node"]] = r
-            changed = True
-    if changed:
-        from .model import SPEED_HEADER
-
-        write_csv(ctx.model.dir / "nodeSpeed.csv", SPEED_HEADER, list(mine.values()))
-    ctx.ui.info(f"timing history: {added} observation(s) added")
 
 
 # ----------------------------------------------------------------------

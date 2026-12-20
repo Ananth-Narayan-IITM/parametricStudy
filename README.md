@@ -123,7 +123,34 @@ Cases are numbered `prefix1, prefix2, ...` over all tags.  Deleting cases (`-t`,
 * `-a` (append) and `-k` warn: `case numbers have gaps: missing 2-3 ... parametricStudy --close-gaps`.
 * `--close-gaps [-S N]` renumbers **all** cases from 1 in their order, with no gap; results, tables, logs and the
   timing history follow.  `-n` previews it.
+* `--close-gaps --by-tag [-S N]` gives **one block of numbers per tag** (tags in study order, the order inside a
+  tag kept): `alpha` c1-c8, `beta` c9-c16.  `--close-gaps` alone is the compact layout (tags stay interleaved).
 * `strictNumbering true` in paramDict makes `-a` stop on a gap instead of warning.
+
+### Power cuts and crashes
+
+Renumbering renames in two phases.  Before the first rename a **journal** (`parametricSuite/renumber.journal`,
+durable, with copies of the tables it rewrites) lists every step.  If the master dies at any point, the next command
+that changes the study (it holds the study lock) rolls the renumbering back, logs it in the history and goes on;
+`-k` reports a pending journal or `.__renum__N` leftovers.  The journal holds paths relative to the study, so a
+moved study is recovered as well.  A final name that is already used on disk by something that is not renamed stops
+the renumbering **before** anything moves.
+
+`--append-from DIR` is journalled too (`parametricImport/<time>/`: what was created, copies of the replaced
+tables in `backup/`, `map.tsv` old to new, `result`).  An error or Ctrl-C rolls back at once, a power cut is rolled
+back by the next command.  Rules of `--append-from`:
+
+* `--tag T` is the tag **of this study** that receives every case of the folder; without it a case goes to the tag
+  of the same name; a folder without tags (or with a tag this study lacks) needs `--tag`.
+* Tables are merged by column name (**union of columns**): a parameter only one side has stays empty on the other
+  side's rows.  Duplicates (same values) are checked **per receiving tag**; `--on-duplicate keep|skip`.
+* The learned model is merged (`model.csv`, `nodeSpeed.csv`, `contention.csv`, `speedup.csv`, `scaling.csv`,
+  observations); a different value for the same entry is a conflict (`--prefer-model existing|incoming`).
+* The plan is shown **before** any question; `-n` shows it and stops.  Tag and case names are validated
+  (no `/`, `..`, spaces); the folder must not be in use and is never changed.
+
+Runs: jobs of a dead master are taken over on the next run, once (a case is never started a second time); one that
+was lost with the node (power cut, wiped disk) goes back to the queue once instead of ending as FAILED.
 * A fresh run of only some tags (`-d -T t`) fills the lowest free numbers first.
 
 ## Mistakes and failures: what happens

@@ -203,16 +203,23 @@ def test_append_from_another_study(run, tmp_path):
     assert matrix_names(a, "alpha")[-4:] == ["c5", "c6", "c7", "c8"]
 
 
-def test_append_from_unknown_tag_and_parameter_mismatch(run, tmp_path):
+def test_append_from_unknown_tag_needs_target_tag_and_parameters_are_united(run, tmp_path):
     a = make_suite(tmp_path / "a", tags=("alpha",))
     b = make_suite(tmp_path / "b", tags=("zeta",))
+    run(b, "-y")
     rc, out = run(a, "--append-from", b, "-y")
-    assert rc == 0 and "not in this study" in out
+    assert rc == 2 and "no tag 'zeta'" in out and "--tag" in out
+    rc, out = run(a, "--append-from", b, "--tag", "alpha", "-y")  # target tag: every case goes to alpha
+    assert rc == 0, out
+    assert matrix_names(a, "alpha") == ["c1", "c2", "c3", "c4"]
     c = make_suite(tmp_path / "c", tags=("alpha",))
     p = c / "tags" / "alpha" / "system" / "paramDict"
     p.write_text(p.read_text().replace("parameters (M T);", "parameters (T M);"))
-    rc, out = run(a, "--append-from", c, "-y")
-    assert rc == 2 and "parameters differ" in out
+    run(c, "-y")
+    rc, out = run(
+        a, "--append-from", c, "-y", "--on-duplicate", "keep"
+    )  # same names, other order: no refusal
+    assert rc == 0, out
     rc, out = run(a, "--append-from", tmp_path / "nothing", "-y")
     assert rc == 2
     rc, out = run(a, "--append-from", a, "-y")

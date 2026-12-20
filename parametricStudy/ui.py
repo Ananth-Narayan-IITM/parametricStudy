@@ -315,6 +315,30 @@ class UI:
             return False
         return default if not reply else reply in ("y", "yes")
 
+    def choose(self, question: str, letters: str) -> str | None:
+        """@brief Ask for one letter (``k``/``s`` ...); Enter or end of input cancels.
+
+        Without a terminal there is nobody to ask: the answer is ``None`` and the caller must say what to do
+        (an option such as ``--on-duplicate``).
+
+        @param question Text of the question, with the letters shown.
+        @param letters Allowed answers (lower case).
+        @return The chosen letter, or ``None`` when cancelled or when there is no terminal.
+        """
+        if not sys.stdin.isatty():
+            return None
+        while True:
+            try:
+                reply = input(f"{question} ").strip().lower()
+            except EOFError:
+                return None
+            if not reply:
+                self.info("cancelled; nothing was changed")
+                return None
+            if reply[0] in letters:
+                return reply[0]
+            self.warn(f"please answer with one of: {', '.join(letters)} (Enter alone cancels)")
+
     def confirm_destructive(self, question: str, assume_yes: bool) -> bool:
         """@brief Confirm a deletion that cannot be undone by typing a random code.
 

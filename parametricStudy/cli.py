@@ -26,7 +26,7 @@ Combinations that make sense
   -r -T T... -n            preview a resume for some tags
   -d -T T...               rerun only some tags from scratch
   -t T... then --renumber-tags U... -S 1     drop old results, close the gaps
-  --close-gaps             renumber all cases from 1 without a gap
+  --close-gaps [--by-tag]  renumber all cases from 1 without a gap (--by-tag: one block per tag)
   Not allowed: two commands together (-x -m), run modes with commands (-a -x),
   -d with -a, or a modifier that the command does not use (-S -x).
 
@@ -208,12 +208,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="renumber ALL cases from 1 without a gap (results, tables, history follow)",
     )
     g.add_argument(
+        "--by-tag",
+        action="store_true",
+        help="with --close-gaps: one block of numbers per tag (tags in study order) instead of the compact layout",
+    )
+    g.add_argument(
         "-M", "--merge-tags", action="store_true", help="copy tag results into the main result tree"
     )
     g.add_argument(
         "--append-from",
         metavar="DIR",
-        help="add the cases of another study folder: next numbers, tables, logs, timing history",
+        help="add the cases of another study folder: next numbers, tables, logs, timing model; --tag T = the tag that receives them",
     )
     g.add_argument(
         "--on-duplicate",
@@ -420,6 +425,8 @@ def validate(a: argparse.Namespace) -> None:
         )
     if a.start is not None and not (a.renumber_tags or a.close_gaps):
         raise UserError("-S is used only with --renumber-tags or --close-gaps")
+    if a.by_tag and not a.close_gaps:
+        raise UserError("--by-tag is used only with --close-gaps")
     if (a.unlist or a.purge) and not a.delete_tags:
         raise UserError("--unlist/--purge are used only with -t")
     if a.kill_running and not a.stop_node:

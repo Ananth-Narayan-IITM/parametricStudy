@@ -44,7 +44,9 @@ from .util import atomic_write, file_lock, fmt_duration, natural_key
 
 #: Names that never belong into a case workspace.
 STUDY_ONLY = {"parametricSuite", "paramTimings", "tags", "parametricHistory.txt", "system/nodes.conf"}
-UNREACHABLE_GRACE = 600.0  # seconds a node may stay silent before its jobs are given up
+UNREACHABLE_GRACE = float(
+    os.environ.get("PARAMETRICSTUDY_UNREACHABLE_GRACE", "600")
+)  # seconds a node may stay silent before its jobs are given up
 PREP_ETA = 120.0  # a node that prepares its container looks busy for this long (re-evaluated every tick)
 
 
@@ -71,6 +73,7 @@ class ActiveJob:
     est_now: float = (
         0.0  # the estimate after the latest model correction (``est`` stays what was said at launch)
     )
+    adopted: bool = False  # taken over from an earlier run (master power cut): a lost one is queued again
     busy_sum: float = 0.0  # busy cores of the node seen by the probes while this case ran
     busy_n: int = 0
 
@@ -836,6 +839,7 @@ class Engine:
                 float(d.get("est", 0.0)),  # type: ignore[arg-type]
                 "RUNNING",
             )
+            a.adopted = True
             node.active[key] = a
             n += 1
             self.ui.info(f"taking over {key} on {node.name} from an earlier run")
@@ -858,6 +862,9 @@ class Engine:
             self.connect()
             self._report_nodes()
             self.recover()
+            # a case taken over from an earlier run is already running: it must not be started a second time
+            adopted = {k for n in self.rt.values() for k in n.active}
+            pending[:] = [j for j in pending if f"{j.tag}/{j.case}" not in adopted]
             self._loop(pending, policy, t0)
         finally:
             self._restore_signals()
@@ -1229,8 +1236,21 @@ class Engine:
                     a.lost_seen = 0
 
     def _finish_lost(self, n: NodeRT, a: ActiveJob, reason: str) -> None:
-        """@brief A job whose worker is gone without a result."""
+        """@brief A job whose worker is gone without a result.
+
+        A job that was taken over from an earlier run (the master lost power while it ran) is not a failure of the
+        case: the node lost power too, or was wiped.  It goes back to the queue once and runs again.
+        """
         n.active.pop(a.key, None)
+        if a.adopted and a.archive_to is None:
+            self.ui.warn(f"{a.key} was lost with the earlier run ({reason}): it will run again")
+            st = self.stores[a.tag]
+            st.update(a.case, state="PENDING", reason=None, end=None, node=None)
+            self._register(None, remove=a.key)
+            job = Job(a.tag, a.case, a.ranks, -1, dict(a.params))
+            self.refresh_estimates([job])
+            self._pending_ref.insert(0, job)
+            return
         self.summary.failed += 1
         self.ui.error(f"{a.key} on {n.name}: {reason}", "run -r to repeat it")
         if a.archive_to is None:

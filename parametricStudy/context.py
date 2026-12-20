@@ -89,6 +89,36 @@ class Ctx:
                 return default
         return default
 
+    def recover_interrupted(self) -> None:
+        """@brief Undo what a power cut or kill left half done (renumbering, appended cases).
+
+        Called with the study lock held, before the command does anything.
+        """
+        from . import appendfrom, renumber
+
+        if renumber.pending(self.root):
+            self.ui.warn("A renumbering was interrupted (power cut or kill): rolling it back")
+            problems = renumber.undo(self.root)
+            for p in problems:
+                self.ui.warn(p)
+            if problems:
+                raise UserError(
+                    "the interrupted renumbering could not be undone completely",
+                    "look at the .__renum__* files and parametricSuite/renumber.journal, fix by hand",
+                )
+            self.ui.ok("interrupted renumbering rolled back; run it again if you still want it")
+            history.add(
+                self.root, self.study.settings.tz, "recovery", ["Interrupted renumbering rolled back"]
+            )
+        for d in appendfrom.unfinished(self.root):
+            self.ui.warn(
+                f"An earlier --append-from did not finish (power cut or kill): rolling it back ({d.name})"
+            )
+            appendfrom.rollback(self.root, d)
+            history.add(
+                self.root, self.study.settings.tz, "recovery", [f"Interrupted import rolled back: {d.name}"]
+            )
+
     @contextmanager
     def exclusive(self) -> Iterator[None]:
         """@brief Hold the study lock: only one command that changes the study at a time.
@@ -101,4 +131,5 @@ class Ctx:
                     "another run or edit is using this study (parametricSuite/study.lock)",
                     "wait for it, or stop it, before starting a second one",
                 )
+            self.recover_interrupted()
             yield

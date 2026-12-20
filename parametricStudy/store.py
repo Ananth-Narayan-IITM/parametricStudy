@@ -13,6 +13,7 @@ Case numbers are global over all tags: ``c1 c2 c3 ...`` with no repeats.
 
 from __future__ import annotations
 
+import csv
 import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -107,27 +108,54 @@ class Store:
         names = self.tag.param_names
         return [(r["caseName"], [r.get(n, "") for n in names]) for r in rows if r.get("caseName")]
 
-    def save_matrix(self, rows: list[tuple[str, list[str]]]) -> None:
-        """@brief Replace the matrix.
+    def extra_columns(self) -> list[str]:
+        """@brief Columns of ``caseMatrix.csv`` that are not parameters of this tag (kept when it is rewritten).
+
+        They appear when cases of a study with other parameters were appended (column union).
+        """
+        if not self.matrix_file.is_file():
+            return []
+        with open(self.matrix_file, newline="") as fh:
+            head = next(csv.reader(fh), [])
+        return [h for h in head if h and h != "caseName" and h not in self.tag.param_names]
+
+    def save_matrix(
+        self,
+        rows: list[tuple[str, list[str]]],
+        extras: dict[str, dict[str, str]] | None = None,
+    ) -> None:
+        """@brief Replace the matrix (the extra columns of the cases that stay are kept).
 
         @param rows ``(case name, values)`` pairs.
+        @param extras Extra column values of new cases, ``case -> {column: value}``.
         """
         names = self.tag.param_names
-        write_csv(
-            self.matrix_file,
-            ["caseName", *names],
-            [{"caseName": c, **dict(zip(names, v))} for c, v in rows],
-        )
+        old = {r["caseName"]: r for r in read_csv(self.matrix_file) if r.get("caseName")}
+        cols = self.extra_columns()
+        for d in (extras or {}).values():
+            cols += [k for k in d if k not in cols and k not in names and k != "caseName"]
+        out = []
+        for c, v in rows:
+            row: dict[str, object] = {"caseName": c, **dict(zip(names, v))}
+            src = {**old.get(c, {}), **(extras or {}).get(c, {})}
+            row.update({k: src.get(k, "") for k in cols})
+            out.append(row)
+        write_csv(self.matrix_file, ["caseName", *names, *cols], out)
 
-    def add_cases(self, rows: list[tuple[str, list[str]]]) -> None:
+    def add_cases(
+        self,
+        rows: list[tuple[str, list[str]]],
+        extras: dict[str, dict[str, str]] | None = None,
+    ) -> None:
         """@brief Add cases to the matrix (existing names are kept as they are).
 
         @param rows New ``(case name, values)`` pairs.
+        @param extras Extra column values of the new cases, ``case -> {column: value}``.
         """
         with file_lock(self.tag.db_dir / ".lock"):
             have = self.matrix()
             known = {c for c, _ in have}
-            self.save_matrix(have + [r for r in rows if r[0] not in known])
+            self.save_matrix(have + [r for r in rows if r[0] not in known], extras)
 
     def matrix_names(self) -> list[str]:
         """@brief Case names of the matrix, in natural order."""
@@ -171,7 +199,14 @@ class Store:
         """@brief Regenerate ``paramTable.csv`` from the matrix and status files."""
         names = self.tag.param_names
         calc_keys = self._calc_keys()
-        header = [*TABLE_FIXED, *names, *[k for k in calc_keys if k not in names]]
+        extras = self.extra_columns()
+        extra_rows = {r["caseName"]: r for r in read_csv(self.matrix_file) if r.get("caseName")}
+        header = [
+            *TABLE_FIXED,
+            *names,
+            *extras,
+            *[k for k in calc_keys if k not in names and k not in extras],
+        ]
         rows: list[dict[str, object]] = []
         tz = self.study.settings.tz
         for case, values in sorted(self.matrix(), key=lambda r: natural_key(r[0])):
@@ -196,9 +231,12 @@ class Store:
                 "peakMemKB": st.get("peakKB", ""),
             }
             row.update(dict(zip(names, values)))
+            row.update({k: extra_rows.get(case, {}).get(k, "") for k in extras})
             calc = self.tag.study_dir / case / "calculationScript"
             if calc.is_file():
-                row.update({k: v for k, v in foamdict.iter_entries(calc) if k not in names})
+                row.update(
+                    {k: v for k, v in foamdict.iter_entries(calc) if k not in names and k not in extras}
+                )
             rows.append(row)
         write_csv(self.table_file, header, rows)
 
@@ -231,29 +269,33 @@ class Store:
         self.rebuild_table()
         return removed
 
-    def rename_cases(self, mapping: dict[str, str]) -> None:
-        """@brief Rename cases everywhere (two phases, so swaps cannot collide).
+    def rename_in_tables(self, mapping: dict[str, str]) -> None:
+        """@brief Follow a renaming in ``caseMatrix.csv`` and ``paramTable.csv`` (the files are already moved).
 
         @param mapping Old name to new name.
         """
-        mapping = {a: b for a, b in mapping.items() if a != b}
-        if not mapping:
-            return
-        tmp = {a: f".__renum__{i}" for i, a in enumerate(mapping)}
-        for src_of, dst_of in ((lambda a: a, lambda a: tmp[a]), (lambda a: tmp[a], lambda a: mapping[a])):
-            for a in mapping:
-                s, d = src_of(a), dst_of(a)
-                for base, suffix in (
-                    (self.tag.study_dir, ""),
-                    (self.tag.status_dir, ".status"),
-                    (self.tag.log_dir, ".log"),
-                ):
-                    sp, dp = base / f"{s}{suffix}", base / f"{d}{suffix}"
-                    if sp.exists():
-                        sp.rename(dp)
         with file_lock(self.tag.db_dir / ".lock"):
-            self.save_matrix([(mapping.get(c, c), v) for c, v in self.matrix()])
+            if self.matrix_file.is_file():
+                with open(self.matrix_file, newline="") as fh:
+                    head = next(csv.reader(fh), [])
+                rows = read_csv(self.matrix_file)  # all columns, also the extra ones, follow the new name
+                for r in rows:
+                    r["caseName"] = mapping.get(r.get("caseName", ""), r.get("caseName", ""))
+                write_csv(self.matrix_file, head, rows)
         self.rebuild_table()
+
+    def rename_cases(self, mapping: dict[str, str]) -> None:
+        """@brief Rename cases everywhere, power-cut safe (see :mod:`parametricStudy.renumber`).
+
+        @param mapping Old name to new name.
+        """
+        from . import renumber
+
+        renumber.apply(
+            self.study,
+            {self.tag.name: mapping},
+            lambda crash: (self.rename_in_tables({a: b for a, b in mapping.items() if a != b}), crash.tick()),
+        )
 
     def clear_results(self) -> None:
         """@brief Remove every generated folder of the tag (matrix, table, results, logs, status)."""
@@ -349,4 +391,26 @@ def plan_close_gaps(study: Study, start: int = 1) -> dict[str, dict[str, str]]:
         new = f"{study.prefix}{i}"
         if new != c.name:
             plan.setdefault(c.tag, {})[c.name] = new
+    return plan
+
+
+def plan_by_tag(study: Study, start: int = 1) -> dict[str, dict[str, str]]:
+    """@brief Renumbering with one contiguous block per tag (tags in study order, numbers kept in order inside a tag).
+
+    ``--close-gaps`` alone is the compact layout (all cases in one run of numbers, the tags interleaved as
+    they are now).  The by-tag layout groups them: ``alpha`` gets ``c1..c8``, ``beta`` the next eight, ...
+
+    @param study The study.
+    @param start First number to hand out.
+    @return Per tag: old case name to new case name (changed cases only).
+    """
+    plan: dict[str, dict[str, str]] = {}
+    nxt = start
+    for t in study.tags:
+        mine = [c for c in all_cases(study) if c.tag == t.name]
+        for c in mine:
+            new = f"{study.prefix}{nxt}"
+            nxt += 1
+            if new != c.name:
+                plan.setdefault(t.name, {})[c.name] = new
     return plan

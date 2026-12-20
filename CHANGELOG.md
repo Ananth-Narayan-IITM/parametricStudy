@@ -2,6 +2,17 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
+* Power-cut safe renumbering: write-ahead journal (`renumber.journal`, relative paths, copies of the tables),
+  rollback by the next command that changes the study, `-k` reports leftovers; refuses a stray final name first.
+* `--close-gaps --by-tag`: one block of numbers per tag.
+* `--append-from` rebuilt with the bash safety: `--tag` is the receiving tag, union of columns, duplicates per receiving
+  tag, merge of `model.csv`/`nodeSpeed.csv`/`contention.csv`/`speedup.csv`/`scaling.csv`/observations with conflicts
+  (`--prefer-model`), plan before questions, name validation, journal + backup + rollback + crash recovery.
+* Fixed: a resume after a master power cut started the taken-over cases a second time; a taken-over case lost with
+  its node now runs again once instead of ending FAILED.
+* New tests: `test_renumber_safety`, `test_append_safety` (power cut at every step, fuzz), `test_power_cut`
+  (master and slave node).
+
 * Placement like the bash engine: cores for a case = safe cores - busy cores (ours reserved in full, other people's probed).
 * Re-planning: every model correction (and every node state change) refreshes the estimates of waiting and running
   cases and re-resolves `auto`; the duration function uses the same model as the estimates (speed, feedback bias,
