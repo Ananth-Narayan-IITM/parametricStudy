@@ -67,21 +67,38 @@ BENCH_SECONDS = 120.0  # one copy alone takes about this long on a 3 GHz core (W
 BENCH_WORK = 1300  # millions of loop iterations that take BENCH_SECONDS
 
 
-def bench_levels(kmax: int) -> list[int]:
-    """@brief Numbers of simultaneous copies measured for a node with ``kmax`` free ranks.
+def rank_levels(cap: int) -> list[int]:
+    """@brief 1, the powers of two up to ``cap``, and ``cap`` itself (so the safe cores are filled).
 
-    A long benchmark cannot be repeated for every number of copies, so a node measures 1, 2, 3, 4 and then
-    steps that double (6, 8, 12, 16 ...) up to ``kmax``; the slowdown between two levels is interpolated.
-
-    @param kmax Largest number of copies the node can take.
-    @return Increasing list that starts with 1 and ends with ``kmax``.
+    @param cap Largest number wanted.
+    @return Increasing list, empty for ``cap < 1``.
     """
-    out = {1, 2, 3, 4, kmax}
-    k = 4
-    while k < kmax:
-        k = k + max(2, k // 2)
-        out.add(min(k, kmax))
-    return sorted(x for x in out if 1 <= x <= kmax)
+    if cap < 1:
+        return []
+    out = {1, cap}
+    k = 2
+    while k <= cap:
+        out.add(k)
+        k *= 2
+    return sorted(out)
+
+
+def calibration_grid(cap: int, ranks: int | None = None) -> list[tuple[int, int]]:
+    """@brief ``(ranks per run, simultaneous runs)`` combinations that fit in ``cap`` cores.
+
+    For the built-in benchmark every power of two of ranks is combined with every power of two of copies (and the
+    count that fills ``cap``), as long as ``ranks * copies <= cap``: 1x1, 1x2, 1x4 ... 2x1, 2x2 ... 8x2 ...  For a
+    case with fixed ranks only the copies vary.  The first entry is always the run alone.
+
+    @param cap Cores that may be filled (the safe cores minus other people's load).
+    @param ranks Fixed ranks of the benchmark case (``None`` = the built-in benchmark, any ranks).
+    @return The combinations, in the order they are measured (few cores first).
+    """
+    if cap < 1:
+        return []
+    rs = [ranks] if ranks else rank_levels(cap)
+    combos = [(r, k) for r in rs if r <= cap for k in rank_levels(cap // r)]
+    return sorted(set(combos), key=lambda c: (c[0] * c[1], c[0]))
 
 
 def make_bench_study(study: Study, seconds: float = BENCH_SECONDS) -> Study:
@@ -166,15 +183,13 @@ def cmd_calibrate(ctx: Ctx) -> int:
     if ctx.dry:
         secs = float(a.bench_seconds or BENCH_SECONDS) if builtin else 0.0
         for n in nodes:
-            k = max(
-                1,
-                min(n.safe_ranks, max(0, int(n.phys - n.busy)))
-                // max(1, cstudy.tag(benches[0][0]).processors),
-            )
-            lv = bench_levels(k) if builtin else list(range(1, k + 1))
-            msg = f"{n.name}: {len(lv)} level(s) of {' '.join(map(str, lv))} copies x{reps} (benchmark {BENCH_NAME if builtin else benches[0][1]})"
+            eng.assess(n, eng.clock())
+            fixed = None if builtin else max(1, cstudy.tag(benches[0][0]).processors)
+            gr = calibration_grid(n.free_now, fixed)
+            txt = " ".join(f"{p}x{k}" for p, k in gr) or "nothing (no free safe cores)"
+            msg = f"{n.name}: {n.state}, {n.free_now} free safe cores; runs (ranks x copies): {txt} (x{reps})"
             if builtin:
-                msg += f"; at least {len(lv) * reps * secs / 60:.0f} min"
+                msg += f"; at least {len(gr) * reps * secs / 60:.0f} min"
             ui.info(msg)
         if builtin:
             shutil.rmtree(cstudy.root, ignore_errors=True)
@@ -186,35 +201,43 @@ def cmd_calibrate(ctx: Ctx) -> int:
             if err:
                 raise UserError(f"node {n.name} cannot run the benchmark: {err}")
     walls: dict[str, dict[str, float]] = {}  # node -> bench -> alone wall
-    lad: dict[str, dict[int, list[float]]] = {}
-    others: dict[str, list[float]] = {}  # node -> busy cores of other people seen before each batch
+    rat: dict[str, dict[tuple[int, int], list[float]]] = {}  # node -> (ranks, copies) -> wall / alone wall
+    others: dict[str, list[float]] = {}  # node -> busy cores of other people seen before each run
+    skipped: list[str] = []
     base = study.root / "parametricSuite" / "calibration"
     shutil.rmtree(base, ignore_errors=True)
     errors: list[BaseException] = []
     lock = threading.Lock()
 
+    def capacity(n: NodeRT) -> int:
+        """@brief Cores the measurement may fill: the safe cores minus everything that is busy (the guard's rule)."""
+        eng._probe_one(n)
+        return eng.assess(n, eng.clock()).free
+
     def measure(n: NodeRT) -> None:
-        """@brief The whole ladder of one node (nodes are measured at the same time: they do not disturb each other)."""
+        """@brief The whole grid of one node (nodes are measured at the same time: they do not disturb each other)."""
         for tn, cn in benches:
             tag = cstudy.tag(tn)
             if builtin:
                 params = dict.fromkeys(tag.param_names, "1")
             else:
                 params = dict(zip(tag.param_names, dict(Store(study, tag).matrix())[cn]))
-            # never more copies than the node's safe ranks, and never more than its FREE cores:
-            # a shared machine must not be pushed over by a measurement
-            free_cores = max(0, int(n.phys - n.busy))
-            kmax = max(1, min(n.safe_ranks, free_cores) // max(1, tag.processors))
-            every = list(range(1, kmax + 1))
-            ladder = [1] if (yard is not None and n is yard) else (bench_levels(kmax) if builtin else every)
-            for k in ladder:
+            cap = capacity(n)  # a shared machine must not be pushed over by a measurement
+            if cap < max(1, 1 if builtin else tag.processors):
+                with lock:
+                    skipped.append(f"{n.name}: {n.state} ({n.state_reason or 'no free safe cores'})")
+                return
+            fixed = None if builtin else max(1, tag.processors)
+            grid = [(fixed or 1, 1)] if (yard is not None and n is yard) else calibration_grid(cap, fixed)
+            got: dict[tuple[int, int], float] = {}
+            for p, k in grid:
                 for rep in range(reps):
                     eng._probe_one(n)  # nothing of ours runs now: everything busy is somebody else's
                     with lock:
                         others.setdefault(n.name, []).append(n.busy)
                     batch: list[ActiveJob] = []
                     for i in range(k):
-                        j = Job(tn, f"__cal_{n.name}_{k}_{rep}_{i}", tag.processors, 0, params)
+                        j = Job(tn, f"__cal_{n.name}_{p}x{k}_{rep}_{i}", p, 0, params)
                         act = eng.launch(j, n, archive_to=base / n.name / j.case)
                         if act:
                             batch.append(act)
@@ -223,14 +246,16 @@ def cmd_calibrate(ctx: Ctx) -> int:
                     ws = _walls(eng, [b.case for b in batch])
                     if len(batch) < k or not all(w > 0 for w in ws):
                         raise UserError(
-                            f"calibration run failed on {n.name}",
+                            f"calibration run failed on {n.name} ({p} ranks x {k} copies)",
                             "see parametricSuite/calibration for the logs",
                         )
-                    with lock:
-                        if k == 1:
-                            walls.setdefault(n.name, {}).setdefault(cn, math.inf)
-                            walls[n.name][cn] = min(walls[n.name][cn], ws[0])
-                        lad.setdefault(n.name, {}).setdefault(k, []).extend(ws)
+                    got.setdefault((p, k), []).extend(ws)  # type: ignore[arg-type]
+            mean = {c: sum(v) / len(v) for c, v in got.items()}  # type: ignore[attr-defined]
+            alone = mean[(fixed or 1, 1)]
+            with lock:
+                walls.setdefault(n.name, {})[cn] = alone
+                for c, w in mean.items():
+                    rat.setdefault(n.name, {}).setdefault(c, []).append(w / alone)
 
     def guarded(n: NodeRT) -> None:
         try:
@@ -262,15 +287,31 @@ def cmd_calibrate(ctx: Ctx) -> int:
         speeds = {n: (ref / w, w) for n, w in gm.items() if n != yard.name}
     else:
         speeds = {n: (fastest / w, w) for n, w in gm.items()}
+    for msg in skipped:
+        ui.warn(f"not measured - {msg}")
+    if not walls:
+        raise UserError(
+            "no node could be measured", "other people's load leaves no free safe core; try later"
+        )
     cont: dict[str, list[tuple[int, float]]] = {}
-    procs = max(1, cstudy.tag(benches[0][0]).processors)
-    for n, d in lad.items():
+    spd: dict[str, list[tuple[int, float]]] = {}
+    for n, d in rat.items():
         if yard and n == yard.name:
             continue
-        w1 = sum(d[1]) / len(d[1])
-        # x axis: busy cores in total = other people's (seen before the first batch) + our copies * ranks
+        # x axis: busy cores in total = other people's (seen before the first run) + ranks x copies
         off = round(min(others.get(n, [0.0])))
-        cont[n] = [(k * procs + off, (sum(v) / len(v)) / w1) for k, v in sorted(d.items())]
+        by_x: dict[int, list[float]] = {}
+        for (p, k), vals in d.items():
+            by_x.setdefault(p * k + off, []).append(math.exp(sum(math.log(v) for v in vals) / len(vals)))
+        cont[n] = sorted(
+            (x, max(1.0, math.exp(sum(math.log(v) for v in vs) / len(vs)))) for x, vs in by_x.items()
+        )  # noise can make a loaded run look faster: the scheduler never believes in a speed-up from load
+        if builtin:  # one run of p ranks against one rank: the speedup the scheduler may count on
+            spd[n] = sorted(
+                (p, min(float(p), p / max(1e-9, math.exp(sum(math.log(v) for v in vals) / len(vals)))))
+                for (p, k), vals in d.items()
+                if k == 1
+            )
     for n, seen in others.items():
         if max(seen) >= 0.5:
             ui.warn(
@@ -283,6 +324,7 @@ def cmd_calibrate(ctx: Ctx) -> int:
         cont,
         BENCH_NAME if builtin else ",".join(f"{t}/{c}" for t, c in benches),
         default=bool(a.default),
+        speedup=spd if builtin else None,
     )
     rows = [
         [n, f"{s:.3f}", fmt_duration(w)] for n, (s, w) in sorted(speeds.items(), key=lambda kv: -kv[1][0])
@@ -295,6 +337,14 @@ def cmd_calibrate(ctx: Ctx) -> int:
             ["node", "busy cores", "slowdown"],
             crow,
             right=["busy cores", "slowdown"],
+        )
+    srow = [[n, p, f"{v:.2f}", f"{v / p:.0%}"] for n, pts in spd.items() for p, v in pts]
+    if srow:
+        ui.table(
+            "Speedup of one run with several ranks",
+            ["node", "ranks", "speedup", "efficiency"],
+            srow,
+            right=["ranks", "speedup", "efficiency"],
         )
     ui.ok(f"stored in {target}")
     ctx.log_history(
@@ -338,6 +388,7 @@ def cmd_show_timings(ctx: Ctx) -> int:
         trows.append(
             [
                 tag,
+                m.tag_ranks.get(tag, "-"),
                 c.n,
                 fmt_duration(c.median),
                 fmt_duration(c.lo),
@@ -348,10 +399,37 @@ def cmd_show_timings(ctx: Ctx) -> int:
         )
     ui.table(
         "Case cost per tag (reference node, alone)",
-        ["tag", "samples", "median", "min", "max", "spread", "method"],
+        ["tag", "ranks", "samples", "median", "min", "max", "spread", "method"],
         trows,
-        right=["samples", "spread"],
+        right=["ranks", "samples", "spread"],
     )
+    crows, srows = [], []
+    for n in sorted(nodes):
+        crows += [[n, x, f"{v:.2f}"] for x, v in m._contention_table(n)]
+        sp = m._table("speedup.csv", n, "ranks", "speedup")
+        srows += [[n, r, f"{v:.2f}", f"{v / r:.0%}"] for r, v in sp]
+    if crows:
+        ui.table(
+            "Slowdown against busy cores (calibration)",
+            ["node", "busy cores", "slowdown"],
+            crows,
+            right=["busy cores", "slowdown"],
+        )
+    if srows:
+        ui.table(
+            "Speedup of a run with several ranks (calibration)",
+            ["node", "ranks", "speedup", "efficiency"],
+            srows,
+            right=["ranks", "speedup", "efficiency"],
+        )
+    trs = [[t, r, f"{v:.2f}", f"{v / r:.0%}"] for t, pts in sorted(m.tag_scaling.items()) for r, v in pts]
+    if trs:
+        ui.table(
+            "Speedup measured for a tag (core screening)",
+            ["tag", "ranks", "speedup", "efficiency"],
+            trs,
+            right=["ranks", "speedup", "efficiency"],
+        )
     if m.is_drifting():
         ui.warn("the last predictions were all off by more than 50 %: the model is re-learning")
     erows = []
@@ -361,7 +439,7 @@ def cmd_show_timings(ctx: Ctx) -> int:
         for c, v in sorted(st.matrix(), key=lambda r: natural_key(r[0]))[:15]:
             if st.status(c)["state"] == "DONE":
                 continue
-            e = m.estimate(t.name, dict(zip(names, v)), None)
+            e = m.estimate(t.name, dict(zip(names, v)), None, ranks=t.processors)
             erows.append(
                 [c, t.name, fmt_duration(e.seconds) if e.confidence else "?", f"{e.confidence:.2f}", e.source]
             )

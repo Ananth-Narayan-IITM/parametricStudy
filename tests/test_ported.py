@@ -367,7 +367,7 @@ def test_calibration_leaves_no_trace_in_the_study(run, tmp_path):
 # ---------------------------------------------------- calibration without any case
 def test_calibrate_default_works_in_a_study_without_cases(run, tmp_path):
     """-C --default loads the nodes with the built-in benchmark: no case of the study has to exist."""
-    root = make_suite(tmp_path / "s", tags=("a",), m="1 2", t="1")
+    root = make_suite(tmp_path / "s", tags=("a",), m="1 2", t="1", nodes="local local 0 4 auto\n")
     assert not (root / "tags/a/parametricStudy").exists()
     rc, out = run(root, "-C", "--repeat", "1", "--default", "--bench-seconds", "1")
     assert rc == 0, out
@@ -381,13 +381,13 @@ def test_calibrate_default_works_in_a_study_without_cases(run, tmp_path):
 
 
 def test_calibrate_without_default_and_without_cases_uses_the_builtin_benchmark(run, tmp_path):
-    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1", nodes="local local 0 4 auto\n")
     rc, out = run(root, "-C", "--repeat", "1", "--bench-seconds", "1")
     assert rc == 0 and "builtin benchmark" in out, out
 
 
 def test_calibrate_default_ignores_the_study_cases_even_when_they_exist(run, tmp_path):
-    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1", nodes="local local 0 4 auto\n")
     assert run(root, "-y")[0] == 0
     rc, out = run(root, "-C", "--repeat", "1", "--default", "--bench-seconds", "1")
     assert rc == 0 and "builtin benchmark" in out, out
@@ -395,7 +395,7 @@ def test_calibrate_default_ignores_the_study_cases_even_when_they_exist(run, tmp
 
 
 def test_calibrate_dry_run_names_the_builtin_benchmark_and_leaves_nothing(run, tmp_path):
-    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1", nodes="local local 0 4 auto\n")
     rc, out = run(root, "-C", "--default", "-n")
     assert rc == 0 and "builtin benchmark" in out
     assert not (root / "parametricSuite" / "benchStudy").exists()
@@ -405,6 +405,7 @@ def test_calibrate_default_prepares_the_container_first(run, tmp_path, monkeypat
     from test_containers import Env
 
     e = Env(tmp_path, monkeypatch)
+    e.cores = 4
     root = e.study(m="1")
     rc, out = run(root, "-C", "--repeat", "1", "--default", "--bench-seconds", "1")
     assert rc == 0, out[-1500:]
@@ -435,7 +436,7 @@ def test_slowdown_depends_on_busy_cores_not_on_the_number_of_cases(tmp_path):
 
 
 def test_calibration_axis_is_busy_cores(run, tmp_path):
-    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1", nodes="local local 0 4 auto\n")
     rc, out = run(root, "-C", "--repeat", "1", "--default", "--bench-seconds", "1", "--node", "local")
     assert rc == 0 and "Slowdown against busy cores" in out, out
     d = Path(os.environ["PARAMETRIC_MODEL_DIR"])
@@ -477,14 +478,31 @@ def test_old_removed_options_explain(run, tmp_path):
     assert rc == 0 and "not needed" in out
 
 
-def test_bench_levels_are_few_and_cover_the_node():
-    from parametricStudy.commands_model import bench_levels
+def test_rank_levels_are_one_the_powers_of_two_and_the_cap():
+    from parametricStudy.commands_model import rank_levels
 
-    assert bench_levels(1) == [1]
-    assert bench_levels(3) == [1, 2, 3]
-    lv = bench_levels(18)
-    assert lv[0] == 1 and lv[-1] == 18 and lv == sorted(set(lv)) and len(lv) <= 9
-    assert bench_levels(32)[-1] == 32 and len(bench_levels(64)) <= 12
+    assert rank_levels(0) == [] and rank_levels(1) == [1] and rank_levels(2) == [1, 2]
+    assert rank_levels(3) == [1, 2, 3] and rank_levels(8) == [1, 2, 4, 8]
+    assert rank_levels(18) == [1, 2, 4, 8, 16, 18] and rank_levels(20) == [1, 2, 4, 8, 16, 20]
+
+
+def test_calibration_grid_fills_the_safe_cores_with_powers_of_two():
+    from parametricStudy.commands_model import calibration_grid
+
+    g = calibration_grid(18)
+    assert g[0] == (1, 1), "the first run is always one rank alone"
+    assert all(p * k <= 18 for p, k in g)
+    assert {(1, 1), (1, 2), (1, 4), (1, 8), (1, 16), (1, 18), (2, 1), (2, 9), (4, 4), (8, 2), (16, 1)} <= set(
+        g
+    )
+    assert (3, 1) not in g and (1, 3) not in g, "only powers of two (and the cap)"
+    assert len(g) == len(set(g)) and len(g) <= 20
+    # sorted by the cores they fill, so a stopped calibration has measured the cheap end first
+    assert [p * k for p, k in g] == sorted(p * k for p, k in g)
+    assert calibration_grid(1) == [(1, 1)] and calibration_grid(0) == []
+    # a case with fixed ranks only varies the copies
+    assert calibration_grid(18, ranks=4) == [(4, 1), (4, 2), (4, 4)]
+    assert calibration_grid(3, ranks=4) == []
 
 
 def test_builtin_benchmark_is_about_two_minutes_by_default_and_scales(tmp_path):

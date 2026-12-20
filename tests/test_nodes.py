@@ -171,13 +171,15 @@ def test_load_guard_holds_cases_back_while_a_node_is_busy(tmp_path):
     eng = Engine(s, UI(color=False), Model(tmp_path / "m"))
     n = eng.rt["local"]
     n.online, n.phys, n.safe_ranks, n.busy, n.last_probe = True, 12, 10, 10.0, 1.0
-    assert eng.node_view(n, 0.0).free_ranks() == 2  # only 2 cores are really free
+    assert eng.node_view(n, 0.0).free_ranks() == 0  # safe ranks 10 - 10 busy cores
     n.busy = 0.0
     assert eng.node_view(n, 0.0).free_ranks() == 10
     # a case started a moment ago has not shown up in the load yet, but its ranks are reserved at once
-    n.active = {"t/c": type("A", (), {"ranks": 4, "job_dir": "x", "launched": 0.0, "est": 0.0})()}
+    n.active = {
+        "t/c": type("A", (), {"ranks": 4, "job_dir": "x", "launched": 0.0, "est": 0.0, "est_now": 0.0})()
+    }
     v = eng.node_view(n, 0.0)
-    assert v.free_ranks() == 6  # 12 cores - 4 reserved leave 8; 10 safe ranks - 4 leave 6
+    assert v.free_ranks() == 6  # 10 safe ranks - 4 reserved
 
 
 def test_foreign_load_slows_the_estimate_for_the_next_case(tmp_path):

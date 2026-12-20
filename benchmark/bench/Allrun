@@ -1,8 +1,14 @@
 #!/bin/bash
-# CPU benchmark without any solver: a fixed amount of integer work.  WORK (calculationScript, millions of loop
-# iterations) is 1300 by default: about 2 to 2.5 minutes on one core of a 3 GHz machine.  The master scales WORK
-# for --bench-seconds.
+# CPU benchmark without any solver: every rank (NP of them) does the same fixed amount of integer work, so the
+# run time of one rank alone, and of NP ranks side by side, shows what the cores give when they are used together
+# (memory bandwidth, caches, clock speed).  WORK (calculationScript, millions of loop iterations per rank) is 1300
+# by default: about 2 to 2.5 minutes on one core of a 3 GHz machine.  The master scales WORK for --bench-seconds.
 cd "$(dirname "$0")" || exit 1
 work=$(awk '$1=="WORK"{gsub(";","",$2); print $2}' calculationScript)
-awk -v w="${work:-1300}" 'BEGIN{ s=0; n=w*1000000; for(i=1;i<=n;i++){ s+=i%7 } print "checksum", s }' > result.txt
+np=${NP:-1}
+for r in $(seq "$np"); do
+    awk -v w="${work:-1300}" -v r="$r" 'BEGIN{ s=0; n=w*1000000; for(i=1;i<=n;i++){ s+=i%7 } print "rank", r, "checksum", s }' > "result.$r" &
+done
+wait
+cat result.* > result.txt
 mkdir -p 1; cp result.txt 1/result

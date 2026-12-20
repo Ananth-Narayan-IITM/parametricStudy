@@ -444,7 +444,7 @@ def cmd_plan(ctx: Ctx) -> int:
             t = study.tag(c.tag)
             params = dict(zip(t.param_names, c.values))
             j = Job(c.tag, c.name, t.processors, order, params)
-            e = ctx.model.estimate(c.tag, params, None)
+            e = ctx.model.estimate(c.tag, params, None, ranks=j.ranks)
             j.base, j.known = e.seconds, e.confidence > 0 and e.seconds > 0
             jobs.append(j)
     else:
@@ -487,7 +487,7 @@ def print_plan(ctx: Ctx, plan: Plan, why: str, spans: dict[str, float], eng: Eng
     rows = []
     known = 0
     for i, a in enumerate(sorted(plan.assignments, key=lambda x: (x.start, x.job.order)), 1):
-        e = ctx.model.estimate(a.job.tag, a.job.params, None)
+        e = ctx.model.estimate(a.job.tag, a.job.params, None, ranks=a.job.ranks)
         ok = e.confidence > 0
         known += ok
         rows.append(

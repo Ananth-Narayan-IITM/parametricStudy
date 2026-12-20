@@ -107,7 +107,9 @@ class NodeView:
 
 
 #: ``duration(job, node name, copies)`` -> seconds on that node.
-Duration = Callable[[Job, str, int], float]
+Duration = Callable[
+    [Job, str, int], float
+]  # (job, node, our ranks on the node once the job runs there) -> seconds
 
 
 @dataclass
@@ -184,7 +186,7 @@ def choose(
         for n in pool:
             t0 = n.available_at(job.ranks, now)
             if t0 is not None:
-                finish[n.name] = t0 + dur(job, n.name, len(n.running) + 1)
+                finish[n.name] = t0 + dur(job, n.name, n.used() + job.ranks)
         best_any = min(finish.values()) if finish else None
         free_fin = {n.name: finish[n.name] for n in free if n.name in finish}
         if not free_fin or best_any is None:
@@ -241,7 +243,7 @@ def simulate(
             heapq.heapify(ends)
             continue
         job, node = pick
-        end = now + dur(job, node.name, len(node.running) + 1)
+        end = now + dur(job, node.name, node.used() + job.ranks)
         by_name[node.name].running.append((end, job.ranks))
         heapq.heappush(ends, end)
         out.append(Assignment(job, node.name, now, end))

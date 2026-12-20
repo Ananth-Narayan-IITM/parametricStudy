@@ -7,6 +7,7 @@ on purpose (they are small CSV files and part of the project's knowledge about t
 | File | Content | Written by |
 |---|---|---|
 | `nodeSpeed.csv` | speed of every node (1.0 = fastest), `host` ties a row to the master PC it was measured from (the node `local` is only valid on that PC) | `parametricStudy -C --default` and, refined after each run, `updateDefaultModel true` |
+| `speedup.csv` | speedup of one run with p ranks against one rank (the built-in benchmark runs p ranks side by side), used to convert the cost of a tag to other rank counts | `parametricStudy -C --default` |
 | `contention.csv` | slowdown of a node against the number of busy cores (column `copies` = busy cores: copies x ranks, plus other people's load seen while measuring) | `parametricStudy -C --default` |
 
 Rules

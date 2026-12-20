@@ -58,9 +58,13 @@ OBS_HEADER = [
     "engine",
     "params",
     "cores",
+    "busy",
 ]
 SPEED_HEADER = ["node", "speed", "host", "wall", "benchmark", "source", "updated", "samples"]
-CONTENTION_HEADER = ["node", "copies", "slowdown", "host"]
+CONTENTION_HEADER = ["node", "copies", "slowdown", "host"]  # copies = busy cores (see Model.contention)
+SPEEDUP_HEADER = ["node", "ranks", "speedup", "host"]
+SCALING_HEADER = ["tag", "ranks", "speedup", "wall"]
+DEFAULT_SCALING_EXPONENT = 0.85  # speedup ~ ranks**0.85 when nothing was measured (a guess, flagged as such)
 MODEL_HEADER = ["kind", "key", "value", "n", "err"]
 
 #: Repo folder of the default model (overridable for tests).
@@ -125,6 +129,7 @@ class Obs:
     engine: str = "py"
     params: dict[str, str] = field(default_factory=dict)
     cores: int = 0
+    busy: float = 0.0  # mean busy cores of the node while the case ran (ours and other people's)
 
     def row(self) -> dict[str, object]:
         """@brief CSV row."""
@@ -144,6 +149,7 @@ class Obs:
             "engine": self.engine,
             "params": ";".join(f"{k}={v}" for k, v in self.params.items()),
             "cores": self.cores or "",
+            "busy": f"{self.busy:.2f}" if self.busy else "",
         }
 
     @staticmethod
@@ -168,6 +174,7 @@ class Obs:
             engine=r.get("engine", ""),
             params=parse_params(r.get("params", "")),
             cores=int(_num(r.get("cores", "")) or 0),
+            busy=_num(r.get("busy", "")) or 0.0,
         )
 
 
@@ -275,6 +282,10 @@ class Model:
         self.costs: dict[str, TagCost] = {}
         self._tag_features: dict[str, list[str]] = {}
         self._recent_errors: list[float] = []
+        self.revision = 0  # grows with every refit: the scheduler re-plans when it changes
+        self.tag_ranks: dict[str, int] = {}  # ranks at which a tag's cost is stated (newest observation)
+        self.tag_scaling: dict[str, list[tuple[int, float]]] = {}
+        self._tables: dict[str, list[tuple[int, float]]] = {}
         self.load()
 
     # ---- files -----------------------------------------------------
@@ -289,6 +300,11 @@ class Model:
         A damaged observation row is skipped, never fatal.
         """
         self.obs = [o for o in (Obs.from_row(r) for r in read_csv(self.obs_file)) if o is not None]
+        self.tag_scaling = {}
+        for r in read_csv(self.dir / "scaling.csv"):
+            p, sp = _num(r.get("ranks", "")), _num(r.get("speedup", ""))
+            if r.get("tag") and p and sp:
+                self.tag_scaling.setdefault(r["tag"], []).append((int(p), sp))
         self._refit()
 
     def _calibrated(self) -> dict[str, float]:
@@ -302,23 +318,58 @@ class Model:
                     out[r["node"]] = v
         return out
 
-    def _contention_table(self, node: str) -> list[tuple[int, float]]:
-        """@brief ``(copies, slowdown)`` points of a node (study first, else default)."""
-        for path in (self.dir / "contention.csv", self.default_dir / "contention.csv"):
+    def _table(self, name: str, node: str, xcol: str, ycol: str) -> list[tuple[int, float]]:
+        """@brief ``(x, y)`` points of a calibration table for a node (study first, else default); cached until refit."""
+        key = f"{name}|{node}"
+        if key in self._tables:
+            return self._tables[key]
+        out: list[tuple[int, float]] = []
+        for path in (self.dir / name, self.default_dir / name):
             pts = []
             for r in read_csv(path):
                 host = (r.get("host") or "").lower()
-                c, s = _num(r.get("copies", "")), _num(r.get("slowdown", ""))
+                c, v = _num(r.get(xcol, "")), _num(r.get(ycol, ""))
                 if (
                     r.get("node") == node
                     and c
-                    and s
+                    and v
                     and (not host or host == self.host or path.parent == self.dir)
                 ):
-                    pts.append((int(c), max(1.0, s)))
+                    pts.append((int(c), max(1e-3, v)))
             if pts:
-                return sorted(pts)
-        return []
+                out = sorted(pts)
+                break
+        self._tables[key] = out
+        return out
+
+    def _contention_table(self, node: str) -> list[tuple[int, float]]:
+        """@brief ``(busy cores, slowdown)`` points of a node (study first, else default)."""
+        return [(c, max(1.0, v)) for c, v in self._table("contention.csv", node, "copies", "slowdown")]
+
+    def rank_speedup(self, ranks: int, node: str | None = None, tag: str | None = None) -> tuple[float, str]:
+        """@brief Speedup of a ``ranks``-rank run against a 1-rank run (1.0 for one rank).
+
+        Order of trust: the measured scaling of the tag (core screening), then the calibration of the node
+        (``-C``: ``speedup.csv``), then ``ranks ** 0.85`` as an assumption.
+
+        @param ranks Ranks of the run.
+        @param node Node name (``None`` = no node specific table).
+        @param tag Tag name (``None`` = no tag table).
+        @return ``(speedup, source)`` with source ``tag``, ``node`` or ``assumed``.
+        """
+        r = max(1, int(ranks))
+        pts = self.tag_scaling.get(tag or "")
+        src = "tag"
+        if not pts and node:
+            pts = self._table("speedup.csv", node, "ranks", "speedup")
+            src = "node"
+        if pts:
+            pts = sorted({(1, 1.0), *pts})
+            if r <= pts[-1][0]:
+                return max(1.0, _interp(pts, float(r))), src
+            last_r, last_s = pts[-1]
+            return last_s * (r / last_r) ** 0.7, src  # beyond what was measured: growing more slowly
+        return float(r) ** DEFAULT_SCALING_EXPONENT, "assumed"
 
     # ---- speeds ----------------------------------------------------
     def calibrated_speed(self, node: str) -> float | None:
@@ -352,26 +403,22 @@ class Model:
             return f"{base} + feedback" if base != "default 1.0" else "learned"
         return base
 
-    def slowdown(
-        self, node: str, copies: int = 1, busy: float = 0.0, cores: int = 0, ranks: int = 1
-    ) -> float:
-        """@brief Factor by which a case is slower than it was when it was alone on the node.
+    def contention(self, node: str, total: float, own: float, cores: int = 0) -> float:
+        """@brief Factor by which a case of ``own`` ranks is slower with ``total`` busy cores than when it ran alone.
 
-        The factor depends on how many cores are busy in total: ours (``copies`` cases of ``ranks`` ranks) and
-        other people's (``busy``).  ``contention.csv`` holds the measured slowdown against busy cores
-        (memory bandwidth, caches, turbo clocks); the factor is the ratio of the value at the busy cores of now to
-        the value at the cores of this case alone, because the learned cost of a case already contains the
-        contention of its own ranks.  Beyond the physical cores the factor grows with the over-subscription.
+        ``contention.csv`` holds the measured slowdown against busy cores (memory bandwidth, caches, turbo clocks).
+        The factor is the value at the busy cores of now divided by the value at the cores of this case alone,
+        because the learned cost of a case already contains the contention of its own ranks.  Beyond the physical
+        cores the factor grows with the over-subscription.
 
         @param node Node name.
-        @param copies Our cases that run there, including this one.
-        @param busy Busy cores caused by *others* (foreign load).
+        @param total Busy cores in total: ours (this case included) and other people's.
+        @param own Ranks of this case.
         @param cores Physical cores of the node (0 = unknown, no over-subscription term).
-        @param ranks Ranks of this case.
         @return Factor >= 1.
         """
-        total = max(1.0, busy + max(1, copies) * max(1, ranks))
-        own = float(max(1, ranks))
+        total = max(1.0, float(total))
+        own = max(1.0, float(own))
         f = 1.0
         pts = self._contention_table(node)
         if pts and total > own:
@@ -379,6 +426,32 @@ class Model:
         if cores > 0 and total > cores:
             f *= total / cores
         return f
+
+    def slowdown(
+        self,
+        node: str,
+        copies: int = 1,
+        busy: float = 0.0,
+        cores: int = 0,
+        ranks: int = 1,
+        our_ranks: int | None = None,
+    ) -> float:
+        """@brief :meth:`contention` for a case that starts next to ``copies`` cases of ``ranks`` ranks.
+
+        @param node Node name.
+        @param copies Our cases that run there, including this one.
+        @param busy Busy cores caused by *others* (foreign load).
+        @param cores Physical cores of the node (0 = unknown, no over-subscription term).
+        @param ranks Ranks of this case.
+        @param our_ranks Ranks of all our cases there including this one (overrides ``copies * ranks``).
+        @return Factor >= 1.
+        """
+        ours = our_ranks if our_ranks is not None else max(1, copies) * max(1, ranks)
+        return self.contention(node, busy + ours, float(max(1, ranks)), cores)
+
+    def node_factor(self, node: str) -> float:
+        """@brief Multiplier of the reference time on a node, alone: ``exp(feedback bias) / speed``."""
+        return math.exp(self.bias.get(node, 0.0)) / self.speed(node)
 
     # ---- estimation ------------------------------------------------
     def estimate(
@@ -389,17 +462,22 @@ class Model:
         copies: int = 1,
         busy: float = 0.0,
         cores: int = 0,
-        ranks: int = 1,
+        ranks: int | None = None,
+        our_ranks: int | None = None,
     ) -> Estimate:
         """@brief Predict the wall time of a case on a node.
 
+        ``cost(tag, params, ranks) * node_factor * contention``.  The cost is stated for the ranks of the newest
+        observation of the tag and converted to ``ranks`` with the rank speedup (:meth:`rank_speedup`).
+
         @param tag Tag name.
         @param params Parameter values of the case.
-        @param node Node name.
+        @param node Node name (``None``: the reference node, alone).
         @param copies Our cases on the node including this one.
         @param busy Foreign busy cores on the node.
         @param cores Physical cores of the node.
-        @param ranks Ranks of the case.
+        @param ranks Ranks of the case (default: the ranks the tag was learned with).
+        @param our_ranks Ranks of all our cases on the node including this one (overrides ``copies * ranks``).
         @return Estimate; ``confidence`` is 0 when nothing is known.
         """
         c = self.costs.get(tag)
@@ -407,21 +485,28 @@ class Model:
             return Estimate(0.0, 0.0, 0, "none")
         feats = self._features(tag, params)
         base = c.predict(feats)
+        r_ref = self.tag_ranks.get(tag, ranks or 1)
+        r = ranks or r_ref
+        scale_src = ""
+        if r != r_ref:  # the tag was learned with other ranks: convert with the speedup
+            s_ref, src1 = self.rank_speedup(r_ref, node, tag)
+            s_new, src2 = self.rank_speedup(r, node, tag)
+            base *= s_ref / s_new
+            scale_src = src2 if src1 == src2 else "assumed"
         if node is None:  # cost on the reference node, alone
             sec = base
         else:
-            sec = (
-                base
-                / self.speed(node)
-                * self.slowdown(node, copies, busy, cores, ranks)
-                * math.exp(self.bias.get(node, 0.0))
-            )
+            sec = base * self.node_factor(node) * self.slowdown(node, copies, busy, cores, r, our_ranks)
         conf = (c.n / (c.n + self.min_samples)) * math.exp(-min(c.sigma, 3.0))
         if c.n < self.min_samples:
             conf *= 0.5
         if self.is_drifting():
             conf *= 0.6
+        if scale_src == "assumed":
+            conf *= 0.6  # converted with a guess
         src = "regression" if c.beta is not None and feats is not None else "median"
+        if scale_src:
+            src += f", ranks {r_ref}->{r} ({scale_src})"
         return Estimate(sec, max(0.0, min(1.0, conf)), c.n, src)
 
     def _features(self, tag: str, params: dict[str, str]) -> list[float] | None:
@@ -525,6 +610,12 @@ class Model:
             write_csv(self.obs_file, OBS_HEADER, [o.row() for o in self.obs])
 
     # ---- fitting -----------------------------------------------------
+    def _obs_slowdown(self, o: Obs) -> float:
+        """@brief How much slower than alone a case ran: from the busy cores it saw, else from the load average."""
+        if o.busy > 0:
+            return self.contention(o.node, o.busy, float(max(1, o.ranks)), o.cores)
+        return max(1.0, o.load / o.cores) if o.cores and o.load else 1.0
+
     def _valid(self) -> list[Obs]:
         """@brief Observations that may teach the model."""
         return [o for o in self.obs if o.status == "DONE" and o.wall > 0 and math.isfinite(o.wall)]
@@ -555,6 +646,9 @@ class Model:
         were run on at least two nodes say anything about the *relative* speed
         of nodes; a node that is the only witness of its tags keeps ``m = 1``.
         """
+        self.revision += 1
+        self._tables = {}
+        self.tag_ranks = {}
         valid = self._valid()
         self.costs = {}
         self._tag_features = {}
@@ -577,14 +671,28 @@ class Model:
             self._tag_features[tag] = names
         multi_tags = {t for t, idx in by_tag.items() if len({valid[i].node for i in idx}) >= 2}
         multi_nodes = sorted({valid[i].node for t in multi_tags for i in by_tag[t]})
-        slow = np.array([max(1.0, o.load / o.cores) if o.cores and o.load else 1.0 for o in valid])
+        slow = np.array([self._obs_slowdown(o) for o in valid])
+        # a tag is stated for the ranks of its newest observation; older ones are converted
+        self.tag_ranks = {}
+        for i in sorted(range(len(valid)), key=lambda k: valid[k].epoch):
+            self.tag_ranks[valid[i].tag] = max(1, valid[i].ranks)
+        rank_scale = np.array(
+            [
+                self.rank_speedup(valid[i].ranks, valid[i].node, valid[i].tag)[0]
+                / self.rank_speedup(self.tag_ranks[valid[i].tag], valid[i].node, valid[i].tag)[0]
+                for i in range(len(valid))
+            ]
+        )
         m: dict[str, float] = {}
         for _ in range(3):
             costs: dict[str, TagCost] = {}
             logres: dict[int, float] = {}
             for tag, idx in by_tag.items():
                 c_obs = np.array(
-                    [valid[i].wall * self._speed_with(valid[i].node, cal, m) / slow[i] for i in idx]
+                    [
+                        valid[i].wall * self._speed_with(valid[i].node, cal, m) / slow[i] * rank_scale[i]
+                        for i in idx
+                    ]
                 )
                 logc = np.log(np.maximum(c_obs, 1e-6))
                 w = w_all[idx].copy()
@@ -684,11 +792,13 @@ class Model:
         contention: dict[str, list[tuple[int, float]]],
         benchmark: str,
         default: bool = False,
+        speedup: dict[str, list[tuple[int, float]]] | None = None,
     ) -> Path:
         """@brief Store a calibration result.
 
         @param speeds Node to ``(speed, wall seconds)`` (speed 1.0 = fastest).
-        @param contention Node to ``(copies, slowdown)`` points.
+        @param contention Node to ``(busy cores, slowdown)`` points.
+        @param speedup Node to ``(ranks, speedup)`` points (a run with that many ranks against one rank).
         @param benchmark Name of the benchmark case.
         @param default Write to the default model of this PC instead of the study.
         @return Folder written.
@@ -714,11 +824,36 @@ class Model:
                 {"node": n, "copies": c, "slowdown": f"{max(1.0, s):.3f}", "host": host_for(n)}
                 for c, s in pts
             ]
+        sup = [r for r in read_csv(target / "speedup.csv") if r["node"] not in (speedup or {})]
+        for n, pts in (speedup or {}).items():
+            sup += [{"node": n, "ranks": p, "speedup": f"{v:.3f}", "host": host_for(n)} for p, v in pts]
         with file_lock(target / ".lock"):
             write_csv(target / "nodeSpeed.csv", SPEED_HEADER, list(sp.values()))
             write_csv(target / "contention.csv", CONTENTION_HEADER, ct)
+            if speedup is not None:
+                write_csv(target / "speedup.csv", SPEEDUP_HEADER, sup)
         self._refit()
         return target
+
+    def store_tag_scaling(self, tag: str, points: list[tuple[int, float]], walls: dict[int, float]) -> None:
+        """@brief Keep the measured scaling of a tag (core screening): ``(ranks, speedup)`` against one rank.
+
+        The scheduler then converts the cost of a tag to other rank counts with these numbers instead of the
+        node calibration (a solver scales differently from the benchmark).
+
+        @param tag Tag name.
+        @param points ``(ranks, speedup)`` points, speedup 1.0 at one rank.
+        @param walls Seconds measured for each rank count.
+        """
+        rows = [r for r in read_csv(self.dir / "scaling.csv") if r.get("tag") != tag]
+        rows += [
+            {"tag": tag, "ranks": p, "speedup": f"{v:.3f}", "wall": f"{walls.get(p, 0.0):.1f}"}
+            for p, v in points
+        ]
+        with file_lock(self.dir / ".lock"):
+            write_csv(self.dir / "scaling.csv", SCALING_HEADER, rows)
+        self.tag_scaling[tag] = sorted(points)
+        self._refit()
 
     def sync_default(self, min_obs: int = 3) -> list[str]:
         """@brief Fold what was learned into the default model of this PC.
@@ -771,7 +906,11 @@ class Model:
         """
         target = self.default_dir if default else self.dir
         nd = set(nodes) if nodes else None
-        for name, header in (("nodeSpeed.csv", SPEED_HEADER), ("contention.csv", CONTENTION_HEADER)):
+        for name, header in (
+            ("nodeSpeed.csv", SPEED_HEADER),
+            ("contention.csv", CONTENTION_HEADER),
+            ("speedup.csv", SPEEDUP_HEADER),
+        ):
             rows = [r for r in read_csv(target / name) if nd is not None and r["node"] not in nd]
             if (target / name).exists():
                 write_csv(target / name, header, rows)

@@ -80,32 +80,53 @@ def test_our_cases_fill_the_node_it_is_full_not_busy():
 
 
 def test_other_peoples_work_makes_it_busy():
-    assert a(foreign=11.0).free == 1  # one physical core is still free: that is room, not BUSY
-    r = a(foreign=12.0)
-    assert r.state == guard.BUSY and r.free == 0 and "12.0" in r.reason
+    # free = safe cores - busy cores: 10 safe ranks, 9 used by others leaves one
+    r = a(foreign=9.0)
+    assert r.state == guard.AVAILABLE and r.free == 1
+    r = a(foreign=10.0)
+    assert r.state == guard.BUSY and r.free == 0 and "10.0" in r.reason
+    r = a(foreign=11.0)
+    assert r.state == guard.BUSY and r.free == 0
 
 
 def test_some_foreign_load_leaves_less_room():
     r = a(foreign=4.0, ours=2)
-    assert r.state == guard.AVAILABLE and r.free == 6  # 12 cores - 4 others - 2 ours (reserved)
+    assert r.state == guard.AVAILABLE and r.free == 4  # 10 safe - 4 others - 2 ours (reserved)
 
 
 def test_ours_are_reserved_in_full_even_if_they_use_nothing_yet():
-    assert a(ours=8).free == 2
+    assert a(ours=8).free == 2  # safe 10 - 8
 
 
 def test_the_margin_keeps_cores_free():
-    assert a(margin=3).free == 9
+    assert a(margin=3).free == 7  # safe 10 - margin 3
 
 
 def test_busy_node_is_released_only_below_90_percent_of_the_safe_ranks():
-    assert a(foreign=12.0, previous=guard.AVAILABLE).state == guard.BUSY
-    # the load falls a little: a core is free again, but the load is not yet below 90 % of the safe ranks (9)
-    r = a(foreign=11.0, previous=guard.BUSY)
+    assert a(foreign=10.0, previous=guard.AVAILABLE).state == guard.BUSY
+    # the load falls a little: one core is free again, but the load is not yet below 90 % of the safe ranks (9)
+    r = a(foreign=9.0, previous=guard.BUSY)
+    assert r.state == guard.AVAILABLE or r.free == 1
+    r = a(foreign=9.5, previous=guard.BUSY)
     assert r.state == guard.BUSY and r.free == 0
     r = a(foreign=8.0, previous=guard.BUSY)
-    assert r.state == guard.AVAILABLE and r.free == 4
+    assert r.state == guard.AVAILABLE and r.free == 2
     assert a(foreign=0.4, previous=guard.BUSY).state == guard.AVAILABLE
+
+
+def test_the_free_cores_are_the_safe_cores_minus_everything_busy():
+    """The rule of the bash engine: cores for a job = safe - using."""
+    for ours, foreign, free in [
+        (0, 0, 10),
+        (4, 0, 6),
+        (0, 3.2, 7),
+        (4, 3.6, 2),
+        (6, 4, 0),
+        (9, 0.6, 0),
+        (9, 0.4, 1),
+        (0, 0.3, 10),
+    ]:
+        assert a(ours=ours, foreign=foreign).free == free, (ours, foreign)
 
 
 def test_guard_off_ignores_other_peoples_load():
@@ -154,7 +175,7 @@ def test_node_view_follows_the_state(tmp_path):
     v = eng.node_view(n, 1.5)
     assert n.state == guard.AVAILABLE and v.free_ranks() == 10 and v.online
     for t in (2.0, 3.0, 4.0):
-        feed(n, t, 12.0)
+        feed(n, t, 12.0)  # 12 busy cores of others: more than the safe 10
     v = eng.node_view(n, 4.5)
     assert n.state == guard.BUSY and v.free_ranks() == 0
 

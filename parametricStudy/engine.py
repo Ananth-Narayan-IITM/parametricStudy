@@ -68,6 +68,16 @@ class ActiveJob:
     silent_since: float | None = None
     lost_seen: int = 0
     archive_to: Path | None = None  # calibration runs are archived elsewhere
+    est_now: float = (
+        0.0  # the estimate after the latest model correction (``est`` stays what was said at launch)
+    )
+    busy_sum: float = 0.0  # busy cores of the node seen by the probes while this case ran
+    busy_n: int = 0
+
+    @property
+    def busy_mean(self) -> float:
+        """@brief Mean busy cores of the node (ours and other people's) while the case ran."""
+        return self.busy_sum / self.busy_n if self.busy_n else 0.0
 
     @property
     def key(self) -> str:
@@ -244,6 +254,7 @@ class Engine:
         self._allow_new = True  # may the scheduler pick a node whose container is not prepared yet?
         self._pending_ref: list[Job] = []
         self._load_logged: dict[str, float] = {}
+        self._plan_sig: tuple[object, ...] = ()
         self._collect_lock = threading.RLock()  # calibration measures several nodes at once
         self._reserved: dict[str, str] = {}  # case -> node that is preparing its container for it
         self._lock = threading.Lock()
@@ -307,6 +318,9 @@ class Engine:
             n.busy = reading
             n.last_good = now
             n.window.add(now, reading, n.our_ranks())
+            for aj in n.active.values():  # what the case ran next to: the model divides this out again
+                aj.busy_sum += reading
+                aj.busy_n += 1
         n.memfree_kb = int(facts.get("memfreekb", "0") or 0)
         n.diskfree_kb = int(facts.get("diskfreekb", "0") or 0)
         cores = n.phys if n.spec.cores == "auto" else int(n.spec.cores)
@@ -460,9 +474,10 @@ class Engine:
 
     def _pred_end(self, a: ActiveJob, now: float) -> float:
         """@brief Predicted end of a running case (never in the past)."""
-        end = a.launched + (a.est or 60.0)
+        est = a.est_now or a.est or 60.0
+        end = a.launched + est
         if end <= now:
-            end = now + max(30.0, 0.2 * (a.est or 60.0))
+            end = now + max(30.0, 0.2 * est)
         return end
 
     # ------------------------------------------------------------------
@@ -487,23 +502,32 @@ class Engine:
                     continue
                 params = dict(zip(tag.param_names, vals))
                 j = Job(tag.name, c, tag.processors, order, params)
-                e = self.model.estimate(tag.name, params, None)
+                e = self.model.estimate(tag.name, params, None, ranks=j.ranks)
                 j.base, j.known = e.seconds, e.confidence > 0 and e.seconds > 0
                 jobs.append(j)
                 order += 1
         return jobs
 
     def duration_fn(self, jobs: list[Job]) -> Callable[[Job, str, int], float]:
-        """@brief Build the duration function for the scheduler (model + current load)."""
+        """@brief Build the duration function for the scheduler: the same model the estimates use.
+
+        ``reference time (at the ranks of the case) * node factor (speed and feedback bias) * contention``, where
+        the contention follows the busy cores the case would see: other people's (as probed now) and our own ranks
+        on the node including this case.
+
+        @param jobs Jobs whose known estimates give the stand-in for the unknown ones.
+        @return ``dur(job, node, our_ranks_there_after_start)`` in seconds.
+        """
         known = [j.base for j in jobs if j.known]
         fallback = (sum(known) / len(known)) if known else 1.0
 
-        def dur(job: Job, node: str, copies: int) -> float:
+        def dur(job: Job, node: str, ours_after: int) -> float:
             n = self.rt.get(node)
             base = job.base if job.known else fallback
-            sp = self.model.speed(node)
-            sl = self.model.slowdown(node, copies, n.foreign() if n else 0.0, n.phys if n else 0, job.ranks)
-            return max(1e-6, base / sp * sl)
+            foreign = n.foreign() if n else 0.0
+            cores = (n.cores or n.phys) if n else 0
+            sl = self.model.contention(node, foreign + max(ours_after, job.ranks), job.ranks, cores)
+            return max(1e-6, base * self.model.node_factor(node) * sl)
 
         return dur
 
@@ -515,7 +539,7 @@ class Engine:
         """@brief Mean confidence of the estimates of a queue."""
         vals = []
         for j in jobs:
-            e = self.model.estimate(j.tag, j.params, None)
+            e = self.model.estimate(j.tag, j.params, None, ranks=j.ranks)
             vals.append(e.confidence)
         return sum(vals) / len(vals) if vals else 0.0
 
@@ -695,8 +719,15 @@ class Engine:
         if err:
             self._fail_launch(store, job, f"cannot start on {node.name}: {err}", archive_to)
             return None
+        ours_after = node.our_ranks() + job.ranks
         est = self.model.estimate(
-            job.tag, job.params, node.name, len(node.active) + 1, node.foreign(), node.phys, job.ranks
+            job.tag,
+            job.params,
+            node.name,
+            busy=node.foreign(),
+            cores=node.cores or node.phys,
+            ranks=job.ranks,
+            our_ranks=ours_after,
         ).seconds
         a = ActiveJob(
             job.tag,
@@ -709,6 +740,9 @@ class Engine:
             est,
             "RUNNING",
             archive_to=archive_to,
+            est_now=est,
+            busy_sum=node.foreign() + ours_after,
+            busy_n=1,
         )
         node.active[a.key] = a
         node.last_launch = now
@@ -880,6 +914,7 @@ class Engine:
             policy = "fifo"  # a chain has one order, and one case at a time
             self.ui.info("continueFromPrevious: one case at a time, each starts from the previous result")
         resolved, spans, why = self._resolve_policy(pending, policy)
+        self._plan_sig = self._signature()
         self.summary.policy = resolved
         if spans:
             self.summary.predicted = spans.get(resolved, 0.0)
@@ -899,7 +934,6 @@ class Engine:
                 self._stop_everything()
                 break
             self._refresh(now)
-            done_before = self.summary.done
             self._collect(now)
             if chain and pending and (self.summary.failed or self.summary.terminated):
                 self._skip(pending, "chain stopped: an earlier case did not finish", "SKIPPED")
@@ -910,8 +944,11 @@ class Engine:
                 pending.clear()
                 continue
             self._apply_controls()
-            if self.summary.done != done_before and policy.lower() == "auto":
-                resolved, spans, why = self._resolve_policy(pending, policy)
+            if not chain:
+                new = self._replan(pending, policy, resolved)
+                if new is not None:
+                    resolved, spans, why = new
+                    self.summary.policy = resolved
             # smoke test: the cheapest cases first, on different nodes
             if not smoke_done and not smoke_started:
                 smoke_started = True
@@ -976,12 +1013,63 @@ class Engine:
         queued = sum(1 for j in self._pending_ref if f"{j.tag}/{j.case}" != key)
         return f"[running {running}, queued {queued}]"
 
+    def refresh_estimates(self, pending: list[Job]) -> None:
+        """@brief Bring the estimates of the waiting and of the running cases up to date with the model.
+
+        Called whenever the model has changed (a case finished, a calibration was stored ...), so that the next
+        launch decision, the predicted end of the running cases and the plan all use what was just learned.
+
+        @param pending Waiting jobs.
+        """
+        for j in pending:
+            e = self.model.estimate(j.tag, j.params, None, ranks=j.ranks)
+            j.base, j.known = e.seconds, e.confidence > 0 and e.seconds > 0
+        for n in self.rt.values():
+            for a in n.active.values():
+                e = self.model.estimate(
+                    a.tag,
+                    a.params,
+                    n.name,
+                    busy=n.foreign(),
+                    cores=n.cores or n.phys,
+                    ranks=a.ranks,
+                    our_ranks=n.our_ranks(),
+                )
+                if e.seconds > 0:
+                    a.est_now = e.seconds
+
+    def _signature(self) -> tuple[object, ...]:
+        """@brief What a plan depends on: the model revision and the state of every node."""
+        return (self.model.revision, tuple((n.name, n.state) for n in self.rt.values()))
+
+    def _replan(
+        self, pending: list[Job], policy: str, current: str
+    ) -> tuple[str, dict[str, float], str] | None:
+        """@brief Re-plan when the model or a node state changed since the last decision.
+
+        @param pending Waiting jobs.
+        @param policy Policy from the settings (``auto`` is resolved again, anything else only gets new estimates).
+        @param current Policy in use.
+        @return The new ``(policy, spans, why)`` for ``auto`` when it changed, else ``None``.
+        """
+        sig = self._signature()
+        if sig == self._plan_sig:
+            return None
+        self._plan_sig = sig
+        if not pending:
+            return None
+        if policy.lower() != "auto":
+            self.refresh_estimates(pending)
+            return None
+        res = self._resolve_policy(pending, policy)
+        if res[0] != current:
+            self.ui.info(f"scheduler: {current} -> {res[0]} - {res[2]}")
+        return res
+
     def _resolve_policy(self, pending: list[Job], policy: str) -> tuple[str, dict[str, float], str]:
         """@brief Turn ``auto`` into a concrete policy using the current model."""
         now = self.clock()
-        for j in pending:  # refresh estimates with what has been learned
-            e = self.model.estimate(j.tag, j.params, None)
-            j.base, j.known = e.seconds, e.confidence > 0 and e.seconds > 0
+        self.refresh_estimates(pending)
         views = [self.node_view(n, now) for n in self.rt.values() if n.online]
         for v in views:
             v.free_now = None  # planning ignores momentary load
@@ -1241,6 +1329,7 @@ class Engine:
                 "py",
                 dict(a.params),
                 n.phys,
+                a.busy_mean,
             )
             if a.archive_to is None:
                 self.model.observe(ob)

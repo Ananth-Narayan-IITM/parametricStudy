@@ -2,6 +2,15 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
+* Placement like the bash engine: cores for a case = safe cores - busy cores (ours reserved in full, other people's probed).
+* Re-planning: every model correction (and every node state change) refreshes the estimates of waiting and running
+  cases and re-resolves `auto`; the duration function uses the same model as the estimates (speed, feedback bias,
+  contention at the busy cores the case will see, foreign load included).
+* Rank-aware model: the cost of a tag is stated for the ranks it was learned with and converted with the speedup
+  (tag scaling from core screening, else node calibration, else `ranks^0.85` flagged as an assumption).
+* `-C` measures rank combinations (ranks x copies; 1, powers of two, and the count that fills the safe cores, within
+  safe - foreign cores); stores `contention.csv` and the new `speedup.csv`; `--show-timings` lists both.
+
 * New: Python master (`parametricStudy/`), thin bash workers (`parametricStudy/node/`); the bash engine moved to `legacy/`.
 * New schedulers: `area`, `bestFit`; `auto` now simulates every scheduler on the learned model and picks the
   shortest predicted lead time; `-P` shows the predicted lead time of each.

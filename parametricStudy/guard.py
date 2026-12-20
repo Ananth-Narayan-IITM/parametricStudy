@@ -3,7 +3,7 @@
 
 One place decides, from the same numbers, whether a node may take a new case:
 
-* ``AVAILABLE``  there is room for at least one more rank (inside the safe ranks *and* on free physical cores);
+* ``AVAILABLE``  there is room for at least one more rank: ``safe cores - busy cores (ours and other people's)``;
 * ``FULL``       our own cases fill the safe ranks, nobody else is the cause;
 * ``BUSY``       other people's work leaves no room (the node is *not ours alone* right now);
 * ``STALE``      the load data is too old to be trusted;
@@ -138,7 +138,13 @@ def assess(
     if now - last_good > stale_after:
         return Assessment(STALE, 0, 0, f"last valid reading {now - last_good:.0f} s ago")
     room = max(0, safe_ranks - ours)
-    free = max(0, math.floor(cores - margin - foreign - ours)) if guard_on else room
+    # cores a new case may use: the safe cores minus everything that is busy (ours, reserved in full, and other
+    # people's, in whole cores: 0.3 of a core is noise), as the bash engine did; never more than the physical cores allow
+    free = (
+        max(0, math.floor(min(safe_ranks, cores) - margin - math.floor(foreign + 0.5) - ours))
+        if guard_on
+        else room
+    )
     room_now = min(room, free)
     if preparing:
         return Assessment(PREPARING, 0, room, "container is being prepared")
