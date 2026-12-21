@@ -224,7 +224,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument(
         "--on-duplicate",
         choices=["keep", "skip"],
-        help="with --append-from: a case with the same tag and values exists",
+        help="a case with the same parameter values already exists (with --append-from: same tag and values; "
+        "in a run: any tag): keep = run it again under a new number, skip = leave it out; "
+        "without it you are asked per case, and -y skips repeats of the same tag and keeps those of other tags",
     )
     g.add_argument(
         "--prefer-model",
@@ -440,8 +442,10 @@ def validate(a: argparse.Namespace) -> None:
         raise UserError("--kill-running is used only with --stop-node")
     if a.model and not a.clean:
         raise UserError("--model is used only with -x")
-    if (a.on_duplicate or a.prefer_model) and not a.append_from:
-        raise UserError("--on-duplicate/--prefer-model are used only with --append-from")
+    if a.prefer_model and not a.append_from:
+        raise UserError("--prefer-model is used only with --append-from")
+    if a.on_duplicate and cmds and not a.append_from:
+        raise UserError("--on-duplicate is used only with --append-from or a run (-a, -b, -d)")
     if a.bench_seconds is not None and (a.calibrate is None or a.bench_seconds <= 0):
         raise UserError("--bench-seconds is used with -C and must be positive")
     if a.repeat is not None and a.calibrate is None:

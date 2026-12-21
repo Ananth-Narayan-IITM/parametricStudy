@@ -77,7 +77,7 @@ def test_version_and_completion(run):
         (["--repeat", "2"], "only with -C"),
         (["--default", "-m"], "--default is used with"),
         (["--node", "a", "-m"], "--node is used with"),
-        (["--on-duplicate", "skip"], "only with --append-from"),
+        (["--on-duplicate", "skip", "-m"], "--on-duplicate is used only"),
         (["--kill-running"], "only with --stop-node"),
         (["--schedule", "zigzag", "-m"], "unknown scheduler"),
         (["-X"], "-X needs case names"),

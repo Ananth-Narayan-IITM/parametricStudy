@@ -275,7 +275,7 @@ def test_clean_keeps_model_unless_asked(run, suite):
 
 def test_cross_tag_duplicates_need_confirmation(run, suite):
     rc, out = run(suite)
-    assert rc == 2 and "repeat parameter values" in out
+    assert rc == 2 and "need a decision and there is no terminal" in out
     assert not (suite / "tags" / "alpha" / "paramDatabase").exists(), "nothing may start before the abort"
 
 

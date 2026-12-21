@@ -3,11 +3,12 @@
 
 from __future__ import annotations
 
+import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import history
+from . import foamdict, history
 from .config import ConfigError, TagSpec
 from .context import Ctx, UserError
 from .engine import Engine
@@ -76,66 +77,208 @@ def free_numbers(ctx: Ctx, count: int, taken: set[int] | None = None) -> list[in
     return out
 
 
-def cross_tag_duplicates(ctx: Ctx, new: list[NewCase], existing_tags: set[str]) -> list[tuple[str, str]]:
-    """@brief Find cases whose parameter values already exist under another tag.
+def value_key(names: list[str], values: list[str]) -> tuple[tuple[str, str], ...]:
+    """@brief ``name=value`` pairs sorted by name, numbers normalised (``10`` equals ``10.0``)."""
+
+    def norm(v: str) -> str:
+        try:
+            return repr(float(v))
+        except ValueError:
+            return v.strip()
+
+    return tuple(sorted((n, norm(v)) for n, v in zip(names, values)))
+
+
+@dataclass
+class Repeat:
+    """@brief A case about to be created whose parameter values already exist in other cases."""
+
+    case: NewCase
+    tag: TagSpec
+    matches: list[tuple[str, str]]  # (tag, case) of the existing cases with the same values
+    info: dict[tuple[str, str], tuple[list[str], str]] = field(
+        default_factory=dict
+    )  # (values, state) of each
+
+    @property
+    def same_tag(self) -> bool:
+        """@brief ``True`` when one of the existing cases belongs to the same tag."""
+        return any(t == self.tag.name for t, _ in self.matches)
+
+
+def find_repeats(ctx: Ctx, new: list[NewCase], replaced: set[str]) -> list[Repeat]:
+    """@brief Find the new cases that repeat the parameter values of an existing case (any tag).
 
     @param ctx Command context.
     @param new Cases about to be created.
-    @param existing_tags Tags whose current cases are *not* being replaced (they count as existing).
-    @return Pairs ``(new case label, existing case label)``.
+    @param replaced Tags whose current cases are being backed up or deleted (they do not count as existing).
+    @return One entry per repeating new case.
     """
     study = ctx.study
-    seen: dict[tuple[str, ...], str] = {}
+    index: dict[tuple[tuple[str, str], ...], list[tuple[str, str]]] = {}
+    info: dict[tuple[str, str], tuple[list[str], str]] = {}
     for t in study.tags:
-        if t.name in existing_tags:
-            for name, vals in Store(study, t).matrix():
-                seen.setdefault(tuple(vals), f"{t.name}/{name}")
-    out: list[tuple[str, str]] = []
+        if t.name in replaced:
+            continue
+        st = Store(study, t)
+        for name, vals in st.matrix():
+            index.setdefault(value_key(t.param_names, vals), []).append((t.name, name))
+            info[(t.name, name)] = (vals, st.status(name).get("state", "?"))
+    out = []
     for c in new:
-        key = tuple(c.values)
-        label = f"{c.tag}/{c.name}"
-        if key in seen and not seen[key].startswith(f"{c.tag}/"):
-            out.append((label, seen[key]))
-        seen.setdefault(key, label)
+        t = study.tag(c.tag)
+        key = value_key(t.param_names, c.values)
+        hit = [m for m in index.get(key, []) if m[0] != c.tag or m not in {(x.tag, x.name) for x in new}]
+        if hit:
+            out.append(Repeat(c, t, list(hit), {m: info[m] for m in hit if m in info}))
+        # a later case of another tag with the same values repeats this one (both are new in this run)
+        index.setdefault(key, []).append((c.tag, c.name))
+        info[(c.tag, c.name)] = (c.values, "new in this run")
     return out
 
 
-def compute_new_cases(ctx: Ctx, mode: str, tags: list[TagSpec]) -> list[NewCase]:
+def _meta(ctx: Ctx, tag: TagSpec, case: str | None) -> list[str]:
+    """@brief Run tag, comment and note of an existing case (its own paramDict copy), or of the tag."""
+    if case is not None:
+        d = tag.study_dir / case / "system" / "paramDict"
+        if d.is_file():
+            e = foamdict.load(d)
+            get = lambda k: str(e.get(k, "")).strip('"')  # noqa: E731
+            return [
+                f"Run tag: {get('runTag')}",
+                f"Comment: {get('runComment')}",
+                f"Note:    {get('authorNote')}",
+            ]
+    return [f"Run tag: {tag.run_tag}", f"Comment: {tag.comment}", f"Note:    {tag.note}"]
+
+
+def resolve_repeats(ctx: Ctx, repeats: list[Repeat]) -> set[str] | None:
+    """@brief Decide, case by case, what happens to the repeated parameter values.
+
+    ``--on-duplicate keep|skip`` decides for all.  With ``--yes`` (and in a dry run) a repeat of the same tag is
+    skipped and a repeat of another tag is run.  On a terminal every repeat is shown (the new case against the
+    existing ones, with run tag, comment and note) and you choose.  Without a terminal and without one of those
+    options nothing starts.
+
+    @param ctx Command context.
+    @param repeats Result of :func:`find_repeats`.
+    @return The ``tag/case`` labels (new names) to leave out, or ``None`` when the user aborted.
+    @throws UserError when a decision is needed and there is no terminal.
+    """
+    ui, study = ctx.ui, ctx.study
+    skip: set[str] = set()
+    rule = ctx.args.on_duplicate or ("auto" if (ctx.yes or ctx.dry) else "")
+
+    def label(r: Repeat) -> str:
+        return f"{r.case.tag}/{r.case.name}"
+
+    def params(r: Repeat) -> str:
+        return " ".join(f"{n}={v}" for n, v in zip(r.tag.param_names, r.case.values))
+
+    def state(r: Repeat, t: str, c: str) -> str:
+        return r.info.get((t, c), ([], "?"))[1]
+
+    ui.title("Repeated parameter values")
+    ui.info(f"{len(repeats)} new case(s) have exactly the parameter values of an existing case")
+    if rule:
+        for r in repeats:
+            old = ", ".join(f"{t}/{c} ({state(r, t, c)})" for t, c in r.matches[:3])
+            more = f" and {len(r.matches) - 3} more" if len(r.matches) > 3 else ""
+            ui.line(f"    {r.case.tag}  {params(r)}   =  {old}{more}", "dim")
+        for r in repeats:
+            if rule == "skip" or (rule == "auto" and r.same_tag):
+                skip.add(label(r))
+        mode = {"keep": "run again", "skip": "skip", "auto": "same tag: skip, other tag: run again"}[rule]
+        ui.info(f"decided by {'--on-duplicate' if ctx.args.on_duplicate else '--yes'}: {mode}")
+        return skip
+    if not sys.stdin.isatty():
+        for r in repeats:
+            old = ", ".join(f"{t}/{c} ({state(r, t, c)})" for t, c in r.matches[:3])
+            ui.line(f"    {r.case.tag}  {params(r)}   =  {old}", "dim")
+        raise UserError(
+            "aborted: repeated parameter values need a decision and there is no terminal; nothing was started",
+            "add --on-duplicate keep (run again) or --on-duplicate skip, or -y; or change the values / delete the old case (-D)",
+        )
+    choice = ""
+    for i, r in enumerate(repeats, 1):
+        if not choice:
+            ui.line()
+            ui.line(f"  Repeat {i} of {len(repeats)}", "header")
+            ui.line(f"    NEW      tag {r.case.tag}   {params(r)}", "key")
+            for line in _meta(ctx, r.tag, None):
+                ui.line(f"             {line}", "dim")
+            for t, c in r.matches[:3]:
+                tg = study.tag(t)
+                vals, st_text = r.info.get((t, c), ([], "?"))
+                took = Store(study, tg).status(c).get("elapsed") if st_text != "new in this run" else ""
+                ui.line(
+                    f"    BEFORE   {t}/{c}   {' '.join(f'{n}={v}' for n, v in zip(tg.param_names, vals))}   "
+                    f"({st_text}" + (f", {took} s" if took else "") + ")",
+                    "value",
+                )
+                for line in _meta(ctx, tg, None if st_text == "new in this run" else c):
+                    ui.line(f"             {line}", "dim")
+            if len(r.matches) > 3:
+                ui.line(f"    ... and {len(r.matches) - 3} more existing case(s) with the same values", "dim")
+            ans = ui.choose(
+                "  [r] run it again (next free number)   [s] skip it   [a] abort   (R / S = the same for all remaining):",
+                "rsaRS",
+                keep_case=True,
+            )
+            if ans in (None, "a"):
+                ui.info("aborted; nothing was started")
+                return None
+            if ans in ("R", "S"):
+                choice = ans
+            ans = ans.lower() if choice == "" else choice.lower()
+        else:
+            ans = choice.lower()
+        if ans == "s":
+            skip.add(label(r))
+    return skip
+
+
+def compute_new_cases(
+    ctx: Ctx, mode: str, tags: list[TagSpec], include_existing: bool = False, skip: set[str] | None = None
+) -> list[NewCase]:
     """@brief The cases a run mode would create (nothing is written).
 
     @param ctx Command context.
     @param mode ``fresh`` (backup/delete) or ``append``.
     @param tags Selected tags.
+    @param include_existing Append: also list combinations the tag already has (to find the repeats).
+    @param skip ``tag/name`` labels (as numbered with ``include_existing``) that are left out; the rest is renumbered.
     @return New cases with their names.
     """
     study = ctx.study
-    out: list[NewCase] = []
+    skip = skip or set()
     if mode == "append":
-        start = next_number(study)
-        n = start
+        cands = []
         for t in tags:
             have = {tuple(v) for _, v in Store(study, t).matrix()}
-            for combo in t.combos:
-                if tuple(combo) in have:
-                    continue
-                out.append(NewCase(t.name, f"{study.prefix}{n}", combo))
-                n += 1
-        return out
+            cands.extend((t, c) for c in t.combos if include_existing or tuple(c) not in have)
+        start = next_number(study)
+        labelled = [(t, c, f"{t.name}/{study.prefix}{start + i}") for i, (t, c) in enumerate(cands)]
+        kept = [(t, c) for t, c, lab in labelled if lab not in skip]
+        return [NewCase(t.name, f"{study.prefix}{start + i}", c) for i, (t, c) in enumerate(kept)]
     # fresh: the selected tags get the lowest free numbers; nothing of theirs counts as taken
     keep = {c.number for c in all_cases(study) if c.tag not in {t.name for t in tags}}
-    total = sum(len(t.combos) for t in tags)
-    nums: list[int] = []
+    cands = [(t, c) for t in tags for c in t.combos]
+    nums = []
     k = 1
-    while len(nums) < total:
+    while len(nums) < len(cands):
         if k not in keep:
             nums.append(k)
         k += 1
-    i = 0
-    for t in tags:
-        for combo in t.combos:
-            out.append(NewCase(t.name, f"{study.prefix}{nums[i]}", combo))
-            i += 1
-    return out
+    labelled = [(t, c, f"{t.name}/{study.prefix}{nums[i]}") for i, (t, c) in enumerate(cands)]
+    kept = [(t, c) for t, c, lab in labelled if lab not in skip]
+    nums2 = []
+    k = 1
+    while len(nums2) < len(kept):
+        if k not in keep:
+            nums2.append(k)
+        k += 1
+    return [NewCase(t.name, f"{study.prefix}{nums2[i]}", c) for i, (t, c) in enumerate(kept)]
 
 
 def pending_selection(ctx: Ctx, tags: list[TagSpec], only_failed: bool = False) -> dict[str, list[str]]:
@@ -236,29 +379,40 @@ def cmd_run(ctx: Ctx) -> int:
         gaps = warn_gaps(ctx, "before appending")
         if gaps and study.settings.strict_numbering:
             raise UserError("strictNumbering is on and the numbers have gaps", "parametricStudy --close-gaps")
-        if not new:
-            ui.info("nothing to append: every parameter combination already has a case")
-            return 0
-    if not new:
-        raise UserError("the selected tags define no cases", "check parameters / sets in the tag paramDict")
     for t in tags:
         if t.duplicates:
             ui.warn(f"tag {t.name}: {len(t.duplicates)} duplicate combination(s) inside the tag were dropped")
-    # same values under another tag: ask (no terminal, no --yes: refuse before anything starts)
-    others = (
-        {t.name for t in study.tags} - {t.name for t in tags}
-        if mode != "append"
-        else {t.name for t in study.tags}
-    )
-    dups = cross_tag_duplicates(ctx, new, others)
-    if dups:
-        ui.warn(f"{len(dups)} case(s) repeat parameter values of another tag:")
-        for a, b in dups[:10]:
-            ui.line(f"    {a}  =  {b}", "dim")
-        if not ctx.yes and not ui.confirm("run these repeated cases anyway?", False):
-            raise UserError(
-                "aborted: repeated parameter values", "use --yes to run them, or change the parameters"
+    # parameter values that already have a case (any tag): show both, decide per case (legacy behaviour)
+    kind = "append" if mode == "append" else "fresh"
+    if mode == "append":
+        new = compute_new_cases(ctx, kind, tags, include_existing=True)
+    replaced = {t.name for t in tags} if mode != "append" else set()
+    repeats = find_repeats(ctx, new, replaced)
+    skipped: set[str] = set()
+    if repeats:
+        decided = resolve_repeats(ctx, repeats)
+        if decided is None:
+            return 1
+        skipped = decided
+        new = compute_new_cases(ctx, kind, tags, include_existing=True, skip=skipped)
+        ran = [f"{r.case.tag}/{r.case.name}" for r in repeats if f"{r.case.tag}/{r.case.name}" not in skipped]
+        ctx.log_history(
+            [
+                "repeated parameter values decided",
+                f"run again: {len(ran)}; skipped: {len(skipped)}",
+            ]
+        )
+    if not new:
+        if mode == "append":
+            ui.info(
+                "nothing to append: every parameter combination already has a case"
+                + (" (the repeats were skipped)" if repeats else "")
             )
+            return 0
+        if repeats:
+            ui.info("every new case repeated existing parameter values and was skipped; nothing to run")
+            return 0
+        raise UserError("the selected tags define no cases", "check parameters / sets in the tag paramDict")
     if ctx.dry:
         ui.title("Dry run")
         ui.info(f"mode: {mode}; {len(new)} case(s) would be created")

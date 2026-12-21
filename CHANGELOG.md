@@ -2,6 +2,10 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
+* Repeated parameter values (from the legacy script): `-a` (and every run mode, for other tags) shows the NEW case
+  against the existing ones (parameters, state, run tag, comment, note) and asks per case: run again / skip / abort,
+  `R` / `S` for all remaining; `--on-duplicate keep|skip` and `-y` decide without asking; no terminal aborts before
+  anything starts (`tests/test_repeats.py`).
 * `testCase/openfoam` rebuilt: a backward-facing step (simpleFoam, kOmegaSST) with `tag1` meshed by gmsh (`Nx`, `Ny`
   are `geoParameters` of `Mesh/step.geo`) and `tag2` by blockMesh; `run.sh [quick]` goes through the options;
   `tests/test_openfoam_case.py` (the solver tests are skipped without OpenFOAM on the PATH).

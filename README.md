@@ -116,6 +116,28 @@ and does **nothing** to the running cases.  The next cases are planned around it
 off a node without free cores, and the estimates include the slowdown of an over-subscribed node.  The closing
 summary names each episode.  `--stop-node` takes a node away explicitly.
 
+## Repeated parameter values (`-a` and the other run modes)
+
+When a run would create a case whose parameter values already belong to an existing case (the same tag with `-a`, any
+other tag in every mode), you see both side by side and decide per case:
+
+```
+  Repeat 2 of 8
+    NEW      tag coarse   M=1 T=2
+             Run tag: demo   Comment: ...   Note: ...
+    BEFORE   coarse/ex2   M=1 T=2   (DONE, 1 s)
+             Run tag: demo   Comment: ...   Note: ...
+  [r] run it again (next free number)   [s] skip it   [a] abort   (R / S = the same for all remaining):
+```
+
+* `R` / `S` answer for every remaining repeat; `a` (or Enter) aborts and nothing starts.
+* `BEFORE` shows what the earlier case ran with (its own copy of the `paramDict`), `NEW` what the `paramDict` says now:
+  change the comment or run tag between batches and the difference is visible.
+* `--on-duplicate keep|skip` decides for all without asking.  `-y` skips repeats of the same tag and runs repeats of
+  another tag (the old behaviour of both).  `-n` only lists them.
+* Without a terminal and without `--on-duplicate` or `-y` nothing starts; the repeats are listed.
+* The decision is written to `parametricHistory.txt`.
+
 ## Case numbers and gaps
 
 Cases are numbered `prefix1, prefix2, ...` over all tags.  Deleting cases (`-t`, `-D`) leaves gaps.

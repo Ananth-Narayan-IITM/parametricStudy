@@ -40,8 +40,10 @@ step "Excel report"; ps --excel "$WORK/report.xlsx"
 
 step "rerun a case"; ps -R step3 -y
 step "delete a case: its number becomes a gap"; ps -D step5 -y; ps -l -v | tail -6
-step "append: only the missing parameter combination gets a new case number"; ps -T tag1 -a -y | tail -4
-ps -T tag2 -a -y | tail -2
+step "append: the repeated values are listed and skipped (-y), only the missing combination gets a number"
+ps -T tag1 -a -y | sed -n '/Repeated parameter values/,/^Running/p' | head -14
+step "append again, now with --on-duplicate keep: tag2 runs its 4 combinations a second time"
+ps -T tag2 -a --on-duplicate keep -y | sed -n '/Repeated parameter values/,/^Running/p' | head -10
 step "toggle a case by hand"; ps --toggle F --case step2 -W "looks wrong"; ps -l -v | grep step2; ps --toggle P --case step2
 step "history"; ps -H 4
 step "close the gap (every case renumbered, results and tables follow)"; ps --close-gaps -y; ps -l -v | tail -5

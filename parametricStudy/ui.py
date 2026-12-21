@@ -315,21 +315,23 @@ class UI:
             return False
         return default if not reply else reply in ("y", "yes")
 
-    def choose(self, question: str, letters: str) -> str | None:
+    def choose(self, question: str, letters: str, keep_case: bool = False) -> str | None:
         """@brief Ask for one letter (``k``/``s`` ...); Enter or end of input cancels.
 
         Without a terminal there is nobody to ask: the answer is ``None`` and the caller must say what to do
         (an option such as ``--on-duplicate``).
 
         @param question Text of the question, with the letters shown.
-        @param letters Allowed answers (lower case).
+        @param letters Allowed answers (lower case, unless ``keep_case``).
+        @param keep_case ``True``: ``R`` and ``r`` are different answers (letters are compared as typed).
         @return The chosen letter, or ``None`` when cancelled or when there is no terminal.
         """
         if not sys.stdin.isatty():
             return None
         while True:
             try:
-                reply = input(f"{question} ").strip().lower()
+                reply = input(f"{question} ").strip()
+                reply = reply if keep_case else reply.lower()
             except EOFError:
                 return None
             if not reply:
