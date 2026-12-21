@@ -300,7 +300,9 @@ class ContainerManager:
         @return Number of containers removed.
         """
         r = n.tp.run(
-            f'ids=$(docker ps -a -q --filter label={LABEL}); [ -n "$ids" ] && docker rm -f $ids | wc -l || echo 0',
+            # labelled containers, and the ones of the old versions that were only named paramstudy-...
+            f"ids=$( {{ docker ps -a -q --filter label={LABEL}; docker ps -a -q --filter name=paramstudy-; }} | sort -u ); "
+            '[ -n "$ids" ] && docker rm -f $ids | wc -l || echo 0',
             timeout=120,
         )
         try:

@@ -7,6 +7,7 @@ import os
 import shutil
 import signal
 import stat
+import subprocess
 from pathlib import Path
 
 from conftest import BIN
@@ -222,3 +223,55 @@ def test_a_full_master_disk_stops_before_the_pull_with_the_node_copy_intact(tmp_
 
 def test_unused_imports_stay_used():  # keeps ruff quiet about helpers imported for their side effects
     assert shutil and snapshot and leftovers
+
+
+# clean-nodes -----------------------------------------------------------
+
+
+def leftover(tmp_path, suite, case, owner, pid=""):
+    d = tmp_path / "work_nodeA" / "jobs" / suite / "alpha" / case
+    d.mkdir(parents=True)
+    (d / "job.env").write_text(f"PS_OWNER={owner}\n")
+    (d / "data").write_text("x" * 2048)
+    if pid:
+        (d / "job.pid").write_text(pid)
+    return d
+
+
+def test_clean_nodes_removes_this_studys_leftovers_and_nothing_else(tmp_path):
+    root = study(tmp_path, t="1")
+    mine = leftover(tmp_path, "old1", "c7", root)
+    other = leftover(tmp_path, "old2", "c8", "/somebody/elses/study")
+    proc = subprocess.Popen(["sleep", "60"])
+    sleeper = str(proc.pid)
+    live = leftover(tmp_path, "old3", "c9", root, pid=sleeper)
+    r = cli(root, "--clean-nodes", "-n")
+    assert r.returncode == 0 and mine.is_dir(), "-n only lists"
+    assert "1 job folder(s)" in r.stdout, r.stdout
+    r = cli(root, "--clean-nodes", "-y")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not mine.exists(), "the leftover of this study is gone"
+    assert other.is_dir(), "another study's folder is never touched"
+    assert live.is_dir() and "is running" in r.stdout, "a running job is never touched"
+    proc.kill()
+    proc.wait()
+    assert "Interrupted" not in r.stdout
+    # without a terminal and without -y the answer is no
+    again = leftover(tmp_path, "old4", "c6", root)
+    r = cli(root, "--clean-nodes")
+    assert again.is_dir()
+
+
+def test_clean_nodes_keeps_results_that_are_not_fetched_yet(tmp_path):
+    root = study(tmp_path, t="1")
+    p = run_async(root, "-y", env={"FAKE_SLEEP": "1", "PARAMETRIC_TEST_CRASH_POINT": "launched"})
+    p.communicate(timeout=120)
+    assert wait_for(lambda: list(Path(work(tmp_path)).glob("jobs/*/*/*/job.rc")), timeout=30)
+    assert wait_for(lambda: alive(work(tmp_path)) == 0, timeout=30)
+    r = cli(root, "--clean-nodes", "-y")
+    assert "not fetched yet" in r.stdout, r.stdout
+    assert list(Path(work(tmp_path)).glob("jobs/*/*/*/job.state")), "the unfetched result is still there"
+    q = run_async(root, "-r", "-y", env={"FAKE_SLEEP": "0"})
+    out, _ = q.communicate(timeout=120)
+    assert q.returncode == 0, out
+    assert states(root) == {"c1": "DONE"}

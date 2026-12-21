@@ -55,7 +55,7 @@ better name exists the old one stays as an alias.
 | Run control | `-r --resume`, `-R --rerun C...`, `-X --terminate C...`, `-W --reason`, `-n --dry-run`, `-y --yes` |
 | Inspect | `-l --status` (`-v`), `-m --metadata`, `-c --case`, `-H --history [N]`, `-k --check`, `-P --plan`, `--excel [FILE]` |
 | Tags and numbers | `-t --delete-tags` (`--unlist`, `--purge`), `-D --delete-cases`, `--renumber-tags T...` (`-S N`), **`--close-gaps`**, `-M --merge-tags`, `--append-from DIR` (`--on-duplicate`, `--prefer-model`) |
-| Nodes | `--stop-node N...` (`--kill-running`), `--start-node N...`, `--clean-containers` |
+| Nodes | `--stop-node N...` (`--kill-running`), `--start-node N...`, `--clean-nodes`, `--clean-containers` |
 | Scheduling and model | `--schedule MODE`, `-C --calibrate [C...]` (`--node`, `--repeat`, `--default`), `--show-timings` (`--model-show`), `--forget-timings` (`--model-forget`) |
 | Look | `--theme NAME|FILE`, `--no-color` |
 | Setup | `-e --export`, `--completion`, `-V`, `-h` |
@@ -302,7 +302,10 @@ not with tags, `geoParameters` or `coreScreening`; a failure stops the chain, th
 * Every case is started with `docker exec` in its job folder below the mount (`tempRoot` of the node must lie
   inside `containerSource`), the results are copied back, the job folder is deleted.
 * The container stays after the run (`containerKeep true`, the default) so the next study does not compile;
-  `containerKeep false` removes it at the end, `parametricStudy --clean-containers` removes the kept ones.
+  `containerKeep false` removes it at the end, `parametricStudy --clean-containers` removes the kept ones (also the `paramstudy-…` containers of old versions).
+* `parametricStudy --clean-nodes` cleans every node of this study's leftovers: job folders whose worker is gone and
+  whose results are not waiting for a pull, and the kept containers.  Running jobs, results not yet fetched (`-r`
+  fetches them), and folders of other studies or users are never touched.  `-n` lists, `-y` skips the captcha.
 * `containerAllmake`: `auto` (default, also `true`), `always`, `never` (also `false`).  `-k` tells for every node
   whether the first case will compile.  A failed compile (or timeout, `containerAllmakeTimeout`) blocks only that
   node, the cases go to the others, and the reason is in the log of the failed cases.

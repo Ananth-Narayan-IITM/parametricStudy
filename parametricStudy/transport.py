@@ -189,6 +189,26 @@ class Transport:
                 out.append((d, o))
         return out
 
+    def job_overview(self, temp_root: str) -> list[tuple[str, str, bool, int]]:
+        """@brief Every job folder of the node: ``(folder, owner study, worker alive, size kB)``.
+
+        @param temp_root Temp folder of the node.
+        @return One tuple per folder under ``<temp_root>/jobs/*/*/*``; the owner is empty without a ``job.env``.
+        """
+        script = (
+            f'for d in {shlex.quote(temp_root)}/jobs/*/*/*; do [ -d "$d" ] || continue; '
+            'o=$( [ -f "$d/job.env" ] && . "$d/job.env" >/dev/null 2>&1; printf "%s" "$PS_OWNER" ); '
+            'a=0; p=$(cat "$d/job.pid" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null && a=1; '
+            'k=$(du -sk "$d" 2>/dev/null | cut -f1); printf "%s\\t%s\\t%s\\t%s\\n" "$d" "$o" "$a" "${k:-0}"; done; exit 0'
+        )
+        r = self.run(script, timeout=120)
+        out = []
+        for line in r.out.splitlines() if r.ok else []:
+            parts = line.split("\t")
+            if len(parts) == 4:
+                out.append((parts[0], parts[1], parts[2] == "1", int(parts[3]) if parts[3].isdigit() else 0))
+        return out
+
     def size_kb(self, job_dir: str) -> int:
         """@brief Size of a job folder on the node in kB (0 when unknown)."""
         r = self.run(f"du -sk {shlex.quote(job_dir)} 2>/dev/null | cut -f1")

@@ -74,6 +74,7 @@ COMMAND_DESTS = [
     "stop_node",
     "start_node",
     "clean_containers",
+    "clean_nodes",
     "core_screening",
     "plan",
     "calibrate",
@@ -254,6 +255,12 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--reset-sequence", action="store_true", help=argparse.SUPPRESS)  # old, only a notice
     g.add_argument(
         "-f", "--force", "-N", "--renumber", "--renumber-cases", action="store_true", help=argparse.SUPPRESS
+    )
+    g.add_argument(
+        "--clean-nodes",
+        action="store_true",
+        help="remove what this study left on EVERY node: finished or orphaned job folders and (container runtime) "
+        "the kept containers; running jobs and results not yet fetched are never touched (-n only lists)",
     )
     g.add_argument(
         "--clean-containers",
@@ -568,6 +575,7 @@ def select_command(ctx: Ctx):
         (bool(a.stop_node), adm.cmd_stop_node, False),
         (bool(a.start_node), adm.cmd_start_node, False),
         (a.clean_containers, adm.cmd_clean_containers, False),
+        (a.clean_nodes, adm.cmd_clean_nodes, False),
         (a.core_screening, mod.cmd_core_screening, True),
         (
             bool(getattr(a, "terminate_cases", None)),

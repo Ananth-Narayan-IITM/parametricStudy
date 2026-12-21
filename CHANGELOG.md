@@ -2,6 +2,8 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
+* `--clean-nodes`: removes this study's leftover job folders and kept containers (also the old `paramstudy-…` ones)
+  from every node; never touches running jobs, unfetched results or other studies; `-n` lists, `-y` skips the captcha.
 * Robustness (`tests/test_robustness.py`): journal copies carry a SHA-256 and a torn journal line is ignored, so a
   truncated backup is never restored; a half-written last line of `observations.csv` is cut off (kept in `.corrupt`);
   a damaged `jobs.json` falls back to `jobs.json.bak` and then to a scan of the nodes (`PS_OWNER` in `job.env`);

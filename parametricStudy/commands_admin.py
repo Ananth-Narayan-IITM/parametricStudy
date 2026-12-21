@@ -466,6 +466,68 @@ def cmd_start_node(ctx: Ctx) -> int:
     return 0
 
 
+def cmd_clean_nodes(ctx: Ctx) -> int:
+    """@brief ``--clean-nodes``: delete this study's leftovers from every node.
+
+    Removed: job folders of this study whose worker is not running and whose results are not waiting in
+    ``jobs.json`` (those are fetched by ``-r``), and the kept containers.  Never touched: running jobs, jobs of
+    other studies or users, folders without an owner (only listed).  ``-n`` lists and removes nothing.
+    """
+    study, ui = ctx.study, ctx.ui
+    eng = Engine(study, ui, ctx.model)
+    eng.connect()
+    owner = str(study.root)
+    registered = {str(d.get("job_dir")) for d in eng._read_registry().values()}
+    plan: list[tuple[object, list[str], int, list[str]]] = []
+    total_kb = 0
+    for n in eng.rt.values():
+        if not n.online:
+            ui.warn(f"{n.name}: not reachable, nothing removed there")
+            continue
+        mine, kb, other = [], 0, []
+        busy = False
+        for d, o, alive, size in n.tp.job_overview(n.spec.temp_root):
+            if alive and o == owner:
+                busy = True
+                ui.info(f"{n.name}: {d} is running: kept")
+            elif d in registered:
+                ui.info(f"{n.name}: {d} holds results not fetched yet (parametricStudy -r): kept")
+            elif o == owner:
+                mine.append(d)
+                kb += size
+            else:
+                other.append(d)
+        for d in other:
+            ui.info(f"{n.name}: {d} belongs to another study or has no owner: left alone")
+        plan.append(
+            (n, mine, kb, ["containers"] if not busy and study.settings.runtime == "container" else [])
+        )
+        total_kb += kb
+    for n, mine, kb, cont in plan:
+        ui.info(f"{n.name}: {len(mine)} job folder(s), {kb / 1024:.1f} MB" + (", containers" if cont else ""))
+    if ctx.dry:
+        ui.info("dry run: nothing removed")
+        return 0
+    if not any(m or c for _, m, _, c in plan):
+        ui.ok("nothing to remove")
+        return 0
+    if not ui.confirm_destructive(
+        f"delete these leftovers ({total_kb / 1024:.1f} MB) from the nodes?", ctx.yes
+    ):
+        ui.warn("nothing removed")
+        return 1
+    removed = containers = 0
+    for n, mine, _kb, cont in plan:
+        for d in mine:
+            n.tp.remove_job(d)
+            removed += 1
+        if cont and eng.containers is not None:
+            containers += eng.containers.remove_all(n)
+    ctx.log_history([f"clean nodes: {removed} job folder(s), {containers} container(s)"])
+    ui.ok(f"removed {removed} job folder(s) and {containers} container(s) from the nodes")
+    return 0
+
+
 def cmd_clean_containers(ctx: Ctx) -> int:
     """@brief ``--clean-containers``: remove the kept per-node containers (``-n`` only lists the nodes)."""
     study, ui = ctx.study, ctx.ui
