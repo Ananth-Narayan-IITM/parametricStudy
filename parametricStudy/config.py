@@ -392,7 +392,7 @@ def parse_nodes(path: Path, study_root: Path) -> list[NodeSpec]:
         if cores != "auto" and not (cores.isdigit() and int(cores) >= 1):
             raise ConfigError(f"{path}:{no}: cores must be 'auto' or a positive integer, not '{cores}'")
         temp = f[4] if len(f) > 4 else "auto"
-        if temp == "auto":
+        if temp in ("auto", "none", "-"):  # 'none' as a placeholder must never become a folder named "none"
             if transport == "ssh":
                 raise ConfigError(
                     f"{path}:{no}: ssh node '{name}' needs an explicit tempRoot (a folder on that node)"

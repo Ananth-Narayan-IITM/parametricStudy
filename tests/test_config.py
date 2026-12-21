@@ -162,3 +162,12 @@ def test_atomic_write_keeps_files_readable_for_others(tmp_path):
     f.chmod(0o640)
     atomic_write(f, "b")
     assert f.stat().st_mode & 0o777 == 0o640 and f.read_text() == "b"
+
+
+def test_a_local_node_with_none_as_temp_root_uses_the_study_work_folder(tmp_path):
+    f = tmp_path / "nodes.conf"
+    f.write_text("local local 0 auto none\nother local 1 auto -\n")
+    for n in parse_nodes(f, tmp_path):
+        assert n.temp_root == str(tmp_path / "parametricSuite" / "work"), (
+            "no folder named 'none' is ever made"
+        )

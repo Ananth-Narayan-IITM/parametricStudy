@@ -2,6 +2,13 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
+* `testCase/openfoam` rebuilt: a backward-facing step (simpleFoam, kOmegaSST) with `tag1` meshed by gmsh (`Nx`, `Ny`
+  are `geoParameters` of `Mesh/step.geo`) and `tag2` by blockMesh; `run.sh [quick]` goes through the options;
+  `tests/test_openfoam_case.py` (the solver tests are skipped without OpenFOAM on the PATH).
+* Fixes found with it: a case stopped with `-X` ended as DONE when the OpenFOAM `abort` function object had deleted
+  `ABORT` (`job.aborted` now records the request); the status table no longer gets the `FoamFile` header entries of
+  `calculationScript` (`version`, `format`, `class`, `object`) as columns; a local node with `tempRoot none` no longer
+  creates a folder named `none` (also fixed in `testCase/benchmark`).
 * `--clean-nodes`: removes this study's leftover job folders and kept containers (also the old `paramstudy-…` ones)
   from every node; never touches running jobs, unfetched results or other studies; `-n` lists, `-y` skips the captcha.
 * Robustness (`tests/test_robustness.py`): journal copies carry a SHA-256 and a torn journal line is ignored, so a

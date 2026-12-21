@@ -1,0 +1,30 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Version:  v2406
+    \\  /    A nd           | Website:  www.openfoam.com
+     \\/     M anipulation  |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      paramDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// Tag 2: parametric study of the same step, meshed by blockMesh (no meshFile, no geoParameters).
+//   -> studyType parametricStudy
+solver      simpleFoam;
+processors  1;
+
+parameters  (u nu);
+u  (10 20);
+nu (1e-5 2e-5);
+
+runComment  "Velocity and viscosity of the backward-facing step (blockMesh)";
+runTag      "blockMesh parametric";
+authorNote  "u and nu are values of calculationScript";
+
+// ************************************************************************* //

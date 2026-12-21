@@ -1,0 +1,36 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Version:  v2406
+    \\  /    A nd           | Website:  www.openfoam.com
+     \\/     M anipulation  |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      paramDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// Tag 1: grid independence of the step flow, meshed by gmsh.
+//   Nx and Ny are variables of Mesh/step.geo (geoParameters), u is a value of calculationScript.
+//   -> studyType gridIndependence+parametricStudy (it follows from geoParameters)
+solver      simpleFoam;
+processors  2;
+
+meshFile    "Mesh/step.geo";    // the geometry; every case gets its own copy with its own Nx and Ny
+meshOut     "Mesh/step.msh";    // written by gmsh in every case
+
+parameters      (Nx Ny u);
+geoParameters   (Nx Ny);        // the parameters that are variables of the .geo file
+Nx (40 80);
+Ny (20 40);
+u  (10 20);
+
+runComment  "Grid independence of the backward-facing step (gmsh)";
+runTag      "gmsh grid";
+authorNote  "Nx, Ny are changed in Mesh/step.geo; u in calculationScript";
+
+// ************************************************************************* //

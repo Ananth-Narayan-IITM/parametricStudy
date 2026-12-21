@@ -20,7 +20,7 @@ M=$(grep -E '^M[[:space:]]' calculationScript | awk '{print $2}' | tr -d ';')
 [ -n "$FAKE_RUNLOG" ] && echo "M=$M T=$(grep -E '^T[[:space:]]' calculationScript | awk '{print $2}' | tr -d ';')" >> "$FAKE_RUNLOG"
 n=$(( ${FAKE_SLEEP:-0} * 5 ))
 while [ "$n" -gt 0 ] && [ ! -f ABORT ]; do sleep 0.2; n=$((n - 1)); done
-[ -f ABORT ] && exit 0
+[ -f ABORT ] && { rm -f ABORT; exit 0; }  # like the OpenFOAM abort function object: the file is removed
 if [ "$M" = 99 ]; then echo "fake solver failure" >&2; exit 1; fi
 mkdir -p 1; echo "M=$M" > 1/result
 exit 0

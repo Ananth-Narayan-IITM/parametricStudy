@@ -21,4 +21,4 @@ environment (`make venv`).
 | `13_store_all_time` | reconstruct and archive every written time |
 | `benchmark` | solver-free benchmark for `-C` calibration |
 
-`make examples` runs them all.  The real OpenFOAM and DAFoam cases are in `testCase/openfoam` and `testCase/container`.
+`make examples` runs them all.  The real OpenFOAM case (backward-facing step, gmsh and blockMesh tags, `run.sh`) is in `testCase/openfoam`, the DAFoam case in `testCase/container`.

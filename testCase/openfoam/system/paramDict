@@ -1,9 +1,9 @@
 /*--------------------------------*- C++ -*----------------------------------*\
-| =========                 |                                                 |
-| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
-|  \\    /   O peration     | Version:  v2406                                 |
-|   \\  /    A nd           | Website:  www.openfoam.com                      |
-|    \\/     M anipulation  |                                                 |
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Version:  v2406
+    \\  /    A nd           | Website:  www.openfoam.com
+     \\/     M anipulation  |
 \*---------------------------------------------------------------------------*/
 FoamFile
 {
@@ -14,203 +14,47 @@ FoamFile
 }
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 //
-// allParametric : COMPLETE paramDict REFERENCE
+// Backward-facing step (simpleFoam, kOmegaSST) as a test of parametricStudy.
 //
-// Every key the engine reads is listed here with its default, the allowed
-// values, and where it applies.  Lines starting with "//" followed by a key
-// are optional examples: remove the "//" to use them.
+//   tag1  gmsh mesh      grid independence: Nx, Ny are variables of tags/tag1/Mesh/step.geo, u of calculationScript
+//   tag2  blockMesh      parametric study:  u, nu of calculationScript
 //
-//   main paramDict   (this file)   suite-wide settings: which tags, where to
-//                                  run, scheduling, comments of the suite
-//   tag paramDict    tags/<tag>/system/paramDict
-//                                  per-tag settings: prefix, processors,
-//                                  parameters, comments, mesh files
-//
-// Keys a TAG paramDict may set (everything else is read from the main file):
-//   solver prefix processors parameters geoParameters sets
-//   meshFile meshOut geoParameters runComment runTag authorNote storeAllTime logTimeZone
-//   <one entry per parameter listed in "parameters">
-//
-// Command line quick reference (allParametric -h for everything):
-//   -m  metadata        -r  resume unfinished   -t  delete tags
-//   -l  status          -R  rerun cases         -D  delete cases
-//   -x  clean           --renumber-tags         -n  dry run   -y  yes
-//   -k  check everything (parameters, nodes, disk) before a long run
-//   -P  plan: which case runs where and when      -C  calibrate: speed and load of the nodes
-//   --show-timings  what the scheduler has learned
+// This file holds the settings of the whole suite.  Every tag has its own tags/<tag>/system/paramDict
+// (processors, parameters, mesh files, comments).  The full list of keys is in the README of the repository.
 //
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
-// ==========================================================================
-// 1. SOLVER
-// ==========================================================================
-solver      ehdFoam_b2R4;       // solver executable started by Allrun (required)
-// studyType is NOT needed any more: it follows from geoParameters (section 10)
-//   no geoParameters                  -> parametricStudy
-//   every parameter in geoParameters  -> gridIndependence
-//   a mix of both                     -> gridIndependence+parametricStudy
-prefix      c0R6v;              // case-name prefix; cases are c0R6v1, c0R6v2, ...
-                                // (all tags of one suite MUST use the same prefix)
-processors  8;                  // MPI ranks per case (integer >= 1).  A tag
-                                // paramDict may override it (coarse 4, fine 8).
+// ---- solver and case names ------------------------------------------------
+solver      simpleFoam;         // executable of the case (read by AllrunSimple)
+prefix      step;               // cases are step1, step2, ... (one numbering for all tags)
+processors  2;                  // default rank count; a tag may set its own
 
-// ==========================================================================
-// 2. TAGGED SUITE   (main paramDict only)
-// ==========================================================================
-// A tag is a sub-study kept in its own folder tags/<tag>/ (grid independence,
-// one parametric family, ...).  All tags share one global case numbering.
-tag                 true;       // true  : run tags/<tag> for every tag in tagCases
-                                // false : plain single study (no tags/ folder used)
-tagCases            (coarse fine);
-                                // Tags to run, in order.  allParametric -t <tag>
-                                // removes a tag from this list and, when
-                                // system/tagNodes.conf has entries, from there too.
-tagMerge            false;      // true  : copy every finished tag into the main
-                                //         parametricStudy/ + paramDatabase/ (same as -M)
-                                // false : results stay inside tags/<tag>/
+// ---- tags -----------------------------------------------------------------
+tag         true;               // true: run tags/<tag>; false: plain single study
+tagCases    (tag1 tag2);        // the tags, in the order they are numbered and listed
+tagMerge    false;              // true: copy the finished tags into one parametricStudy/ folder
 
-// ==========================================================================
-// 3. WHERE THE CASES RUN
-// ==========================================================================
-distributed         true;       // false : only this machine (availableCores)
-                                // true  : also the SSH nodes of nodesFile
+// ---- where the cases run ---------------------------------------------------
+distributed         false;      // false: this PC only; true: also the ssh nodes of nodes.conf
 nodesFile           system/nodes.conf;
-                                // one node per line: name transport rank cores tempRoot [envScript]
-tagNodesFile        system/tagNodes.conf;
-                                // POSITIONAL: line N lists the nodes for the Nth tag
-                                // of tagCases ("all" = every node)
-tagAffinityFallback true;       // true : a tag may spill over to other nodes when its
-                                //        own nodes are full ("(overflow)" in the log)
-                                // false: strict, wait for the preferred nodes
+tagAffinityFallback true;       // a tag may use other nodes when its own are busy
 
-// ==========================================================================
-// 4. PARALLEL SCREENING   (plain studies only; the suite refuses it)
-// ==========================================================================
-coreScreening   false;          // true  : time the case for each count in coreList, then stop
-                                // false : normal run
-coreList        (1 2 4 6 8 12); // rank counts to test; must start with 1
-coreEffMin      0.8;            // minimum parallel efficiency counted as "good" (0..1)
-optimalCore     auto;           // auto, or a fixed rank count to use afterwards
+// ---- scheduling -------------------------------------------------------------
+availableCores      auto;       // physical cores of this PC, or a number (limit it on a shared machine)
+maxConcurrentCases  auto;       // auto = fill the free cores, or a number
+utilizationTarget   0.9;        // share of the cores the study may use
+scheduling          auto;       // auto | fifo | longestFirst | shortestFirst (history decides when enough)
+smokeCases          2;          // the cheapest cases start first, to catch a broken setup early
+smokeWait           120;        // seconds before the others start even if no smoke case finished
+smokeFailFast       true;       // every smoke case failed: start nothing else
+minSamples          3;          // finished cases per tag before the timing model is trusted
+terminateWait       60;         // -X: seconds the solver gets to stop after the ABORT file
 
-// ==========================================================================
-// 5. PARALLEL EXECUTION (scheduling)
-// ==========================================================================
-availableCores      auto;       // auto = physical cores of this machine (hyperthreads
-                                // are NOT counted), or a positive integer
-maxConcurrentCases  auto;       // auto = fill the capacity, or a positive integer cap
-utilizationTarget   0.9;        // 0 < x <= 1: safe ranks = floor(cores * x); the rest
-                                // stays free for the OS and you
-continueFromPrevious false;     // true = run the cases one after another and start
-                                // each from the previous result (hysteresis paths);
-                                // not allowed with coreScreening, geoParameters, tags
-storeAllTime        no;         // yes = reconstruct and archive EVERY written time
-                                // directory (transient studies); no = latest time only
-logTimeZone         Asia/Kolkata;  // zone of every printed time: UTC, Europe/London, ...
+// ---- load guard (nodes that are also used by other people) -----------------
+nodeLoadGuard       true;
+nodeLoadMargin      0;
+nodeLoadInterval    5;
 
-// Scheduling by history (README 5.1).  The engine remembers how long finished
-// cases took (folder paramTimings/) and, once a tag has minSamples finished
-// cases, starts the longest cases first, each on the node where it finishes
-// earliest.  Without history the cases start in queue order.
-scheduling          auto;       // auto         : history when there is enough, else queue order
-                                // fifo         : always queue order (the behaviour of older versions)
-                                // longestFirst : history, longest estimated case first
-                                // shortestFirst: history, shortest first (early results)
-smokeCases          2;          // the cheapest cases start first on different nodes to test
-                                // the setup; 0 = no smoke test (never used by -r)
-smokeWait           120;        // the other cases start when ONE smoke case has finished fine,
-                                // or after this many seconds
-smokeFailFast       true;       // true : when EVERY smoke case fails, start nothing else (the rest
-                                //        is marked FAILED; fix the cause, then -r)
-                                // false: carry on anyway
-minSamples          5;          // finished cases per tag before estimates are used (integer >= 1)
-timingHalfLife      90;         // days after which an old run counts half as much
-terminateWait       120;        // allParametric -X creates the file ABORT in the working folder of the
-                                // case; the controlDict must make OpenFOAM write and stop when it
-                                // appears.  -X waits this many seconds for the solver to end.
-// Your own ranking of the nodes: system/nodeSpeed.conf (one line per node: name factor).
-// Measure the nodes with  allParametric --calibrate <cases>  (the case alone on every node = speed,
-// and 1, 2, 3 ... copies at once = slowdown of a busy node).  Add --default to keep the result for every study on this PC.
-
-// ==========================================================================
-// 6. DISTRIBUTED LOAD GUARD
-// ==========================================================================
-nodeLoadGuard       true;       // true : do not start a case on a node whose CPUs are busy
-                                // false: only dedicated machines
-nodeLoadMargin      0;          // extra free CPUs to keep per launch (integer >= 0)
-nodeLoadInterval    5;          // seconds between CPU samples per node (integer >= 1)
-capacityWaitReport  true;       // true : warn when NOTHING of this suite runs and a
-                                //        node is still too busy for the next case
-
-// ==========================================================================
-// 7. MESH
-// ==========================================================================
-meshFile    "Mesh/c0R6.geo";    // gmsh geometry copied into every archived case
-meshOut     "Mesh/c0R6_OF.msh"; // mesh written by gmsh (regenerated for every case)
-// geoParameters (Nx Ny);       // parameters (section 10) that are VARIABLES OF THE .geo FILE
-//                              // (lines such as  Nx = 100;  or  Ny=200; // cells ).  They are changed
-//                              // with sed in the case's copy of meshFile; every other parameter is
-//                              // changed in calculationScript.  A parameter that is in neither place
-//                              // stops the run with an error and the line to add.
-//                              // Grid independence: list the mesh variables in BOTH
-//                              //   parameters (Nx Ny);  geoParameters (Nx Ny);
-//                              // (the old "meshParameters (Nx Ny);" form still works)
-// Nx (50 100 150);             // one value list per parameter
-// Ny (20 40 60);
-
-// ==========================================================================
-// 8. COMMENTS   (shown by -m, kept in every archived case and in the history)
-// ==========================================================================
-// Keep these meaningful: they are what you read later to decide which tags or
-// cases to delete, renumber, or rerun.  Change them between batches; -m shows
-// whether a case ran with an older comment.
-runComment  "Check";            // what this batch tests
-runTag      "new revision";     // short label (e.g. code revision, tolerance)
-authorNote  "Sweeping data";    // free note: references, reasons, follow-ups
-
-// ==========================================================================
-// 9. OPTIONAL IDENTITY OVERRIDES   (detected automatically; set only to force)
-// ==========================================================================
-// runUser        user;         // who ran the case
-// nodeIp         192.168.1.10; // IP of the machine that ran it
-// sshIp          192.168.1.20; // IP you connected from
-// identitySource local;        // local | host-env | container
-// node           user@192.168.1.10;
-
-// ==========================================================================
-// 10. PARAMETERS
-// ==========================================================================
-parameters (M T);               // names that appear in calculationScript; one value
-                                // list per name follows.  Without "sets" the cases
-                                // are the Cartesian product of the lists.
-M (10 10 30);                   // (duplicate combinations are skipped with a warning)
-T (10 3 6);
-
-// Optional explicit sets: if present they REPLACE the Cartesian product.
-// One row per case, one value per name in "parameters", same order.
-sets
-(
-    (10 30)
-    (20 30)
-    (20 100)
-    (20 30)
-);
-
-// ==========================================================================
-// 11. CONTAINER WORKERS   (DAFoam / daFoamContainer; see testCase/container)
-// ==========================================================================
-// Uncomment these only when the nodes run the solver inside Docker.
-// workerRuntime          container;  // openfoam (default) | container
-// containerImage         dafoam-stable:v6;       // docker image on every node (required)
-// containerUser          dafoamuser;             // user inside the container
-// containerSource        auto;                   // host folder mounted into the container
-//                                                //  (auto = $HOME/AM24D038/DAFoam)
-// containerMount         /home/dafoamuser/mount; // where it appears inside the container
-// containerEnvScript     /home/dafoamuser/dafoam/loadDAFoam.sh;  // sourced before every job
-// containerGroup         daFoamReadWrite;        // shared group so the master can read results
-// containerShmSize       4g;                     // docker --shm-size
-// containerAllmake       true;       // compile the mounted source (./Allmake) on every worker
-// containerAllmakeLocal  true;       // ... and in the local master container
-// containerAllmakeTimeout 900;       // seconds before a compile is abandoned
-// containerKeepOnFailure true;       // keep failed containers for debugging
-
-// ************************************************************************* //
+// ---- reports ----------------------------------------------------------------
+storeAllTime        no;         // yes: every written time is brought back (transient studies)
+logTimeZone         Asia/Kolkata;

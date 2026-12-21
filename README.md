@@ -42,7 +42,7 @@ bin/parametricStudy study --excel       # Excel report
 
 `study/` is a folder with `system/paramDict`, `tags/<tag>/...` and optionally `system/nodes.conf`.  Ready-made
 scenarios (no OpenFOAM needed) are in `testCase/examples/`; real OpenFOAM and
-DAFoam cases in `testCase/openfoam` and `testCase/container`.
+DAFoam cases in `testCase/openfoam` (a backward-facing step: gmsh and blockMesh tags, `run.sh` tries every option) and `testCase/container`.
 
 ## Options
 

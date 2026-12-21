@@ -1,0 +1,26 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Version:  v2406
+    \\  /    A nd           | Website:  www.openfoam.com
+     \\/     M anipulation  |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      changeDictionaryDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// gmshToFoam makes every patch a plain 'patch': give the walls and the two flat sides their types.
+boundary
+{
+    upperWall { type wall;  inGroups List<word> (wall); }
+    lowerWall { type wall;  inGroups List<word> (wall); }
+    front     { type empty; inGroups List<word> (empty); }
+    back      { type empty; inGroups List<word> (empty); }
+}
+
+// ************************************************************************* //

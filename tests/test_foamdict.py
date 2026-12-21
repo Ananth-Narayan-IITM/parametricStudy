@@ -93,3 +93,12 @@ def test_load_names_the_file(tmp_path):
     f.write_text("a (1 2;")
     with pytest.raises(fd.FoamParseError, match="bad"):
         fd.load(f)
+
+
+def test_iter_entries_skips_the_foamfile_header(tmp_path):
+    f = tmp_path / "calculationScript"
+    f.write_text(
+        "FoamFile\n{\n    version 2.0;\n    format ascii;\n    class dictionary;\n    object calculationScript;\n}\n"
+        "// the values\nu 10;   // inlet\nnu 1e-5;\n"
+    )
+    assert list(fd.iter_entries(f)) == [("u", "10"), ("nu", "1e-5")]

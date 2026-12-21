@@ -1,0 +1,49 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Version:  v2406
+    \\  /    A nd           | Website:  www.openfoam.com
+     \\/     M anipulation  |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      controlDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+application     simpleFoam;
+
+startFrom       startTime;
+startTime       0;
+stopAt          endTime;
+endTime         600;            // a short run: the study is a test of the tool, not of the physics
+deltaT          1;
+
+writeControl    timeStep;
+writeInterval   100;
+purgeWrite      2;
+writeFormat     ascii;
+writePrecision  6;
+timeFormat      general;
+timePrecision   6;
+runTimeModifiable true;
+
+functions
+{
+    // parametricStudy -X creates the file ABORT in the case: write the fields and stop
+    abort
+    {
+        type    abort;
+        libs    (utilityFunctionObjects);
+        file    "$FOAM_CASE/ABORT";
+        action  writeNow;
+    }
+
+    #includeFunc solverInfo
+    #includeFunc wallShearStress
+}
+
+// ************************************************************************* //

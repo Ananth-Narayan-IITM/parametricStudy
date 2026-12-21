@@ -1,0 +1,41 @@
+#!/bin/bash
+# The case commands.  Environment set by parametricStudy: NP (ranks) and PARAM_DICT (default system/paramDict).
+# Meshing follows the tag: a meshFile in paramDict means gmsh, otherwise blockMesh.
+set -e
+cd "$(dirname "$0")" || exit 1
+
+PARAM_DICT="${PARAM_DICT:-system/paramDict}"
+NP="${NP:-$(foamDictionary "$PARAM_DICT" -entry processors -value 2>/dev/null || echo 1)}"
+[[ "$NP" =~ ^[0-9]+$ ]] && [ "$NP" -ge 1 ] || NP=1
+solver=$(foamDictionary "$PARAM_DICT" -entry solver -value)
+meshFile=$(foamDictionary "$PARAM_DICT" -entry meshFile -value 2>/dev/null | tr -d '"' || true)
+meshOut=$(foamDictionary "$PARAM_DICT" -entry meshOut -value 2>/dev/null | tr -d '"' || true)
+
+# run <command...>: the output goes to log.<command>; a failure shows its last lines and stops the case
+run() {
+    echo "+ $*"
+    "$@" > "log.$(basename "$1")" 2>&1 || { tail -n 20 "log.$(basename "$1")"; exit 1; }
+}
+
+rm -rf 0 processor*
+cp -r 0.orig 0
+
+if [ -n "$meshFile" ]; then
+    run gmsh "$meshFile" -3 -format msh2 -o "$meshOut"
+    run gmshToFoam "$meshOut"
+    run changeDictionary -constant      # patch types (wall, empty) of the gmsh mesh
+else
+    run blockMesh
+fi
+run checkMesh
+
+if [ "$NP" -gt 1 ]; then
+    foamDictionary system/decomposeParDict -entry numberOfSubdomains -set "$NP" > /dev/null
+    run decomposePar -force
+    echo "+ mpirun -np $NP $solver -parallel"
+    mpirun -np "$NP" "$solver" -parallel > "log.$solver" 2>&1 || { tail -n 20 "log.$solver"; exit 1; }
+    run reconstructPar -latestTime
+    rm -rf processor*
+else
+    run "$solver"
+fi

@@ -102,7 +102,7 @@ if [ "${STORE_ALL_TIME:-0}" = 1 ] && ls -d "$JOB"/case/processor* >/dev/null 2>&
 fi
 echo "$rc" > "$JOB/job.rc"
 date +%s.%N > "$JOB/job.end"
-if [ -f "$JOB/job.killed" ] || [ -f "$JOB/case/ABORT" ]; then
+if [ -f "$JOB/job.killed" ] || [ -f "$JOB/job.aborted" ] || [ -f "$JOB/case/ABORT" ]; then
     echo TERMINATED > "$JOB/job.state"
 elif [ "$rc" -eq 0 ]; then
     echo DONE > "$JOB/job.state"

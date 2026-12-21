@@ -163,7 +163,7 @@ class Transport:
             f"cat > {d}/job.env <<'__PS_ENV__'\n{envtext}__PS_ENV__\n"
             f"cat > {d}/worker.sh <<'__PS_WORKER__'\n{script}\n__PS_WORKER__\n"
             f"cd {d} || exit 3\n"
-            "rm -f job.state job.rc job.end job.pid job.peak job.load job.killed\n"
+            "rm -f job.state job.rc job.end job.pid job.peak job.load job.killed job.aborted\n"
             "setsid nohup bash worker.sh </dev/null >worker.log 2>&1 &\n"
             "for _ in $(seq 1 50); do [ -s job.pid ] && exit 0; sleep 0.1; done\n"
             "echo 'worker did not start' >&2; exit 4\n"
@@ -228,8 +228,13 @@ class Transport:
         return self.run(f'p=$(cat {d}/job.pid 2>/dev/null); [ -n "$p" ] && kill -{sig} "$p"; exit 0')
 
     def abort_file(self, job_dir: str) -> Result:
-        """@brief Create ``case/ABORT`` so the solver (controlDict) writes and stops."""
-        return self.run(f"touch {shlex.quote(job_dir)}/case/ABORT")
+        """@brief Create ``case/ABORT`` so the solver (controlDict) writes and stops.
+
+        ``job.aborted`` records the request outside the case: the OpenFOAM ``abort`` function object deletes
+        ``ABORT`` when it acts, and the case must still end as TERMINATED, not DONE.
+        """
+        d = shlex.quote(job_dir)
+        return self.run(f"touch {d}/job.aborted {d}/case/ABORT")
 
     def remove_job(self, job_dir: str) -> Result:
         """@brief Delete a job folder after its results were pulled (and its empty parents)."""

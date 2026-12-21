@@ -203,9 +203,11 @@ def iter_entries(path: Path | str) -> Iterator[tuple[str, str]]:
     @return Iterator of ``(key, raw value)`` pairs.
     """
     text = strip_comments(Path(path).read_text(errors="replace"))
+    text = re.sub(
+        r"\bFoamFile\s*\{[^}]*\}", "", text
+    )  # the file header (version, format, class, object) is no value
     for m in re.finditer(r"^[ \t]*([A-Za-z_][\w.]*)[ \t]+([^;\n]*);", text, re.MULTILINE):
-        if m.group(1) != "FoamFile":
-            yield m.group(1), m.group(2).strip()
+        yield m.group(1), m.group(2).strip()
 
 
 def set_entry(path: Path | str, key: str, value: str) -> bool:

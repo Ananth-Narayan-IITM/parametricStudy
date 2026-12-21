@@ -1,0 +1,4 @@
+#!/bin/bash
+# Started on the node by parametricStudy.  Run ./Allrun by hand to check this case on its own.
+cd "$(dirname "$0")" || exit 1
+exec ./AllrunSimple
