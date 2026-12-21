@@ -57,6 +57,43 @@ def atomic_write(path: Path | str, text: str) -> None:
         raise
 
 
+def sha256_file(path: Path | str) -> str:
+    """@brief SHA-256 of a file (empty string when it cannot be read)."""
+    import hashlib
+
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def repair_csv_tail(path: Path | str) -> str:
+    """@brief Cut a half-written last line off a CSV file (a power cut in the middle of an append).
+
+    A complete line ends with a newline.  The partial text is kept in ``<file>.corrupt`` and removed from the file,
+    so the next appended row does not stick to it and a cut number is never read as a value.
+
+    @param path CSV file.
+    @return The removed text (empty when the file was fine or missing).
+    """
+    p = Path(path)
+    try:
+        data = p.read_bytes()
+    except OSError:
+        return ""
+    if not data or data.endswith(b"\n"):
+        return ""
+    cut = data.rfind(b"\n") + 1
+    bad = data[cut:].decode(errors="replace")
+    with open(f"{p}.corrupt", "a") as fh:
+        fh.write(bad + "\n")
+    with open(p, "r+b") as fh:
+        fh.truncate(cut)
+        fh.flush()
+        os.fsync(fh.fileno())
+    return bad
+
+
 def append_line(path: Path | str, line: str) -> None:
     """@brief Append one line under an exclusive lock.
 

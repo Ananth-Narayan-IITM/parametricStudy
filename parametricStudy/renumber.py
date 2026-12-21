@@ -31,7 +31,7 @@ from pathlib import Path
 from .config import Study
 from .context import UserError
 from .store import Store
-from .util import natural_key
+from .util import natural_key, sha256_file
 
 JOURNAL_NAME = "renumber.journal"
 BACKUP_NAME = "renumber.backup"
@@ -169,7 +169,8 @@ def apply(
     saved = []
     for n, f in enumerate(backups):
         shutil.copy2(f, bdir / str(n))
-        saved.append([rel(root, f), str(n)])
+        os.sync()
+        saved.append([rel(root, f), str(n), sha256_file(bdir / str(n))])
     durable_write(
         journal_path(root),
         json.dumps({"steps": [[rel(root, a), rel(root, b)] for a, b in steps], "backups": saved}, indent=1)
@@ -222,8 +223,16 @@ def undo(root: Path) -> list[str]:
             except OSError as exc:
                 problems.append(f"could not move {dst} back: {exc}")
     bdir = _suite(root) / BACKUP_NAME
-    for target, name in data.get("backups", []):
+    for entry in data.get("backups", []):
+        target, name = entry[0], entry[1]
+        want = entry[2] if len(entry) > 2 else ""
         saved = bdir / name
+        if saved.is_file() and want and sha256_file(saved) != want:
+            problems.append(
+                f"the saved copy of {target} is damaged (truncated or changed): not restored; "
+                f"look at {saved} and the file itself by hand"
+            )
+            continue
         if saved.is_file():
             try:
                 t = root / target

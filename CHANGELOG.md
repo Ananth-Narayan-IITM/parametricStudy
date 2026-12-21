@@ -2,6 +2,12 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
+* Robustness (`tests/test_robustness.py`): journal copies carry a SHA-256 and a torn journal line is ignored, so a
+  truncated backup is never restored; a half-written last line of `observations.csv` is cut off (kept in `.corrupt`);
+  a damaged `jobs.json` falls back to `jobs.json.bak` and then to a scan of the nodes (`PS_OWNER` in `job.env`);
+  SIGHUP leaves the jobs running (exit 129) and `-r` takes them over; a node whose boot id changed requeues its cases
+  at once; pulls use `--partial` into a fixed staging folder and resume; the run stops before a pull when the
+  master's disk is too full, leaving the node copy and the registry entry intact.
 * Crash-safe case life cycle: the job is written to `jobs.json` BEFORE it starts on the node; on completion the results
   are synced to disk and the status written BEFORE the node's copy is removed and the registry entry dropped;
   `atomic_write` also syncs the folder.  A power cut at any point loses nothing: the next run takes the job over, or

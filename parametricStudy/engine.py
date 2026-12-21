@@ -28,6 +28,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -73,6 +74,7 @@ class ActiveJob:
     est_now: float = (
         0.0  # the estimate after the latest model correction (``est`` stays what was said at launch)
     )
+    boot: str = ""  # boot id of the node when the job started: another one means the node rebooted and the job is dead
     adopted: bool = False  # taken over from an earlier run (master power cut): a lost one is queued again
     busy_sum: float = 0.0  # busy cores of the node seen by the probes while this case ran
     busy_n: int = 0
@@ -86,6 +88,10 @@ class ActiveJob:
     def key(self) -> str:
         """@brief Unique key ``tag/case``."""
         return f"{self.tag}/{self.case}"
+
+
+class DiskFull(EngineError):
+    """@brief The master's disk cannot take the results of a finished job."""
 
 
 @dataclass
@@ -118,6 +124,7 @@ class NodeRT:
     episodes: int = 0
     error: str = ""
     blocked: str = ""
+    boot_id: str = ""  # boot id the node reported last
     prep: str = ""  # container runtime: "", "building", "ready", "failed"
     prep_since: float = 0.0
 
@@ -150,13 +157,22 @@ class Summary:
     predicted: float = 0.0
     policy: str = ""
     interrupted: bool = False
+    detached: bool = False  # SIGHUP: the jobs were left running on their nodes
+    disk_full: bool = False
     warnings: list[str] = field(default_factory=list)
     errors_pct: list[float] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
         """@brief ``True`` when every case finished DONE and no interrupt happened."""
-        return not (self.failed or self.terminated or self.skipped or self.interrupted)
+        return not (
+            self.failed
+            or self.terminated
+            or self.skipped
+            or self.interrupted
+            or self.detached
+            or self.disk_full
+        )
 
 
 def cells_of(case_dir: Path) -> str:
@@ -249,6 +265,10 @@ class Engine:
         self.rt: dict[str, NodeRT] = {n.name: NodeRT(n, make_transport(n)) for n in study.nodes}
         self.stores = {t.name: Store(study, t) for t in study.tags}
         self.interrupted = False
+        self._detach = (
+            False  # SIGHUP (terminal closed): leave the jobs running, exit, let a later run take them over
+        )
+        self._requeues: dict[str, int] = {}
         self._hard_stop = False
         self.summary = Summary()
         self.walls: dict[str, float] = {}
@@ -258,6 +278,7 @@ class Engine:
         self._pending_ref: list[Job] = []
         self._load_logged: dict[str, float] = {}
         self._plan_sig: tuple[object, ...] = ()
+        self._registry_damaged = False
         self._collect_lock = threading.RLock()  # calibration measures several nodes at once
         self._reserved: dict[str, str] = {}  # case -> node that is preparing its container for it
         self._lock = threading.Lock()
@@ -324,6 +345,7 @@ class Engine:
             for aj in n.active.values():  # what the case ran next to: the model divides this out again
                 aj.busy_sum += reading
                 aj.busy_n += 1
+        n.boot_id = facts.get("boot", "") or n.boot_id
         n.memfree_kb = int(facts.get("memfreekb", "0") or 0)
         n.diskfree_kb = int(facts.get("diskfreekb", "0") or 0)
         cores = n.phys if n.spec.cores == "auto" else int(n.spec.cores)
@@ -650,6 +672,7 @@ class Engine:
             "JOB_ID": f"{self.suite_id}-{case}",
             "TAG": tag.name,
             "CASE_NAME": case,
+            "PS_OWNER": str(self.study.root),  # lets a later run find this job again without the registry
             "RUNNER": tag.run_script,
             "ENV_SCRIPT": node.spec.env_script,
             "RUNTIME": self.s.runtime,
@@ -705,8 +728,22 @@ class Engine:
             # write-ahead: the master knows about the job BEFORE anything starts on the node.  A power cut at any
             # later point finds the entry, looks at the node and either takes the job over or queues it again.
             self._register(
-                ActiveJob(job.tag, job.case, node.name, jd, job.ranks, dict(job.params), now, 0.0, "STARTING")
+                ActiveJob(
+                    job.tag,
+                    job.case,
+                    node.name,
+                    jd,
+                    job.ranks,
+                    dict(job.params),
+                    now,
+                    0.0,
+                    "STARTING",
+                    boot=node.boot_id,
+                )
             )
+            shutil.rmtree(
+                self.suite_dir / "pull" / job.tag / job.case, ignore_errors=True
+            )  # no stale partial pull
             self._crash_point("registered")
         for attempt in range(1, self.s.launch_retries + 1):
             r = node.tp.prepare_job(stage, jd)
@@ -756,6 +793,7 @@ class Engine:
             est_now=est,
             busy_sum=node.foreign() + ours_after,
             busy_n=1,
+            boot=node.boot_id,
         )
         node.active[a.key] = a
         node.last_launch = now
@@ -800,12 +838,34 @@ class Engine:
         """@brief ``parametricSuite/jobs.json``."""
         return self.suite_dir / "jobs.json"
 
+    @property
+    def registry_backup(self) -> Path:
+        """@brief ``parametricSuite/jobs.json.bak``: the registry as it was before the last change."""
+        return self.suite_dir / "jobs.json.bak"
+
     def _read_registry(self) -> dict[str, dict[str, object]]:
-        """@brief Read the registry; a damaged file counts as empty."""
-        try:
-            return json.loads(self.registry_file.read_text())
-        except (OSError, ValueError):
+        """@brief Read the registry.
+
+        A file that cannot be read (torn by a power cut or damaged) is replaced by the backup copy; what the backup
+        lacks is found again by :meth:`_scan_nodes`.
+        """
+        if not self.registry_file.is_file():
             return {}
+        for f in (self.registry_file, self.registry_backup):
+            try:
+                data = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict):
+                if f is self.registry_backup:
+                    self._registry_damaged = True
+                    self.ui.warn(
+                        "jobs.json is damaged: using jobs.json.bak, and looking for jobs on the nodes"
+                    )
+                return data
+        self._registry_damaged = True
+        self.ui.warn("jobs.json and its backup are damaged: looking for the jobs on the nodes")
+        return {}
 
     def _crash_point(self, name: str) -> None:
         """@brief Test hook: die like a power cut (``SIGKILL``) at the named point when ``PARAMETRIC_TEST_CRASH_POINT`` says so."""
@@ -822,6 +882,10 @@ class Engine:
         """
         with file_lock(self.suite_dir / ".registry.lock"):
             reg = self._read_registry()
+            if self.registry_file.is_file() and not self._registry_damaged:
+                with suppress(OSError):  # the last good state, for the day the file is torn
+                    atomic_write(self.registry_backup, self.registry_file.read_text())
+            self._registry_damaged = False
             if a is not None:
                 reg[a.key] = {
                     "tag": a.tag,
@@ -831,6 +895,7 @@ class Engine:
                     "ranks": a.ranks,
                     "launched": a.launched,
                     "est": a.est,
+                    "boot": a.boot,
                     "suite": self.suite_id,
                     "params": a.params,
                     **({"lost": lost} if lost else {}),
@@ -885,12 +950,73 @@ class Engine:
                 float(d.get("launched", self.clock())),
                 float(d.get("est", 0.0)),  # type: ignore[arg-type]
                 "RUNNING",
+                boot=str(d.get("boot", "")),
             )
             a.adopted = True
             node.active[key] = a
             n += 1
             self.ui.info(f"taking over {key} on {node.name} from an earlier run")
+        n += self._scan_nodes(reg)
         return n
+
+    def _scan_nodes(self, reg: dict[str, dict[str, object]]) -> int:
+        """@brief Find jobs of this study on the nodes that the registry does not know (lost or torn ``jobs.json``).
+
+        Looked for when a case is still marked RUNNING (or the registry was damaged) but nothing is registered for
+        it.  A job folder belongs to this study when its ``job.env`` names the study folder (``PS_OWNER``).
+
+        @param reg The registry as read.
+        @return Number of jobs taken over.
+        """
+        known = {k for nd in self.rt.values() for k in nd.active} | set(reg)
+        wanted: set[str] = set()
+        for tname, st in self.stores.items():
+            for case, _ in st.matrix():
+                state = st.status(case).get("state")
+                wants = (
+                    state == "RUNNING"
+                    or self._registry_damaged
+                    or "may still be on" in st.status(case).get("reason", "")
+                )
+                if f"{tname}/{case}" not in known and state in ("RUNNING", "PENDING", "FAILED") and wants:
+                    wanted.add(f"{tname}/{case}")
+        if not wanted:
+            return 0
+        found = 0
+        for node in self.rt.values():
+            if not node.online:
+                continue
+            best: dict[str, str] = {}
+            for d, owner in node.tp.scan_jobs(node.spec.temp_root):
+                if owner != str(self.study.root):
+                    continue
+                parts = d.rstrip("/").split("/")
+                key = f"{parts[-2]}/{parts[-1]}"
+                if key in wanted and (key not in best or d > best[key]):  # the newest suite wins
+                    best[key] = d
+            for key, d in best.items():
+                tname, _, case = key.partition("/")
+                tag = self.study.tag(tname)
+                vals = dict(Store(self.study, tag).matrix()).get(case, [])
+                a = ActiveJob(
+                    tname,
+                    case,
+                    node.name,
+                    d,
+                    tag.processors,
+                    dict(zip(tag.param_names, vals)),
+                    self.clock(),
+                    0.0,
+                    "RUNNING",
+                    boot=node.boot_id,
+                )
+                a.adopted = True
+                node.active[key] = a
+                wanted.discard(key)
+                self._register(a)
+                found += 1
+                self.ui.info(f"found {key} on {node.name} ({d}): taking it over (it was not in jobs.json)")
+        return found
 
     # ------------------------------------------------------------------
     # the run loop
@@ -915,7 +1041,7 @@ class Engine:
             self._loop(pending, policy, t0)
         finally:
             self._restore_signals()
-            if self.containers is not None:
+            if self.containers is not None and not self.summary.detached:
                 self.containers.teardown()
             self._finalize(t0)
         return self.summary
@@ -984,11 +1110,16 @@ class Engine:
         self._pending_ref = pending
         while pending or self._active_total():
             now = self.clock()
+            if self._detach:
+                self._leave_running()
+                break
             if self.interrupted:
                 self._stop_everything()
                 break
             self._refresh(now)
             self._collect(now)
+            if self._detach:
+                continue
             if chain and pending and (self.summary.failed or self.summary.terminated):
                 self._skip(pending, "chain stopped: an earlier case did not finish", "SKIPPED")
                 self.ui.error(
@@ -1271,12 +1402,22 @@ class Engine:
             lines = getattr(n, "job_lines", {})
             for a in list(n.active.values()):
                 a.silent_since = None
+                if a.boot and n.boot_id and a.boot != n.boot_id:
+                    # the node booted again since the job started: the job cannot be running, whatever its folder says
+                    self._finish_lost(n, a, f"node {n.name} rebooted while it ran", requeue=True)
+                    continue
                 f = lines.get(a.job_dir)
                 if not f:
                     continue
                 state = f[0]
                 if state in ("DONE", "FAILED", "TERMINATED"):
-                    self._complete(n, a, state, f)
+                    try:
+                        self._complete(n, a, state, f)
+                    except DiskFull as exc:
+                        self._detach = True
+                        self.summary.disk_full = True
+                        self.ui.error(str(exc), "free some space on the master, then  parametricStudy -r")
+                        return
                 elif state in ("LOST", "MISSING"):
                     a.lost_seen += 1  # one bad reading is not enough: a transient must not kill a case
                     if a.lost_seen >= 2:
@@ -1285,15 +1426,25 @@ class Engine:
                     a.state = state
                     a.lost_seen = 0
 
-    def _finish_lost(self, n: NodeRT, a: ActiveJob, reason: str, unreachable: bool = False) -> None:
+    def _finish_lost(
+        self, n: NodeRT, a: ActiveJob, reason: str, unreachable: bool = False, requeue: bool = False
+    ) -> None:
         """@brief A job whose worker is gone without a result.
 
         A job that was taken over from an earlier run (the master lost power while it ran) is not a failure of the
         case: the node lost power too, or was wiped.  It goes back to the queue once and runs again.
         """
         n.active.pop(a.key, None)
-        if a.adopted and a.archive_to is None:
-            self.ui.warn(f"{a.key} was lost with the earlier run ({reason}): it will run again")
+        again = (a.adopted or requeue) and a.archive_to is None and self._requeues.get(a.key, 0) < 3
+        if again:
+            self._requeues[a.key] = self._requeues.get(a.key, 0) + 1
+            self.ui.warn(
+                f"{a.key}: {reason}: it runs again"
+                if requeue
+                else f"{a.key} was lost with the earlier run ({reason}): it will run again"
+            )
+            if requeue:
+                n.tp.remove_job(a.job_dir)  # the dead job's leftovers must not be pulled or adopted later
             st = self.stores[a.tag]
             st.update(a.case, state="PENDING", reason=None, end=None, node=None)
             self._register(None, remove=a.key)
@@ -1317,6 +1468,31 @@ class Engine:
             else:
                 self._register(None, remove=a.key)
 
+    def master_free_kb(self) -> int:
+        """@brief Free space on the master's disk in kB (``PARAMETRICSTUDY_FAKE_MASTER_FREE_KB`` overrides, for tests)."""
+        fake = os.environ.get("PARAMETRICSTUDY_FAKE_MASTER_FREE_KB", "")
+        if fake.isdigit():
+            return int(fake)
+        return shutil.disk_usage(self.study.root).free // 1024
+
+    def _check_room(self, n: NodeRT, a: ActiveJob) -> None:
+        """@brief Stop BEFORE pulling when the master's disk cannot take the results.
+
+        The node's copy is the only complete one until the pull has worked; filling the disk half way would lose
+        the status files too.  Nothing is changed: the job stays registered and its results stay on the node.
+
+        @throws DiskFull when the free space is below the size of the results plus ``minFreeDiskGB``.
+        """
+        need = n.tp.size_kb(a.job_dir)
+        free = self.master_free_kb()
+        reserve = int(self.s.min_free_disk_gb * 1048576)
+        if free < need * 1.1 + reserve:
+            raise DiskFull(
+                f"the master's disk has {free / 1048576:.2f} GB free; the results of {a.key} need about "
+                f"{need / 1048576:.2f} GB plus {reserve / 1048576:.2f} GB reserve: stopping before the pull, "
+                f"the results stay on {n.name}:{a.job_dir}"
+            )
+
     def _complete(self, n: NodeRT, a: ActiveJob, state: str, f: list[str]) -> None:
         """@brief Collect the results of a finished job and learn from it."""
         rc = int(f[1]) if f[1].lstrip("-").isdigit() else -1
@@ -1327,8 +1503,10 @@ class Engine:
         wall = max(0.0, end - start)
         tag = self.study.tag(a.tag)
         store = self.stores[a.tag]
-        tmp = self.suite_dir / "pull" / self.suite_id / a.tag / a.case
-        shutil.rmtree(tmp, ignore_errors=True)
+        tmp = (
+            self.suite_dir / "pull" / a.tag / a.case
+        )  # the same place for every attempt and every run: a pull resumes
+        self._check_room(n, a)
         res = None
         for _ in range(3):
             res = n.tp.pull_dir(a.job_dir, tmp, ["processor*/", "dynamicCode/", "worker.sh", "job.env"])
@@ -1343,7 +1521,7 @@ class Engine:
             if a.archive_to is None:
                 store.update(a.case, state="FAILED", reason=msg, end=int(end))
                 store.rebuild_table()
-                self._register(None, remove=a.key)
+                self._register(a, lost=msg)  # kept: the next run pulls again (a partial pull is resumed)
             return
         reason = ""
         if state == "FAILED":
@@ -1446,6 +1624,24 @@ class Engine:
                 self.ui.warn(f"stopping {a.key} on {nm} (node taken away)")
                 n.tp.signal(a.job_dir, "TERM")
         f.unlink(missing_ok=True)
+
+    def _leave_running(self) -> None:
+        """@brief SIGHUP or a full disk: stop watching, leave every job running on its node, keep the registry.
+
+        The status files stay RUNNING and ``jobs.json`` names every job, so the next run (``-r``) takes them over.
+        """
+        self.summary.detached = True
+        n = self._active_total()
+        if self.summary.disk_full:
+            self.ui.warn(
+                f"{n} job(s) stay on their nodes and are fetched by the next run (parametricStudy -r)"
+            )
+        else:
+            self.ui.warn(
+                f"hangup: {n} running case(s) are left running on their nodes; "
+                "the next run (parametricStudy -r) takes them over"
+            )
+        self.summary.warnings.append("the run was detached; jobs were left on the nodes")
 
     def _stop_everything(self) -> None:
         """@brief After Ctrl-C: stop the running cases and mark them."""
@@ -1551,8 +1747,12 @@ class Engine:
                 raise KeyboardInterrupt
             self.interrupted = True
 
+        def hangup(signum: int, frame: object) -> None:
+            self._detach = True
+
         for s in (signal.SIGINT, signal.SIGTERM):
             self._sig_old[s] = signal.signal(s, handler)
+        self._sig_old[signal.SIGHUP] = signal.signal(signal.SIGHUP, hangup)
 
     def _restore_signals(self) -> None:
         """@brief Put the old handlers back."""

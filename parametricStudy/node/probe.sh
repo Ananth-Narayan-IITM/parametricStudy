@@ -17,6 +17,8 @@ fi
 read -r i1 t1 < <(cpu); sleep "${PS_PROBE_SLEEP:-0.5}"; read -r i2 t2 < <(cpu)
 busy=$(awk -v a="$i1" -v b="$t1" -v c="$i2" -v d="$t2" -v n="$logical" 'BEGIN{dt=d-b; if(dt<=0){print -1}else printf "%.2f", n*(dt-(c-a))/dt}')
 echo "host=$(hostname -s 2>/dev/null)"
+# changes with every reboot: a job that was running before cannot be running now
+echo "boot=$(cat "${PS_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)"
 echo "phys=$phys"
 echo "logical=$logical"
 echo "busy=$busy"

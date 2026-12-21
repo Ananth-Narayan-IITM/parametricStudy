@@ -39,7 +39,7 @@ from .commands_run import warn_gaps
 from .config import ConfigError, Study
 from .context import Ctx, UserError
 from .store import Store, all_cases, read_kv, write_kv
-from .util import file_lock, natural_key, split_case, write_csv
+from .util import file_lock, natural_key, sha256_file, split_case, write_csv
 
 IMPORT_DIR = "parametricImport"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -113,7 +113,8 @@ class Journal:
         line = f"{self.rel(target)}\tnone\n"
         if target.is_file():
             shutil.copy2(target, self.dir / "backup" / rel)
-            line = f"{self.rel(target)}\t{rel}\n"
+            os.sync()
+            line = f"{self.rel(target)}\t{rel}\t{sha256_file(self.dir / 'backup' / rel)}\n"
         with open(self.dir / "backup.list", "a") as fh:
             fh.write(line)
             fh.flush()
@@ -145,21 +146,32 @@ def unfinished(root: Path) -> list[Path]:
     return sorted(d for d in base.iterdir() if (d / "IN_PROGRESS").is_file())
 
 
-def rollback(root: Path, d: Path) -> None:
+def complete_lines(path: Path) -> list[str]:
+    """@brief The finished lines of a journal list (a last line without its newline was torn by a power cut: ignored).
+
+    A torn line may be the beginning of a longer path; acting on it could remove or overwrite the wrong file.
+    """
+    if not path.is_file():
+        return []
+    text = path.read_text(errors="replace")
+    if text and not text.endswith("\n"):
+        text = text[: text.rfind("\n") + 1]
+    return [x for x in text.split("\n") if x]
+
+
+def rollback(root: Path, d: Path) -> list[str]:
     """@brief Undo an unfinished import: remove what it created, put back what it replaced.
 
-    Safe to repeat.  Only paths inside the study (or the timing model folder) are touched.
+    Safe to repeat.  Only paths inside the study (or the timing model folder) are touched, only complete journal
+    lines are used, and a saved copy whose checksum does not match is never restored.
 
     @param root Study folder.
     @param d Journal folder.
+    @return Problems (damaged copies); the journal stays marked unfinished then.
     """
-    allow = (
-        [Path(x) for x in (d / "allow.list").read_text().split("\n") if x]
-        if (d / "allow.list").is_file()
-        else []
-    )
-    created = (d / "created.list").read_text().split("\n") if (d / "created.list").is_file() else []
-    for line in reversed([x for x in created if x]):
+    problems: list[str] = []
+    allow = [Path(x) for x in complete_lines(d / "allow.list")]
+    for line in reversed(complete_lines(d / "created.list")):
         p = root / line
         if not _allowed(p, root, allow):
             continue
@@ -167,20 +179,29 @@ def rollback(root: Path, d: Path) -> None:
             shutil.rmtree(p, ignore_errors=True)
         else:
             p.unlink(missing_ok=True)
-    backups = (d / "backup.list").read_text().split("\n") if (d / "backup.list").is_file() else []
-    for line in reversed([x for x in backups if x]):
-        target, _, rel = line.partition("\t")
+    for line in reversed(complete_lines(d / "backup.list")):
+        target, _, rest = line.partition("\t")
+        rel, _, want = rest.partition("\t")
         t = root / target
         if not _allowed(t, root, allow):
             continue
         if rel == "none":
             t.unlink(missing_ok=True)
-        elif (d / "backup" / rel).is_file():
-            tmp = t.with_name(t.name + ".restore")
-            shutil.copy2(d / "backup" / rel, tmp)
-            os.replace(tmp, t)
+            continue
+        saved = d / "backup" / rel
+        if not saved.is_file() or (want and sha256_file(saved) != want):
+            problems.append(
+                f"the saved copy of {target} is missing or damaged: not restored (look at {saved})"
+            )
+            continue
+        tmp = t.with_name(t.name + ".restore")
+        shutil.copy2(saved, tmp)
+        os.replace(tmp, t)
+    if problems:
+        return problems
     (d / "IN_PROGRESS").unlink(missing_ok=True)
     (d / "result").write_text("rolled back\n")
+    return []
 
 
 # ----------------------------------------------------------------------
@@ -745,7 +766,8 @@ def apply_import(
         j.commit([(r.old, r.src_tag, r.new, r.dest) for r in copy])
     except BaseException:
         ui.error("the append did not finish; undoing it")
-        rollback(study.root, j.dir)
+        for p in rollback(study.root, j.dir):
+            ui.error(p)
         ctx.log_history(["append failed and was rolled back", f"From: {src_dir}"])
         raise
     ctx.model.load()

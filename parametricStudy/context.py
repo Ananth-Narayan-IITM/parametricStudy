@@ -114,7 +114,15 @@ class Ctx:
             self.ui.warn(
                 f"An earlier --append-from did not finish (power cut or kill): rolling it back ({d.name})"
             )
-            appendfrom.rollback(self.root, d)
+            problems = appendfrom.rollback(self.root, d)
+            for p in problems:
+                self.ui.warn(p)
+            if problems:
+                raise UserError(
+                    f"the interrupted import {d.name} could not be undone completely",
+                    "the damaged saved copy is named above; restore that file by hand, then delete "
+                    f"parametricImport/{d.name}/IN_PROGRESS",
+                )
             history.add(
                 self.root, self.study.settings.tz, "recovery", [f"Interrupted import rolled back: {d.name}"]
             )

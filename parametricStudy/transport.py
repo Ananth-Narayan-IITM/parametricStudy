@@ -170,6 +170,31 @@ class Transport:
         )
         return self.run("bash -s", stdin=stdin, timeout=self.timeout)
 
+    def scan_jobs(self, temp_root: str) -> list[tuple[str, str]]:
+        """@brief Job folders on the node with the study that owns them (``PS_OWNER`` of ``job.env``).
+
+        Used to find running jobs again when the master's registry was lost or damaged.
+
+        @param temp_root Temp folder of the node.
+        @return ``(job folder, owner study folder)`` pairs.
+        """
+        r = self.run(
+            f'for d in {shlex.quote(temp_root)}/jobs/*/*/*; do [ -f "$d/job.env" ] || continue; '
+            'o=$( . "$d/job.env" >/dev/null 2>&1; printf "%s" "$PS_OWNER" ); printf "%s\\t%s\\n" "$d" "$o"; done; exit 0'
+        )
+        out = []
+        for line in r.out.splitlines() if r.ok else []:
+            d, _, o = line.partition("\t")
+            if d:
+                out.append((d, o))
+        return out
+
+    def size_kb(self, job_dir: str) -> int:
+        """@brief Size of a job folder on the node in kB (0 when unknown)."""
+        r = self.run(f"du -sk {shlex.quote(job_dir)} 2>/dev/null | cut -f1")
+        txt = r.out.strip().splitlines()[0] if r.ok and r.out.strip() else ""
+        return int(txt) if txt.isdigit() else 0
+
     def prepare_job(self, local_case: Path, job_dir: str) -> Result:
         """@brief Create the job folder and copy the case into ``job_dir/case``."""
         r = self.run(f"rm -rf {shlex.quote(job_dir)} && mkdir -p {shlex.quote(job_dir)}/case")
@@ -226,7 +251,9 @@ class LocalTransport(Transport):
     def pull_dir(self, remote: str, local: Path, excludes: list[str] | None = None) -> Result:
         """@brief ``rsync -a`` between two local folders."""
         local.mkdir(parents=True, exist_ok=True)
-        return _rsync(["rsync", "-a", *_ex(excludes), f"{remote}/", f"{local}/"], self.timeout)
+        return _rsync(
+            ["rsync", "-a", "--partial", "--delete", *_ex(excludes), f"{remote}/", f"{local}/"], self.timeout
+        )
 
 
 class SshTransport(Transport):
@@ -271,7 +298,15 @@ class SshTransport(Transport):
         """@brief rsync a folder from the node."""
         local.mkdir(parents=True, exist_ok=True)
         return _rsync(
-            [*self.rsync_cmd(), *_ex(excludes), f"{self.node.name}:{remote}/", f"{local}/"], self.timeout * 10
+            [
+                *self.rsync_cmd(),
+                "--partial",
+                "--delete",
+                *_ex(excludes),
+                f"{self.node.name}:{remote}/",
+                f"{local}/",
+            ],
+            self.timeout * 10,
         )
 
 

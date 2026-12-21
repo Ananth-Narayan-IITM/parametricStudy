@@ -40,7 +40,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .util import append_line, file_lock, now_epoch, read_csv, write_csv
+from .util import append_line, file_lock, now_epoch, read_csv, repair_csv_tail, write_csv
 
 OBS_HEADER = [
     "epoch",
@@ -299,6 +299,7 @@ class Model:
 
         A damaged observation row is skipped, never fatal.
         """
+        self.repaired = repair_csv_tail(self.obs_file)  # a power cut in the middle of an append
         self.obs = [o for o in (Obs.from_row(r) for r in read_csv(self.obs_file)) if o is not None]
         self.tag_scaling = {}
         for r in read_csv(self.dir / "scaling.csv"):

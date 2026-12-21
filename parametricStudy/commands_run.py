@@ -340,6 +340,8 @@ def execute(ctx: Ctx, selection: dict[str, list[str]]) -> int:
     )
     if summary.interrupted:
         return 130
+    if summary.detached and not summary.disk_full:
+        return 129
     return 0 if summary.ok else 1
 
 
