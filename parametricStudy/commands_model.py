@@ -348,7 +348,9 @@ def cmd_calibrate(ctx: Ctx) -> int:
         )
     ui.ok(f"stored in {target}")
     ctx.log_history(
-        [f"calibrate {BENCH_NAME if builtin else ' '.join(f'{t}/{c}' for t, c in benches)} -> {target}"]
+        [
+            f"calibrated with {BENCH_NAME if builtin else ' '.join(f'{t}/{c}' for t, c in benches)}; stored in {target}"
+        ]
     )
     return 0
 
@@ -473,7 +475,7 @@ def cmd_forget_timings(ctx: Ctx) -> int:
             n = m.forget()
             m.forget_calibration(False)
             ui.ok(f"{n} observation(s) and the calibration forgotten")
-    ctx.log_history([f"forget timings: {what} ({scope})"])
+    ctx.log_history([f"forgot timings: {what} ({scope})"])
     return 0
 
 
@@ -608,5 +610,5 @@ def cmd_core_screening(ctx: Ctx) -> int:
         shutil.rmtree(base, ignore_errors=True)
         if eng.containers is not None:
             eng.containers.teardown()
-    ctx.log_history(["core screening " + " ".join(map(str, cores))])
+    ctx.log_history(["core screening with " + " ".join(map(str, cores)) + " rank(s)"])
     return rc

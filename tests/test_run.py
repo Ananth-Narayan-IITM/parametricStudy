@@ -257,7 +257,7 @@ def test_status_metadata_history_case_views(run, suite):
     rc, out = run(suite, "-m")
     assert "comment-alpha" in out and "runtag-beta" in out
     rc, out = run(suite, "-H")
-    assert "Command" in out
+    assert "result: 8 done" in out and "-y" in out
     rc, out = run(suite, "-c", "c3")
     assert "DONE" in out and "solver iteration" in out
     rc, out = run(suite, "-c", "c33")

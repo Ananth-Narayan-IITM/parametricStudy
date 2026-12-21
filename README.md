@@ -53,7 +53,7 @@ better name exists the old one stays as an alias.
 |---|---|
 | Run modes | `-b --backup` (default), `-d --delete`, `-a --append`, `-T --tag T...` |
 | Run control | `-r --resume`, `-R --rerun C...`, `-X --terminate C...`, `-W --reason`, `-n --dry-run`, `-y --yes` |
-| Inspect | `-l --status` (`-v`), `-m --metadata`, `-c --case`, `-H --history [N]`, `-k --check`, `-P --plan`, `--excel [FILE]` |
+| Inspect | `-l --status` (`-v`), `-m --metadata`, `-c --case`, `-H --history [N]` (the last N blocks of `parametricHistory.txt`), `-k --check`, `-P --plan`, `--excel [FILE]` |
 | Tags and numbers | `-t --delete-tags` (`--unlist`, `--purge`), `-D --delete-cases`, `--renumber-tags T...` (`-S N`), **`--close-gaps`**, `-M --merge-tags`, `--append-from DIR` (`--on-duplicate`, `--prefer-model`) |
 | Nodes | `--stop-node N...` (`--kill-running`), `--start-node N...`, `--clean-nodes`, `--clean-containers` |
 | Scheduling and model | `--schedule MODE`, `-C --calibrate [C...]` (`--node`, `--repeat`, `--default`), `--show-timings` (`--model-show`), `--forget-timings` (`--model-forget`) |
@@ -266,6 +266,37 @@ is re-tried every 10 s.  Every probe feeds the guard and the foreign-load warnin
 `busy - our ranks` per reading, so while one of our cases is in a serial phase (meshing, `decomposePar`) it uses fewer
 cores than ranks and a little foreign load is hidden; a half-second sample can miss a short spike (the window
 softens that, it does not remove it).
+
+## History and what is generated (and how to delete it)
+
+`parametricHistory.txt` has **one block per command**, newest at the bottom:
+
+```
+2026-12-21 14:20:43  poisson@poisson  -a --on-duplicate skip
+    repeated parameter values: 0 run again, 7 skipped
+    append: 1 case(s) ex9
+    result: 1 done, 0 failed, 0 terminated in 00:00:02
+```
+
+The first line is **what was asked** (when, who, the options as typed, without the program name and the study folder).
+The lines under it are **what happened**, never a repeat of the options: cases created, decisions about repeats,
+the result with its duration, reasons (`-W`).  The start and the end of a run share one block.  Only commands that
+change something write to it (not `-l`, `-m`, `-P`, `-n`).
+
+What a study generates and which switch removes it:
+
+| Generated | Holds | Removed by |
+|---|---|---|
+| `tags/<tag>/parametricStudy`, `paramDatabase`, `parametricLogs`, `parametricStatus`, `[backup..]`, `parametricStudy.xlsx` | results, tables, logs, status | `-x` (a tag only: `-t`; single cases: `-D`) |
+| `parametricSuite/` | run state: job list (`jobs.json`), journals of renumber/append, locks, staging | `-x` (it is recreated by the next run) |
+| `paramTimings/` | the study's timing model (what the scheduler learned) | `-x --model`, or `--forget-timings` (all, some tags or nodes) |
+| `parametricHistory.txt` | the history | `--clear-history` (alone, or with `-x`) |
+| everything above | | `-x --all` |
+
+`-x` alone keeps the timing model and the history.  All of them list what goes first, ask for the typed code (`-y`
+skips it, no terminal means no), and `-n` shows without deleting.  `-x` refuses while `parametricSuite/jobs.json` still
+names jobs (they run, or hold results nobody has fetched): `parametricStudy -r` finishes them, `--clean-nodes` cleans
+the nodes afterwards.  After `--clear-history` the next entry starts a new file.
 
 ## Deleting results: the list and the typed code
 

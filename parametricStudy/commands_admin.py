@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import time
 from pathlib import Path
 
-from . import renumber
+from . import history, renumber
 from .appendfrom import cmd_append_from  # noqa: F401 - re-exported for the command table
 from .commands_run import parse_case_ref, selected_tags, show_cases, warn_gaps
 from .config import ConfigError, Study
@@ -201,7 +202,8 @@ def cmd_delete_tags(ctx: Ctx) -> int:
             if t.root != study.root:
                 shutil.rmtree(t.root, ignore_errors=True)
     ctx.log_history(
-        [f"deleted tags {' '.join(t.name for t in tags)} ({what})", f"reason: {ctx.args.reason or '-'}"]
+        [f"deleted: {what} of {', '.join(t.name for t in tags)}"]
+        + ([f"reason: {ctx.args.reason}"] if ctx.args.reason else [])
     )
     ui.ok("done")
     warn_gaps(Ctx(ctx.root, ui, ctx.args))
@@ -224,7 +226,7 @@ def cmd_delete_cases(ctx: Ctx) -> int:
         by.setdefault(t.name, []).append(c)
     for tn, cs in by.items():
         Store(ctx.study, ctx.study.tag(tn)).remove_cases(cs)
-    ctx.log_history([f"deleted cases {' '.join(ctx.args.delete_cases)}"])
+    ctx.log_history([f"deleted: {' '.join(ctx.args.delete_cases)}"])
     ctx.ui.ok("done")
     warn_gaps(Ctx(ctx.root, ctx.ui, ctx.args))
     return 0
@@ -283,9 +285,7 @@ def cmd_close_gaps(ctx: Ctx) -> int:
     if not ui.confirm(f"rename {n} case(s)?", ctx.yes):
         raise UserError("aborted")
     apply_renaming(ctx, plan)
-    ctx.log_history(
-        [f"close gaps{' (one block per tag)' if by_tag else ''}: {n} case(s) renumbered from {start}"]
-    )
+    ctx.log_history([f"{n} case(s) renumbered from {start}{' (one block per tag)' if by_tag else ''}"])
     ui.ok(f"{n} case(s) renumbered; numbers are now {start}..{start + len(all_cases(study)) - 1}")
     return 0
 
@@ -321,7 +321,7 @@ def cmd_renumber(ctx: Ctx) -> int:
     if not ui.confirm(f"rename {count} case(s)?", ctx.yes):
         raise UserError("aborted")
     apply_renaming(ctx, plan)
-    ctx.log_history([f"renumber tags {' '.join(chosen)} from {start}"])
+    ctx.log_history([f"renumbered: {' '.join(chosen)} from {start}"])
     ui.ok("renumbered")
     warn_gaps(Ctx(ctx.root, ui, ctx.args))
     return 0
@@ -330,13 +330,46 @@ def cmd_renumber(ctx: Ctx) -> int:
 # ----------------------------------------------------------------------
 # clean, merge
 # ----------------------------------------------------------------------
+def _registered_jobs(study: Study) -> int:
+    """@brief Number of jobs ``parametricSuite/jobs.json`` still names (running, or results not fetched yet)."""
+    try:
+        data = json.loads((study.root / "parametricSuite" / "jobs.json").read_text())
+    except (OSError, ValueError):
+        return 0
+    return len(data) if isinstance(data, dict) else 0
+
+
 def cmd_clean(ctx: Ctx) -> int:
-    """@brief ``-x``: remove generated results (the timing model is kept unless ``--model``)."""
+    """@brief ``-x``: remove what a study generates.
+
+    Always: results, tables, logs, status, ``[backup..]`` folders, the Excel file and ``parametricSuite`` (the run
+    state: job list, journals, locks, staging).  On request: ``--model`` the timing model (``paramTimings``),
+    ``--clear-history`` the history, ``--all`` all three.  Refused while ``parametricSuite/jobs.json`` still names
+    jobs: they run, or hold results nobody has fetched yet (``-r`` fetches, ``--clean-nodes`` cleans the nodes).
+    """
     study, ui = ctx.study, ctx.ui
-    ui.info(
-        "removes: results, tables, logs, status, [backup..] folders, parametricSuite"
-        + ("; and the study's timing model" if ctx.args.model else "")
-    )
+    all_ = bool(ctx.args.all)
+    model = bool(ctx.args.model or all_)
+    hist = bool(ctx.args.clear_history or all_)
+    open_jobs = _registered_jobs(study)
+    if open_jobs:
+        raise UserError(
+            f"{open_jobs} job(s) are still registered in parametricSuite/jobs.json (running, or their results are not fetched)",
+            "parametricStudy -r fetches or finishes them; if the nodes are gone for good, delete jobs.json by hand",
+        )
+    removes = ["results, tables, logs, status, [backup..] folders, Excel file", "parametricSuite (run state)"]
+    keeps = []
+    if model:
+        removes.append("timing model (paramTimings)")
+    else:
+        keeps.append("the timing model (--model)")
+    if hist:
+        removes.append(f"history ({len(history.blocks(ctx.root))} entries)")
+    else:
+        keeps.append("the history (--clear-history)")
+    ui.info("removes: " + "; ".join(removes))
+    if keeps:
+        ui.info("keeps:   " + ", ".join(keeps) + "; --all removes them too")
     show_cases(ctx, [(t, [c for c, _ in Store(study, t).matrix()]) for t in study.tags], "To be deleted")
     if ctx.dry:
         return 0
@@ -348,14 +381,40 @@ def cmd_clean(ctx: Ctx) -> int:
             shutil.rmtree(p, ignore_errors=True)
     shutil.rmtree(study.root / "parametricSuite", ignore_errors=True)
     (study.root / "parametricStudy.xlsx").unlink(missing_ok=True)
-    if ctx.args.model:
+    if model:
         m = ctx.model
         shutil.rmtree(m.dir, ignore_errors=True)
         if ctx.args.default:
             m.forget_calibration(True)
             ui.info("default model of this PC cleared")
-    ctx.log_history(["clean" + (" + model" if ctx.args.model else "")])
+    if hist:
+        history.clear(ctx.root)  # the entry below starts the new history
+    ctx.log_history(
+        [
+            "removed: results, tables, logs, parametricSuite"
+            + (", timing model" if model else "")
+            + (", the earlier history" if hist else "")
+        ]
+    )
     ui.ok("clean")
+    return 0
+
+
+def cmd_clear_history(ctx: Ctx) -> int:
+    """@brief ``--clear-history``: delete ``parametricHistory.txt`` (nothing else is touched)."""
+    ui = ctx.ui
+    n = len(history.blocks(ctx.root))
+    if not n:
+        ui.info("no history to delete")
+        return 0
+    ui.info(f"the history has {n} entries; it is not used by anything else")
+    if ctx.dry:
+        return 0
+    if not ui.confirm_destructive(f"delete the history ({n} entries)?", ctx.yes):
+        raise UserError("aborted: the history was kept")
+    history.clear(ctx.root)
+    ctx.log_history(["the earlier history was deleted"])
+    ui.ok("history deleted; a new one starts with this entry")
     return 0
 
 
@@ -381,7 +440,7 @@ def cmd_merge_tags(ctx: Ctx) -> int:
     if rows:
         cols = list(dict.fromkeys(h for r in rows for h in r))
         write_csv(dbd / "paramTable.csv", cols, rows)
-    ctx.log_history(["merge tags"])
+    ctx.log_history([f"merged: {len(rows)} case(s) into parametricStudy/"])
     ui.ok(f"merged {len(rows)} case(s) into parametricStudy/ and paramDatabase/")
     return 0
 
@@ -428,7 +487,7 @@ def cmd_terminate_cases(ctx: Ctx, refs: list[str]) -> int:
         ui.warn(
             f"{tn}/{c} is still running after {study.settings.terminate_wait} s: the controlDict must stop on the file ABORT"
         )
-    ctx.log_history([f"terminate {' '.join(refs)}", f"reason: {reason}"])
+    ctx.log_history([f"stopped: {' '.join(refs)}", f"reason: {reason}"])
     return 1 if pending else 0
 
 
@@ -450,7 +509,7 @@ def cmd_stop_node(ctx: Ctx) -> int:
     if ctx.args.terminate == [] or ctx.args.kill_running:
         atomic_write(study.root / "parametricSuite" / "terminate.nodes", "\n".join(names) + "\n")
         ui.warn("running cases on these nodes will be stopped (they become TERMINATED)")
-    ctx.log_history([f"stop node {' '.join(names)}", f"reason: {reason}"])
+    ctx.log_history([f"no new cases on: {' '.join(names)}", f"reason: {reason}"])
     ui.ok(f"{', '.join(names)}: no new case; the running suite re-plans without them")
     return 0
 
@@ -461,7 +520,7 @@ def cmd_start_node(ctx: Ctx) -> int:
     cur = set(f.read_text().split()) if f.is_file() else set()
     if not ctx.dry:
         atomic_write(f, "\n".join(sorted(cur - set(ctx.args.start_node))) + "\n")
-        ctx.log_history([f"start node {' '.join(ctx.args.start_node)}"])
+        ctx.log_history([f"given back: {' '.join(ctx.args.start_node)}"])
     ctx.ui.ok(f"{', '.join(ctx.args.start_node)} given back")
     return 0
 
@@ -523,7 +582,7 @@ def cmd_clean_nodes(ctx: Ctx) -> int:
             removed += 1
         if cont and eng.containers is not None:
             containers += eng.containers.remove_all(n)
-    ctx.log_history([f"clean nodes: {removed} job folder(s), {containers} container(s)"])
+    ctx.log_history([f"removed from the nodes: {removed} job folder(s), {containers} container(s)"])
     ui.ok(f"removed {removed} job folder(s) and {containers} container(s) from the nodes")
     return 0
 
@@ -552,7 +611,7 @@ def cmd_clean_containers(ctx: Ctx) -> int:
         k = eng.containers.remove_all(n)
         total += k
         ui.info(f"{n.name}: {k} container(s) removed")
-    ctx.log_history([f"clean containers ({total})"])
+    ctx.log_history([f"removed: {total} container(s)"])
     ui.ok("done; the next study compiles the solver again on every node")
     return 0
 
@@ -630,7 +689,7 @@ def cmd_toggle(ctx: Ctx) -> int:
         ctx.model.set_status(t.name, c, new)
     ui.table("Toggle", ["case", "tag", "was", "now", ""], rows, status_col="now")
     if changed and not ctx.dry:
-        ctx.log_history([f"toggle {' '.join(refs)} -> {state or 'flip'}", f"reason: {reason}"])
+        ctx.log_history([f"set by hand: {' '.join(refs)} -> {state or 'flipped'}", f"reason: {reason}"])
         try:
             from .report import export_excel
 

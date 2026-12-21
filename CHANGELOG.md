@@ -2,6 +2,13 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
+* History rebuilt for a quick glance: one block per command (when, who, the options without the program name and
+  the study folder), the lines below say what happened and never repeat the options; the start and the result of a run
+  share a block; the long `Command / By:` layout and the `append-from` listing (now 10 lines) are gone.  Old files are
+  still shown by `-H`.
+* Deleting what is generated: `-x` (results, tables, logs, `parametricSuite`), `-x --model` (+ timing model),
+  `-x --clear-history` (+ history), `-x --all` (all), `--clear-history` alone; `-x` is refused while `jobs.json` still
+  names jobs (`tests/test_history.py`).
 * Repeated parameter values (from the legacy script): `-a` (and every run mode, for other tags) shows the NEW case
   against the existing ones (parameters, state, run tag, comment, note) and asks per case: run again / skip / abort,
   `R` / `S` for all remaining; `--on-duplicate keep|skip` and `-y` decide without asking; no terminal aborts before

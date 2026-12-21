@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import shlex
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import history
@@ -27,6 +28,9 @@ class UserError(Exception):
         self.hint = hint
 
 
+_RUN_IDS = itertools.count(1)
+
+
 @dataclass
 class Ctx:
     """@brief Everything a command needs."""
@@ -37,6 +41,7 @@ class Ctx:
     argv: list[str] | None = None
     _study: Study | None = None
     _model: Model | None = None
+    run_id: int = field(default_factory=lambda: next(_RUN_IDS))  # one block of the history per command
 
     @property
     def study(self) -> Study:
@@ -69,14 +74,22 @@ class Ctx:
         return bool(self.args.dry_run)
 
     def command_line(self) -> str:
-        """@brief The command line as typed."""
+        """@brief The options as typed, without the study folder (``run`` when there are none)."""
         argv = self.argv if self.argv is not None else sys.argv[1:]
-        return "parametricStudy " + " ".join(shlex.quote(a) for a in argv)
+        keep = []
+        for a in argv:
+            try:
+                same = not a.startswith("-") and Path(a).expanduser().resolve() == self.root.resolve()
+            except OSError:
+                same = False
+            if not same:
+                keep.append(a)
+        return " ".join(shlex.quote(a) for a in keep) or "run"
 
     def log_history(self, lines: list[str] | None = None) -> None:
         """@brief Add this command to the history (not for dry runs)."""
         if not self.dry:
-            history.add(self.root, self.study.settings.tz, self.command_line(), lines)
+            history.add(self.root, self.study.settings.tz, self.command_line(), lines, self.run_id)
 
     def reason(self, default: str = "") -> str:
         """@brief The ``--reason`` text, asked for when missing and a terminal exists."""
@@ -108,7 +121,10 @@ class Ctx:
                 )
             self.ui.ok("interrupted renumbering rolled back; run it again if you still want it")
             history.add(
-                self.root, self.study.settings.tz, "recovery", ["Interrupted renumbering rolled back"]
+                self.root,
+                self.study.settings.tz,
+                "(automatic recovery)",
+                ["interrupted renumbering rolled back"],
             )
         for d in appendfrom.unfinished(self.root):
             self.ui.warn(
@@ -124,7 +140,10 @@ class Ctx:
                     f"parametricImport/{d.name}/IN_PROGRESS",
                 )
             history.add(
-                self.root, self.study.settings.tz, "recovery", [f"Interrupted import rolled back: {d.name}"]
+                self.root,
+                self.study.settings.tz,
+                "(automatic recovery)",
+                [f"interrupted import rolled back: {d.name}"],
             )
 
     @contextmanager

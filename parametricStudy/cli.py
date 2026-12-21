@@ -139,7 +139,17 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument(
         "--model",
         action="store_true",
-        help="with -x: also remove the study's timing model; with --default as well the default model",
+        help="with -x: also remove the study's timing model (paramTimings); with --default as well the default model",
+    )
+    g.add_argument(
+        "--clear-history",
+        action="store_true",
+        help="delete parametricHistory.txt (alone, or together with -x)",
+    )
+    g.add_argument(
+        "--all",
+        action="store_true",
+        help="with -x: remove everything generated: results, parametricSuite, timing model and history",
     )
 
     g = p.add_argument_group("Run modes (what happens to earlier results; default is --backup)")
@@ -442,6 +452,10 @@ def validate(a: argparse.Namespace) -> None:
         raise UserError("--kill-running is used only with --stop-node")
     if a.model and not a.clean:
         raise UserError("--model is used only with -x")
+    if a.all and not a.clean:
+        raise UserError("--all is used only with -x")
+    if a.clear_history and not a.clean and (cmds or modes):
+        raise UserError("--clear-history is used alone or with -x")
     if a.prefer_model and not a.append_from:
         raise UserError("--prefer-model is used only with --append-from")
     if a.on_duplicate and cmds and not a.append_from:
@@ -587,6 +601,7 @@ def select_command(ctx: Ctx):
             False,
         ),
         (a.clean, adm.cmd_clean, True),
+        (a.clear_history, adm.cmd_clear_history, True),
         (a.toggle is not None, adm.cmd_toggle, True),
         (bool(a.case), run.cmd_case, False),
         (bool(a.rerun), run.cmd_rerun, True),

@@ -398,8 +398,7 @@ def cmd_run(ctx: Ctx) -> int:
         ran = [f"{r.case.tag}/{r.case.name}" for r in repeats if f"{r.case.tag}/{r.case.name}" not in skipped]
         ctx.log_history(
             [
-                "repeated parameter values decided",
-                f"run again: {len(ran)}; skipped: {len(skipped)}",
+                f"repeated parameter values: {len(ran)} run again, {len(skipped)} skipped",
             ]
         )
     if not new:
@@ -450,7 +449,9 @@ def cmd_run(ctx: Ctx) -> int:
         rows = [(c.name, c.values) for c in by_tag.get(t.name, [])]
         Store(study, t).add_cases(rows)
         Store(study, t).rebuild_table()
-    ctx.log_history([f"mode: {mode}", f"cases: {len(new)} ({new[0].name} .. {new[-1].name})"])
+    span = f"{new[0].name} .. {new[-1].name}" if len(new) > 1 else new[0].name
+    label = {"append": "append", "delete": "new run, earlier results deleted"}.get(mode, "new run")
+    ctx.log_history([f"{label}: {len(new)} case(s) {span}"])
     selection = {t: [c.name for c in cs] for t, cs in by_tag.items()}
     return execute(ctx, selection)
 
@@ -489,8 +490,17 @@ def execute(ctx: Ctx, selection: dict[str, list[str]]) -> int:
         ui.info(f"Excel report: {path}")
     except OSError as exc:
         ui.warn(f"Excel report not written: {exc}")
+    extra = f", {summary.skipped} skipped" if summary.skipped else ""
+    note = (
+        "; detached, the jobs run on"
+        if summary.detached
+        else ("; interrupted" if summary.interrupted else "")
+    )
     ctx.log_history(
-        [f"result: {summary.done} done, {summary.failed} failed, {summary.terminated} terminated"]
+        [
+            f"result: {summary.done} done, {summary.failed} failed, {summary.terminated} terminated{extra} "
+            f"in {fmt_duration(time.time() - t0)}{note}"
+        ]
     )
     if summary.interrupted:
         return 130
@@ -513,7 +523,7 @@ def cmd_resume(ctx: Ctx) -> int:
         for t, cs in sel.items():
             ctx.ui.info(f"{t}: {', '.join(cs)}")
         return 0
-    ctx.log_history([f"resume {n} case(s)"])
+    ctx.log_history([f"resume: {n} case(s) to finish"])
     return execute(ctx, sel)
 
 
@@ -569,7 +579,6 @@ def cmd_rerun(ctx: Ctx) -> int:
             shutil.rmtree(st.tag.study_dir / c, ignore_errors=True)
             st.update(c, state="PENDING", node=None, start=None, end=None, elapsed=None, rc=None, reason=None)
         st.rebuild_table()
-    ctx.log_history([f"rerun {' '.join(ctx.args.rerun)}"])
     return execute(ctx, sel)
 
 

@@ -123,7 +123,7 @@ def test_power_cut_at_every_stage_is_rolled_back_and_the_rerun_finishes(golden, 
     assert numbers(root, "alpha") == [1, 3, 5] and numbers(root, "beta") == [2, 4, 6]
     check_data_follows_names(root)
     assert not leftovers(root) and not renumber.pending(root)
-    assert "Interrupted renumbering rolled back" in (root / "parametricHistory.txt").read_text()
+    assert "interrupted renumbering rolled back" in (root / "parametricHistory.txt").read_text()
 
 
 def test_a_cut_inside_the_rollback_itself_is_repaired_by_the_next_rollback(golden, tmp_path, monkeypatch):

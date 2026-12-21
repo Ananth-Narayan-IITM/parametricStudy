@@ -130,7 +130,7 @@ def test_the_dry_run_lists_the_repeats_and_changes_nothing(run, done):
 def test_the_decision_goes_into_the_history(run, done, monkeypatch):
     ask(monkeypatch, ["s", "s", "s", "s"])
     run(done, "-a")
-    assert "repeated parameter values decided" in (done / "parametricHistory.txt").read_text()
+    assert "repeated parameter values: 0 run again, 4 skipped" in (done / "parametricHistory.txt").read_text()
 
 
 def test_another_tag_with_the_same_values_asks_in_a_fresh_run_too(run, tmp_path):

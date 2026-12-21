@@ -768,15 +768,20 @@ def apply_import(
         ui.error("the append did not finish; undoing it")
         for p in rollback(study.root, j.dir):
             ui.error(p)
-        ctx.log_history(["append failed and was rolled back", f"From: {src_dir}"])
+        ctx.log_history([f"failed and rolled back: nothing was added (from {src_dir})"])
         raise
     ctx.model.load()
     ctx.log_history(
         [
-            f"append-from {src_dir}: {len(copy)} case(s) {copy[0].new}..{copy[-1].new} (duplicates {dup_action}, "
-            f"skipped {skipped}; model conflicts kept: {prefer})",
-            f"backup of replaced tables: {j.dir.relative_to(study.root)}/backup",
-            *[f"  {r.dest}: {r.old} -> {r.new}" for r in copy[:50]],
+            f"from {src_dir}: {len(copy)} case(s) {copy[0].new} .. {copy[-1].new}; "
+            f"duplicates {dup_action}, {skipped} skipped; model conflicts: {prefer}",
+            f"undo information: {j.dir.relative_to(study.root)}",
+            *[f"  {r.dest}: {r.old} -> {r.new}" for r in copy[:10]],
+            *(
+                [f"  ... and {len(copy) - 10} more (parametricImport has the full list)"]
+                if len(copy) > 10
+                else []
+            ),
         ]
     )
     ui.ok(f"{len(copy)} case(s) added ({copy[0].new} .. {copy[-1].new}); {len(add)} observation(s) added")

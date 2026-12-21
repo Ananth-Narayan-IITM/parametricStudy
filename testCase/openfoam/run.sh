@@ -63,5 +63,9 @@ ps -l -v | grep -E "TERMINATED|DONE" | head -4
 ps -r -y | tail -3
 step "calibrate the node with the built-in benchmark"; ps -C --bench-seconds 3 --repeat 1 --node local
 step "what is left on the nodes"; ps --clean-nodes -n
-step "clean"; ps -x -y
+step "clean: results and the run state; the timing model and the history stay"; ps -x -y
+ls "$STUDY"
+step "delete the history on its own"; ps --clear-history -y; head -6 "$STUDY/parametricHistory.txt"
+step "clean everything generated (results, run state, timing model, history)"; ps -x --all -y | tail -3
+ls "$STUDY"
 echo; echo "Test finished; work folder: $WORK"

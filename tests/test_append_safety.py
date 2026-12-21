@@ -499,7 +499,7 @@ def test_power_cut_at_every_step_is_rolled_back_by_the_next_command(tmp_path, k)
     r = cli(a, "--close-gaps", "-y")
     assert r.returncode == 0 and "did not finish" in r.stdout + r.stderr, r.stdout + r.stderr
     assert snapshot(a) == before and not appendfrom.unfinished(a)
-    assert "Interrupted import rolled back" in (a / "parametricHistory.txt").read_text()
+    assert "interrupted import rolled back" in (a / "parametricHistory.txt").read_text()
     # and the import can simply be run again
     assert cli(a, "--append-from", str(b), "-y").returncode == 0
     assert set(matrix_of(a, "alpha")) == {"c1", "c2", "c3", "c6", "c7"}
