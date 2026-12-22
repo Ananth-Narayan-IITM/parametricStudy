@@ -123,19 +123,25 @@ Running many tags and looking back later is confusing without the notes of what 
 
 ```
 allParametric -o "residuals of tag1 stall after 300 it\n- try a finer mesh"   # append a note (markdown; \n = new line)
-allParametric -o --about tag1 step3                        # no text: opens $EDITOR (or reads standard input); about tag1/step3
+allParametric -o --about tag1 step3                        # no text: opens vim with the earlier notes; this one is about tag1/step3
 allParametric -o --from-file notes.md                      # or take the markdown from a file ( - = standard input )
-allParametric -O                                           # read them all (-O 3: the newest 3; -O --about tag1: only those)
-allParametric --pdf                                        # parametricObservations.pdf (or --pdf FILE)
+allParametric -O                                           # preview in the PDF viewer (-O 3: newest 3; --about tag1; --text: terminal)
+allParametric --pdf                                        # parametricObservations.pdf (or --pdf FILE), opened in the viewer
 ```
 
-* One file, `parametricObservations.md`, plain markdown: lists, `**bold**`, `` `code` ``, tables, headings.  A note is
-  **only appended** (numbered, with time and user); nothing rewrites or deletes it, not even `-x --all`.  It works at any
+* One file, `parametricObservations.md`, plain markdown: lists, `**bold**`, `` `code` ``, tables, headings.  Notes are
+  numbered with time and user; `-x --all` never deletes them.  It works at any
   time, also while a run is going and with several people writing (the file is locked while a note is added).
 * The PDF carries the identification in the text (study folder, case prefix, tags, cases and their states, observations
   and their time span, program version, who and when, a short checksum of the notes file) and in the PDF properties
   (title, author, subject, keywords with the tags and the checksum, creator).
-* `-o` without text opens your editor (`$VISUAL`, `$EDITOR`, else nano/vim/vi): write, correct, save, quit.
+* `-o` without text always opens **vim** (no choice of editor; if vim is missing it is installed with the package manager of
+  the PC, e.g. `sudo apt-get install -y vim`).  The buffer holds all earlier notes, so you see what you wrote and may correct
+  it, and a new empty observation waits at the end with the cursor there.  Save and quit (`:wq`) to keep it; `:q!` throws
+  the edit away; an empty new note is dropped.  The version before is kept as `parametricObservations.md.bak`; a note
+  somebody else added meanwhile is kept.  `-o "text"` still appends a short note directly.
+* `-O` renders the notes (markdown) as a PDF **preview in the default PDF viewer** (`--text`: in the terminal; without a
+  display or terminal it prints them), `--pdf` writes the PDF and opens it (`--no-open`: do not open).
 * The PDF uses the colours of the allParametric theme (`--theme`).
 * Template: `allParametric --pdf-template-init` writes `system/observationTemplate.json`: `title`, `subtitle`, `header`,
   `footer`, `logo`, `page` (A4/A3/LETTER), `orientation`, `font`, `fontSize`, `margin_mm`, `author`, `colors` (override

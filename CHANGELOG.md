@@ -2,8 +2,11 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
-* `-o` without text always opens an editor (`$VISUAL`, `$EDITOR`, else `sensible-editor`, `editor`, nano, vim, vi), so
-  mistakes can be corrected; standard input only without a terminal. The PDF is redesigned: the colours come from the
+* `-o` without text always opens vim (installed with the package manager when missing; no `$EDITOR`) on all earlier notes
+  plus an empty new one: earlier notes can be corrected, the previous version is kept as `.bak`, a note added by somebody
+  else meanwhile is kept. `-O` renders the notes as a PDF preview in the default viewer (`--text` for the terminal), `--pdf`
+  opens the PDF it wrote (`--no-open` to skip). New PDF look: stat tiles, a stripe and card per tag in tag colours,
+  tinted case states, note cards. The PDF is redesigned: the colours come from the
   allParametric theme (`--theme`), a banner, a tag table with the comment and note of every tag, coloured case states and
   cards for the notes. Template placeholders: `{study} {tags} {ncases} {done} {nobs} ...` and `{TAGNAME.comment}`,
   `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`, `.done`; `intro` and `tagBlock` are markdown texts.

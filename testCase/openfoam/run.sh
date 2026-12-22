@@ -53,9 +53,9 @@ step "Excel report"; ps --excel "$WORK/report.xlsx"
 step "observations: notes in markdown, appended at any time (without text, -o opens your editor)"
 ps -o "tag1 meshes look fine; the coarse one is the fastest\n\n- residuals flat after 300 iterations" --about tag1 step1
 ps -o "**tag2** viscosity has little effect on the run time" --about tag2
-ps -O
+ps -O --text
 step "the same notes as a PDF (colours of the allParametric theme, template system/observationTemplate.json)"
-ps --pdf "$WORK/observations.pdf"
+ps --pdf "$WORK/observations.pdf" --no-open
 [ "$MODE" = quick ] && { echo; echo "Quick run finished; work folder: $WORK"; exit 0; }
 [ "$MODE" = big ] && { echo; echo "Big run finished; work folder: $WORK"; exit 0; }
 

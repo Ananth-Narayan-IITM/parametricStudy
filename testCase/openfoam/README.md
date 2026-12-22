@@ -80,13 +80,13 @@ allParametric -C step1 --node node3 --repeat 3            # only a new node, mea
 Write down what you see while the tags run; looking back is much easier:
 
 ```
-allParametric -o                                   # opens your editor ($VISUAL, $EDITOR, else nano/vim/vi); fix mistakes, save, quit
+allParametric -o                                   # opens vim with the earlier notes (installed when missing); type, :wq
 allParametric -o "tag1: Ny 200 is slow\n- try Nx 300" --about tag1 step3   # or a short note directly
-allParametric -O                                   # read the notes (-O 3: the newest 3; -O --about tag1)
+allParametric -O                                   # preview of the notes in the PDF viewer (-O 3; --about tag1; --text)
 allParametric --pdf                                # parametricObservations.pdf
 ```
 
-Notes are markdown, only ever appended (`parametricObservations.md`), also while a run is going.  `--pdf` prints the
+Notes are markdown (`parametricObservations.md`), written also while a run is going.  `--pdf` prints the
 identification of the study, the tags with their comments, the cases with coloured states and your notes, in the colours
 of the allParametric theme (`--theme`).  `system/observationTemplate.json` is the template: title, header and footer
 text, page, font, colours, sections and `intro`/`tagBlock` texts with placeholders such as `{tag1.comment}`,

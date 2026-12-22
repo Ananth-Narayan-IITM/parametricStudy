@@ -143,12 +143,102 @@ def test_the_pdf_takes_the_colours_of_the_theme():
     assert pal["accent"].lower() == "#112233" and pal["tag"] == "#abcdef"
 
 
-def test_an_editor_is_found_without_editor_variables(monkeypatch):
+def fake_vim(tmp_path, script: str):
+    """@brief A stand-in for vim: runs ``script`` on the last argument (the file)."""
+    f = tmp_path / "fakevim"
+    f.write_text(f'#!/bin/bash\nfile="${{@: -1}}"\n{script}\n')
+    f.chmod(0o755)
+    return str(f)
+
+
+def test_o_opens_vim_with_the_earlier_notes_and_saves_the_new_one(run, tmp_path, monkeypatch):
     from parametricStudy import observations as obs
 
-    monkeypatch.delenv("VISUAL", raising=False)
-    monkeypatch.delenv("EDITOR", raising=False)
-    monkeypatch.setattr(obs.shutil, "which", lambda n: "/usr/bin/nano" if n == "nano" else None)
-    assert obs.editor_command() == ["nano"]
-    monkeypatch.setenv("EDITOR", "code -w")
-    assert obs.editor_command() == ["code", "-w"]
+    root = make_suite(tmp_path / "s", tags=("a",), m="1 2", t="1")
+    assert run(root, "-o", "old note one")[0] == 0
+    seen = tmp_path / "seen.txt"
+    monkeypatch.setattr(obs, "interactive", lambda: True)
+    monkeypatch.setattr(obs, "VIM", fake_vim(tmp_path, f'cp "$file" {seen}; echo "typed in vim" >> "$file"'))
+    rc, out = run(root, "-o", "--about", "a")
+    assert rc == 0 and "1 added" in out, out
+    assert "old note one" in seen.read_text(), "the earlier notes are in the vim buffer"
+    text = (root / FILE).read_text()
+    assert "typed in vim" in text and "## Observation 2 ·" in text and "· a\n" in text
+    assert (root / (FILE + ".bak")).read_text().count("## Observation") == 1, "the version before is kept"
+
+
+def test_vim_can_correct_an_old_note_and_an_untouched_buffer_changes_nothing(run, tmp_path, monkeypatch):
+    from parametricStudy import observations as obs
+
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    assert run(root, "-o", "wrong value")[0] == 0
+    monkeypatch.setattr(obs, "interactive", lambda: True)
+    monkeypatch.setattr(obs, "VIM", fake_vim(tmp_path, 'sed -i "s/wrong value/right value/" "$file"'))
+    rc, out = run(root, "-o")
+    assert rc == 0 and "0 added, 1 changed" in out, out
+    text = (root / FILE).read_text()
+    assert "right value" in text and "wrong value" not in text and text.count("## Observation") == 1
+    before = text
+    monkeypatch.setattr(obs, "VIM", fake_vim(tmp_path, "true"))
+    rc, out = run(root, "-o")
+    assert rc == 0 and (root / FILE).read_text() == before
+
+
+def test_a_note_written_by_somebody_else_while_vim_is_open_is_kept(run, tmp_path, monkeypatch):
+    from parametricStudy import observations as obs
+
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    assert run(root, "-o", "first")[0] == 0
+    other = obs.compose(root, "UTC", "from a colleague", "a")
+    monkeypatch.setattr(obs, "interactive", lambda: True)
+    monkeypatch.setattr(
+        obs,
+        "VIM",
+        fake_vim(tmp_path, f'printf "\\n%s" {other!r} >> {root / FILE}; echo "mine" >> "$file"'),
+    )
+    rc, out = run(root, "-o")
+    text = (root / FILE).read_text()
+    assert rc == 0 and "from a colleague" in text and "mine" in text, out
+
+
+def test_a_missing_vim_is_installed_with_the_package_manager(monkeypatch):
+    from parametricStudy import observations as obs
+
+    calls = []
+    present = {"vim": False}
+    monkeypatch.setattr(
+        obs.shutil,
+        "which",
+        lambda n: (
+            "/usr/bin/vim"
+            if n == "vim" and present["vim"]
+            else ("/usr/bin/apt-get" if n == "apt-get" else None)
+        ),
+    )
+    monkeypatch.setattr(obs.os, "geteuid", lambda: 0)
+
+    def fake_run(cmd, check=False):
+        calls.append(cmd)
+        present["vim"] = True
+        return type("R", (), {"returncode": 0})()
+
+    monkeypatch.setattr(obs.subprocess, "run", fake_run)
+    assert obs.ensure_vim(lambda m: None) == "/usr/bin/vim"
+    assert calls == [["apt-get", "install", "-y", "vim"]]
+    present["vim"] = False
+    monkeypatch.setattr(obs.subprocess, "run", lambda cmd, check=False: type("R", (), {"returncode": 1})())
+    try:
+        obs.ensure_vim(lambda m: None)
+    except RuntimeError as exc:
+        assert "apt-get install -y vim" in str(exc)
+    else:
+        raise AssertionError("a failed installation must be reported")
+
+
+def test_O_prints_in_the_terminal_without_a_viewer_and_pdf_writes_without_opening(run, tmp_path):
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    assert run(root, "-o", "shown **bold**")[0] == 0
+    rc, out = run(root, "-O")
+    assert rc == 0 and "shown" in out, "no terminal and no display: the notes are printed"
+    rc, out = run(root, "--pdf", str(tmp_path / "v.pdf"), "--no-open")
+    assert rc == 0 and (tmp_path / "v.pdf").is_file() and "opened in" not in out

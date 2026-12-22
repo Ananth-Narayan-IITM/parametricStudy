@@ -33,7 +33,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from . import __version__
-from .util import fmt_time, now_epoch
+from .util import atomic_write, fmt_time, now_epoch
 
 FILE = "parametricObservations.md"
 _HEAD = re.compile(r"^## Observation (\d+) · (.+?) · (.+?) · (.*)$")
@@ -59,18 +59,11 @@ def file_of(root: Path) -> Path:
     return root / FILE
 
 
-def read(root: Path) -> list[Entry]:
-    """@brief All observations, oldest first.
-
-    @param root Study folder.
-    @return Entries (empty when the file does not exist).
-    """
-    f = file_of(root)
-    if not f.is_file():
-        return []
+def parse(text: str) -> list[Entry]:
+    """@brief The observations of a markdown text, oldest first."""
     out: list[Entry] = []
     cur: Entry | None = None
-    for ln in f.read_text(errors="replace").splitlines():
+    for ln in text.splitlines():
         m = _HEAD.match(ln)
         if m:
             cur = Entry(int(m.group(1)), m.group(2), m.group(3), m.group(4), "")
@@ -80,6 +73,12 @@ def read(root: Path) -> list[Entry]:
     for e in out:
         e.body = e.body.strip("\n")
     return out
+
+
+def read(root: Path) -> list[Entry]:
+    """@brief All observations of a study, oldest first (empty when the file does not exist)."""
+    f = file_of(root)
+    return parse(f.read_text(errors="replace")) if f.is_file() else []
 
 
 def clean_text(text: str) -> str:
@@ -113,7 +112,7 @@ def append(root: Path, tz: str, text: str, scope: str) -> Entry:
         fcntl.flock(fh, fcntl.LOCK_EX)
         if fh.tell() == 0:
             fh.write(
-                f"# Observations: {root}\n\nAppend with  allParametric -o  (never rewritten by the tool).\n"
+                f"# Observations: {root}\n\nWritten with  allParametric -o  (vim: earlier notes can be corrected; the version before is kept as .bak).\n"
             )
         block = compose(root, tz, text, scope)
         fh.write("\n" + block)
@@ -122,42 +121,156 @@ def append(root: Path, tz: str, text: str, scope: str) -> Entry:
     return read(root)[-1]
 
 
-def editor_command() -> list[str]:
-    """@brief The editor to open: ``$VISUAL``, ``$EDITOR``, else the first one found on this PC.
+VIM = "vim"  # the editor of the observations is always vim (tests replace it by a script)
+MARKER = "<!-- allParametric: write your new observation below this line (markdown); everything above can be edited too. -->"
 
-    @return Command words, or an empty list when no editor exists.
+
+def interactive() -> bool:
+    """@brief Is there a terminal for the editor?"""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def install_command() -> list[str] | None:
+    """@brief The command that installs vim with the package manager of this PC (``None`` when none is known)."""
+    sudo = [] if os.geteuid() == 0 else ["sudo"]
+    for mgr, args in (
+        ("apt-get", ["apt-get", "install", "-y", "vim"]),
+        ("dnf", ["dnf", "install", "-y", "vim-enhanced"]),
+        ("yum", ["yum", "install", "-y", "vim-enhanced"]),
+        ("pacman", ["pacman", "-S", "--noconfirm", "vim"]),
+        ("zypper", ["zypper", "--non-interactive", "install", "vim"]),
+        ("apk", ["apk", "add", "vim"]),
+    ):
+        if shutil.which(mgr):
+            return [*sudo, *args]
+    if shutil.which("brew"):
+        return ["brew", "install", "vim"]
+    return None
+
+
+def ensure_vim(say=print) -> str:
+    """@brief Make sure vim exists: install it with the package manager when it is missing.
+
+    @param say Function that prints a message.
+    @return The path of vim.
+    @throws RuntimeError when vim is missing and cannot be installed.
     """
-    for var in ("VISUAL", "EDITOR"):
-        if os.environ.get(var, "").strip():
-            return os.environ[var].split()
-    for name in ("sensible-editor", "editor", "nano", "pico", "vim", "vi", "emacs"):
-        if shutil.which(name):
-            return [name]
-    return []
+    path = shutil.which(VIM)
+    if path:
+        return path
+    cmd = install_command()
+    if cmd is None:
+        raise RuntimeError("vim is not installed and no package manager was found: install vim by hand")
+    say(f"vim is not installed; installing it:  {' '.join(cmd)}")
+    if subprocess.run(cmd, check=False).returncode != 0 or not shutil.which(VIM):
+        raise RuntimeError(f"vim could not be installed; run by hand:  {' '.join(cmd)}")
+    return shutil.which(VIM) or VIM
 
 
-def from_editor(initial: str = "", hint: str = "") -> str:
-    """@brief Let the user write the text in an editor (so mistakes can be corrected); standard input without a terminal.
+def renumber_text(text: str) -> str:
+    """@brief Number the observation headings 1, 2, 3 ... in file order (after a hand edit)."""
+    n = 0
 
-    @param initial Text placed in the editor after the help comment.
-    @param hint Extra lines for the help comment (known tags and cases).
-    @return The text without the help comment.
-    @throws RuntimeError when a terminal exists but no editor can be found.
+    def one(m: re.Match) -> str:
+        nonlocal n
+        n += 1
+        return f"## Observation {n} · {m.group(2)}"
+
+    return re.sub(r"^## Observation (\d+) · (.*)$", one, text, flags=re.M)
+
+
+def edit_in_vim(root: Path, tz: str, scope: str, say=print) -> tuple[int, int, str]:
+    """@brief Open vim on all observations with an empty new one at the end; save what the user typed.
+
+    The earlier notes are in the buffer so the user sees what was written and may correct it.  The version before the
+    edit is kept as ``parametricObservations.md.bak``.  When somebody else added a note meanwhile, only the lines the
+    user added at the end are appended to the file on disk (nothing is lost); an edit of the old part then goes to a
+    ``.conflict`` file.
+
+    @param root Study folder.
+    @param tz Time zone name.
+    @param scope Scope for the new observation (``--about``).
+    @param say Function that prints a message.
+    @return ``(observations added, observations changed or removed, status text)``.
+    @throws RuntimeError when vim is missing and cannot be installed.
     """
-    if sys.stdin.isatty() and sys.stdout.isatty():
-        ed = editor_command()
-        if not ed:
-            raise RuntimeError("no text editor found: set EDITOR (for example  export EDITOR=nano)")
-        help_text = HELP_TEXT.replace("-->\n", (hint + "-->\n") if hint else "-->\n")
-        with tempfile.NamedTemporaryFile("w+", suffix=".md", delete=False) as tf:
-            tf.write(help_text + initial)
-            name = tf.name
-        try:
-            subprocess.run([*ed, name], check=False)
-            return clean_text(Path(name).read_text())
-        finally:
-            Path(name).unlink(missing_ok=True)
-    return clean_text(sys.stdin.read())
+    vim = ensure_vim(say)
+    f = file_of(root)
+    original = f.read_text() if f.is_file() else ""
+    old_entries = read(root)
+    head = compose(root, tz, "", scope).rstrip("\n")
+    base = original if original else f"# Observations: {root}\n"
+    work = base.rstrip("\n") + "\n\n" + head + "\n\n" + MARKER + "\n\n"
+    with tempfile.NamedTemporaryFile("w+", suffix=".md", prefix="observations-", delete=False) as tf:
+        tf.write(work)
+        name = tf.name
+    try:
+        subprocess.run(
+            [vim, "-c", "set filetype=markdown wrap linebreak", "-c", "startinsert", "+", name], check=False
+        )
+        edited = Path(name).read_text()
+    finally:
+        Path(name).unlink(missing_ok=True)
+    edited = edited.replace(MARKER, "")
+    edited = re.sub(r"\n+\Z", "\n", edited)
+    # an empty new observation (nothing typed under its heading) is dropped
+    edited = re.sub(r"\n*^## Observation \d+ · [^\n]*\n\s*\Z", "\n", edited, flags=re.M)
+    edited = renumber_text(edited.rstrip("\n") + "\n")
+    if edited.strip() == original.strip() or (not original and not read_text(edited)):
+        return 0, 0, "nothing was typed: nothing changed"
+    new_entries = parse(edited)
+    added = max(0, len(new_entries) - len(old_entries))
+    changed = sum(1 for a, b in zip(old_entries, new_entries) if (a.body, a.scope) != (b.body, b.scope))
+    changed += max(0, len(old_entries) - len(new_entries))
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with open(f, "a+") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        fh.seek(0)
+        now = fh.read()
+        if now != original:  # somebody wrote while vim was open
+            if edited.startswith(original.rstrip("\n")):
+                extra = edited[len(original.rstrip("\n")) :]
+                atomic_write(f, renumber_text(now.rstrip("\n") + "\n" + extra))
+                return added, 0, "somebody wrote meanwhile: your new text was appended after theirs"
+            alt = f.with_suffix(".md.conflict")
+            atomic_write(alt, edited)
+            return (
+                0,
+                0,
+                f"the file changed while you edited and so did the old part: your version is in {alt.name}",
+            )
+        if original:
+            atomic_write(f.with_suffix(".md.bak"), original)
+        atomic_write(f, edited)
+    return added, changed, "saved" + (f" (the version before is {f.name[:-3]}.md.bak)" if original else "")
+
+
+def read_text(text: str) -> list[Entry]:
+    """@brief The observations of a markdown text."""
+    return parse(text)
+
+
+def open_viewer(path: Path) -> bool:
+    """@brief Open a file in the default viewer of the desktop (only with a terminal and a display).
+
+    @param path File to open.
+    @return ``True`` when a viewer was started.
+    """
+    if not (sys.stdout.isatty() and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))):
+        return False
+    for opener in ("xdg-open", "gio", "open"):
+        exe = shutil.which(opener)
+        if exe:
+            cmd = [exe, "open", str(path)] if opener == "gio" else [exe, str(path)]
+            subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return True
+    return False
 
 
 def matches(e: Entry, about: list[str]) -> bool:
@@ -495,6 +608,7 @@ def build_pdf(
     from reportlab.platypus import (
         BaseDocTemplate,
         Frame,
+        HRFlowable,
         Image,
         PageBreak,
         PageTemplate,
@@ -510,7 +624,6 @@ def build_pdf(
     pal = palette(theme or DEFAULT_THEME, tpl.get("colors") or {})  # type: ignore[arg-type]
     hx = colors.HexColor
     accent, tagc = hx(pal["accent"]), hx(pal["tag"])
-    light = colors.Color(accent.red, accent.green, accent.blue, alpha=0.12)
     page = {"A4": A4, "A3": A3, "LETTER": LETTER}.get(str(tpl["page"]).upper(), A4)
     if str(tpl["orientation"]).lower() == "landscape":
         page = landscape(page)
@@ -653,12 +766,38 @@ def build_pdf(
     def p(text: str, st: str = "cell") -> Paragraph:
         return Paragraph(escape(text), styles[st])
 
-    # banner: title on a band in the colour of the theme's table header
+    cycle = [pal[k] for k in ("tag", "node", "ok", "warn", "running", "terminated", "accent")]
+    tag_color = {n: cycle[k % len(cycle)] for k, n in enumerate(infos)}
+
+    def tint(c: str, a: float = 0.14):
+        h = hx(c)
+        return colors.Color(h.red, h.green, h.blue, alpha=a)
+
+    def heading(text: str) -> Table:
+        """@brief Section heading: a coloured square, the text and a rule."""
+        t = Table(
+            [[Paragraph("", styles["body"]), Paragraph(escape(text), styles["h2"])]],
+            colWidths=[5 * mm, width - 5 * mm],
+        )
+        t.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (0, 0), tagc),
+                    ("LINEBELOW", (0, 0), (-1, 0), 1.2, accent),
+                    ("LEFTPADDING", (1, 0), (1, 0), 8),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+                    ("TOPPADDING", (0, 0), (-1, -1), 0),
+                ]
+            )
+        )
+        return Table([[t]], colWidths=[width], style=[("TOPPADDING", (0, 0), (-1, -1), base)])
+
+    # banner: title on a band in the colour of the theme's table header, a stripe of tag colours below
     band = [
         [
             Paragraph(
                 f'<font color="#ffffff">{escape(title)}</font>',
-                style("b1", fontName=bold, fontSize=base * 1.9),
+                style("b1", fontName=bold, fontSize=base * 2.1),
             )
         ]
     ]
@@ -675,79 +814,121 @@ def build_pdf(
         TableStyle(
             [
                 ("BACKGROUND", (0, 0), (-1, -1), hx(pal["headerBg"])),
-                ("LEFTPADDING", (0, 0), (-1, -1), 12),
-                ("TOPPADDING", (0, 0), (-1, -1), 8),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-                ("LINEBELOW", (0, -1), (-1, -1), 3, tagc),
+                ("LEFTPADDING", (0, 0), (-1, -1), 14),
+                ("TOPPADDING", (0, 0), (-1, 0), 14),
+                ("BOTTOMPADDING", (0, -1), (-1, -1), 12),
             ]
         )
     )
-    story += [bt, Spacer(1, base)]
+    story.append(bt)
+    if infos:  # a stripe with one segment per tag
+        seg = width / len(infos)
+        stripe = Table([[""] * len(infos)], colWidths=[seg] * len(infos), rowHeights=[4])
+        stripe.setStyle(
+            TableStyle([("BACKGROUND", (k, 0), (k, 0), hx(c)) for k, c in enumerate(tag_color.values())])
+        )
+        story.append(stripe)
+    story.append(Spacer(1, base))
+    # statistics tiles
+    tiles = [("cases", str(ncases), pal["accent"]), ("tags", str(len(infos)), pal["tag"])]
+    for stname in ("DONE", "RUNNING", "FAILED", "TERMINATED"):
+        if states.get(stname):
+            tiles.append((stname.lower(), str(states[stname]), pal.get(stname.lower(), pal["accent"])))
+    tiles.append(("notes", str(len(entries)), pal["node"]))
+    cells = [
+        [
+            Paragraph(
+                f'<font color="{c}" size="{base * 2}"><b>{v}</b></font><br/><font color="#666666" size="{base * 0.8}">{escape(k)}</font>',
+                style("tile", alignment=1, leading=base * 2.2),
+            )
+            for k, v, c in tiles
+        ]
+    ]
+    tt = Table(cells, colWidths=[width / len(tiles)] * len(tiles))
+    tt.setStyle(
+        TableStyle(
+            [
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.lightgrey),
+                ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.lightgrey),
+            ]
+            + [("BACKGROUND", (k, 0), (k, 0), tint(c, 0.08)) for k, (_, _, c) in enumerate(tiles)]
+            + [("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]
+        )
+    )
+    story += [tt, Spacer(1, base * 0.5)]
     if tpl["intro"]:
         story += markdown_flowables(f(tpl["intro"]), styles, base, width)
 
-    secs = [str(s) for s in tpl["sections"]]  # type: ignore[union-attr]
+    secs = [str(x) for x in tpl["sections"]]  # type: ignore[union-attr]
     grid = [("GRID", (0, 0), (-1, -1), 0.3, colors.lightgrey), ("VALIGN", (0, 0), (-1, -1), "TOP")]
+    zebra = ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, hx("#f6f8fa")])
+    head_bg = ("BACKGROUND", (0, 0), (-1, 0), tint(pal["accent"], 0.18))
     if "identification" in secs:
-        story.append(Paragraph("Identification", styles["h2"]))
+        story.append(heading("Identification"))
         rows = [[Paragraph(f"<b>{escape(k)}</b>", styles["cell"]), p(v)] for k, v in ident.items()]
         tb = Table(rows, colWidths=[width * 0.2, width * 0.8], hAlign="LEFT")
-        tb.setStyle(TableStyle([*grid, ("BACKGROUND", (0, 0), (0, -1), light)]))
-        story += [tb, Spacer(1, base)]
+        tb.setStyle(TableStyle([*grid, ("BACKGROUND", (0, 0), (0, -1), tint(pal["accent"], 0.12))]))
+        story += [Spacer(1, 4), tb]
     if "tags" in secs and infos:
-        story.append(Paragraph("Tags", styles["h2"]))
-        rows = [
-            [
-                Paragraph(f"<b>{h}</b>", styles["cell"])
-                for h in ("tag", "type", "ranks", "parameters", "done", "runTag")
-            ]
-        ]
+        story.append(heading("Tags"))
+        story.append(Spacer(1, 4))
         for n, i in infos.items():
-            rows.append(
-                [
-                    Paragraph(f'<font color="{pal["tag"]}"><b>{escape(n)}</b></font>', styles["cell"]),
-                    p(i["type"]),
-                    p(i["ranks"]),
-                    p(i["parameters"]),
-                    p(i["done"]),
-                    p(i["runTag"]),
-                ]
+            c = tag_color[n]
+            body = (
+                markdown_flowables(f(tpl["tagBlock"], n).strip(), styles, base, width - 30)
+                if tpl["tagBlock"]
+                else []
             )
-        tb = Table(
-            rows,
-            colWidths=[width * x for x in (0.14, 0.2, 0.08, 0.34, 0.1, 0.14)],
-            hAlign="LEFT",
-            repeatRows=1,
-        )
-        tb.setStyle(
-            TableStyle(
-                [
-                    *grid,
-                    ("BACKGROUND", (0, 0), (-1, 0), light),
-                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, hx("#f7f7f7")]),
-                ]
+            facts = (
+                f'<font color="{c}" size="{base * 1.25}"><b>{escape(n)}</b></font>  '
+                f'<font color="#666666">{escape(i["type"])} · {escape(i["ranks"])} ranks · {escape(i["cases"])} cases · '
+                f"done {escape(i['done'])}" + (f" · {escape(i['runTag'])}" if i["runTag"] else "") + "</font>"
+                f'<br/><font color="#666666" size="{base * 0.85}">parameters: {escape(i["parameters"])}</font>'
             )
-        )
-        story += [tb, Spacer(1, base * 0.6)]
-        for n in infos:  # the comment and note of every tag, from the tagBlock of the template
-            body = f(tpl["tagBlock"], n).strip()
-            if body:
-                story.append(Paragraph(f'<font color="{pal["tag"]}">{escape(n)}</font>', styles["h3"]))
-                story += markdown_flowables(body, styles, base, width)
+            card = Table([[Paragraph(facts, styles["body"])], [body or ""]], colWidths=[width - 8])
+            card.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, -1), tint(c, 0.07)),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                        ("TOPPADDING", (0, 0), (-1, -1), 3),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                    ]
+                )
+            )
+            outer = Table([["", card]], colWidths=[8, width - 8])
+            outer.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (0, 0), hx(c)),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                        ("TOPPADDING", (0, 0), (-1, -1), 0),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                    ]
+                )
+            )
+            story += [outer, Spacer(1, base * 0.6)]
     if "cases" in secs:
-        story.append(Paragraph("Cases", styles["h2"]))
+        story.append(heading("Cases"))
+        story.append(Spacer(1, 4))
         rows = [[Paragraph(f"<b>{h}</b>", styles["cell"]) for h in ("case", "tag", "state", "parameters")]]
+        extra: list = []
         for t in study.tags:
             st = Store(study, t)
             sts = st.states()
             for c, vals in st.matrix():
                 state = sts.get(c, "?")
                 colr = pal.get(state.lower(), pal["accent"])
+                extra.append(("BACKGROUND", (2, len(rows)), (2, len(rows)), tint(colr, 0.18)))
                 par = " ".join(f"{k}={v}" for k, v in zip(t.param_names, vals))
                 rows.append(
                     [
                         p(c),
-                        Paragraph(f'<font color="{pal["tag"]}">{escape(t.name)}</font>', styles["cell"]),
+                        Paragraph(
+                            f'<font color="{tag_color[t.name]}"><b>{escape(t.name)}</b></font>',
+                            styles["cell"],
+                        ),
                         Paragraph(f'<font color="{colr}"><b>{escape(state)}</b></font>', styles["cell"]),
                         p(par),
                     ]
@@ -762,37 +943,34 @@ def build_pdf(
             tb = Table(
                 rows, colWidths=[width * x for x in (0.14, 0.14, 0.16, 0.56)], hAlign="LEFT", repeatRows=1
             )
-            tb.setStyle(
-                TableStyle(
-                    [
-                        *grid,
-                        ("BACKGROUND", (0, 0), (-1, 0), light),
-                        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, hx("#f7f7f7")]),
-                    ]
-                )
-            )
+            tb.setStyle(TableStyle([*grid, head_bg, zebra, *extra]))
             story += [tb, Spacer(1, base)]
     if "observations" in secs:
         if len(secs) > 1:
             story.append(PageBreak())
-        story.append(Paragraph("Observations", styles["h2"]))
+        story.append(heading("Observations"))
         if not entries:
             story.append(Paragraph("No observation was written yet.", styles["body"]))
         for e in entries:
-            head = (
-                f'<font color="{pal["accent"]}"><b>#{e.number}</b></font>  {escape(e.when)}  ·  {escape(e.who)}  ·  '
-                f'<font color="{pal["tag"]}"><b>{escape(e.scope)}</b></font>'
+            names = [w for w in re.split(r"[\s,]+", e.scope) if w]
+            chips = " ".join(
+                f'<font color="{tag_color.get(w.split("/")[0], pal["tag"])}"><b>{escape(w)}</b></font>'
+                for w in names
             )
+            first = next((w.split("/")[0] for w in names if w.split("/")[0] in tag_color), "")
+            bar = tag_color.get(first, pal["accent"])
+            story.append(Spacer(1, base * 0.6))
+            story.append(HRFlowable(width="100%", thickness=2.5, color=hx(bar), spaceAfter=0))
             story.append(
                 Paragraph(
-                    head,
+                    f'<font color="{pal["accent"]}" size="{base * 1.2}"><b>#{e.number}</b></font>  '
+                    f"{escape(e.when)}  ·  {escape(e.who)}  ·  {chips}",
                     style(
                         "oh",
-                        fontName=font,
-                        backColor=light,
-                        borderPadding=(3, 4, 3, 4),
-                        spaceBefore=base,
-                        spaceAfter=base * 0.7,
+                        backColor=tint(bar, 0.1),
+                        borderPadding=(4, 6, 4, 6),
+                        spaceAfter=base * 0.9,
+                        spaceBefore=4,
                     ),
                 )
             )

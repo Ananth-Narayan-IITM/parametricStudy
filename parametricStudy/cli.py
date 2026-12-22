@@ -365,7 +365,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         const="",
         metavar="TEXT",
-        help="append an observation; without TEXT it opens $EDITOR (or reads standard input). \\n in TEXT is a new line",
+        help="write an observation: without TEXT vim opens with the earlier notes (correct them, add yours at the end); with TEXT it is appended. \\n in TEXT is a new line",
     )
     g.add_argument(
         "--from-file", metavar="FILE", help="with -o: take the markdown from FILE (- = standard input)"
@@ -383,7 +383,7 @@ def build_parser() -> argparse.ArgumentParser:
         const=0,
         type=int,
         metavar="N",
-        help="show the observations (the newest N; all when N is left out)",
+        help="render the observations (the newest N; all when N is left out) as a preview in the PDF viewer (--text: in the terminal)",
     )
     g.add_argument(
         "--pdf",
@@ -392,6 +392,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="PDF of the study identification, the cases and the observations (default parametricObservations.pdf)",
     )
+    g.add_argument("--no-open", action="store_true", help="with -O/--pdf: do not open the PDF viewer")
+    g.add_argument("--text", action="store_true", help="with -O: print the notes in the terminal instead of a preview")
     g.add_argument(
         "--pdf-template", metavar="FILE", help="PDF template (default system/observationTemplate.json)"
     )

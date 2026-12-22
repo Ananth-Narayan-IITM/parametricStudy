@@ -9,7 +9,7 @@
   "font": "Helvetica",
   "fontSize": 10,
   "margin_mm": 16,
-  "author": "",
+  "author": "Ananth Narayan",
   "colors": {},
   "sections": ["identification", "tags", "cases", "observations"],
   "intro": "**tag1** ({tag1.runTag}, {tag1.cases} cases): {tag1.comment}\n\n**tag2** ({tag2.runTag}, {tag2.cases} cases): {tag2.comment}",
