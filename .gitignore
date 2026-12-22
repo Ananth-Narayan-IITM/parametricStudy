@@ -67,3 +67,8 @@ docs/
 .ruff_cache/
 .coverage
 __pycache__/
+
+# Notes, history and reports written by running allParametric in a test study
+testCase/openfoam/parametricHistory.txt
+testCase/openfoam/parametricObservations.*
+testCase/openfoam/parametricStudy.xlsx
