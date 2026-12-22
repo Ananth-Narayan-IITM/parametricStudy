@@ -2,6 +2,9 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
+* `-C` with case names no longer needs an earlier run: names are resolved among the study's cases and the cases the
+  paramDict defines (numbered as the first run will number them, `tag/case` also works); nothing is created in the study
+  (`tests/test_calibrate_cases.py`).
 * `-X` writes `ABORT` again every 3 seconds while the case still runs: OpenFOAM's `abort` function object deletes a file
   that is older than itself, so a request sent while the solver was starting was lost and the case ran to the end.
 * `testCase/openfoam` is a calibration load: gmsh tag 22 500 to 90 000 cells on 4 ranks, blockMesh tag 45 000 cells on 2

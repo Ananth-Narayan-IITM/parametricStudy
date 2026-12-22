@@ -9,8 +9,8 @@ import threading
 import time
 from pathlib import Path
 
-from .commands_run import parse_case_ref, preflight
-from .config import Study
+from .commands_run import compute_new_cases, preflight
+from .config import ConfigError, Study
 from .context import Ctx, UserError
 from .engine import ActiveJob, Engine, NodeRT
 from .scheduler import Job
@@ -38,14 +38,59 @@ def _wait(eng: Engine, node_name: str, jobs: list[ActiveJob], limit: float = 24 
     return True
 
 
+def case_universe(ctx: Ctx) -> dict[tuple[str, str], list[str]]:
+    """@brief Every case a calibration may use: those of the study and those a run would create from the paramDict.
+
+    A calibration must not need an earlier run: before the first run there is no case list yet, so the cases the
+    paramDict defines are numbered as the first run would number them (``-a`` rules: after the existing ones).
+
+    @param ctx Command context.
+    @return ``(tag, case)`` to parameter values.
+    """
+    study = ctx.study
+    out: dict[tuple[str, str], list[str]] = {}
+    for t in study.tags:
+        for c, v in Store(study, t).matrix():
+            out[(t.name, c)] = v
+    for n in compute_new_cases(ctx, "append", list(study.tags)):
+        out.setdefault((n.tag, n.name), n.values)
+    return out
+
+
+def _resolve_bench(ctx: Ctx, universe: dict[tuple[str, str], list[str]], ref: str) -> tuple[str, str]:
+    """@brief ``c12`` or ``tag/c12`` to ``(tag, case)`` among the cases of :func:`case_universe`."""
+    if "/" in ref:
+        tn, cn = ref.split("/", 1)
+        try:
+            tn = ctx.study.tag(tn).name
+        except ConfigError as exc:
+            raise UserError(str(exc)) from exc
+        if (tn, cn) in universe:
+            return tn, cn
+        hits: list[tuple[str, str]] = []
+    else:
+        hits = [k for k in universe if k[1] == ref]
+    if len(hits) == 1:
+        return hits[0]
+    if hits:
+        raise UserError(f"case '{ref}' exists in several tags", "write it as tag/case")
+    from .util import suggest
+
+    s = suggest(ref.split("/")[-1], [c for _, c in universe])
+    raise UserError(
+        f"case '{ref}' is neither in the study nor defined by the paramDict",
+        f"did you mean '{s}'?" if s else "parametricStudy -P lists the cases a run would create",
+    )
+
+
 def _bench_cases(ctx: Ctx) -> list[tuple[str, str]]:
-    """@brief Benchmark cases: those named, else the cheapest finished case of every tag."""
+    """@brief Benchmark cases: those named (finished or not, even before the first run), else the cheapest finished one per tag."""
     study = ctx.study
     out: list[tuple[str, str]] = []
     if ctx.args.calibrate:
+        universe = case_universe(ctx)
         for ref in ctx.args.calibrate:
-            t, c = parse_case_ref(ctx, ref)
-            out.append((t.name, c))
+            out.append(_resolve_bench(ctx, universe, ref))
         return out
     for t in study.tags:
         st = Store(study, t)
@@ -165,6 +210,7 @@ def cmd_calibrate(ctx: Ctx) -> int:
         cstudy = make_bench_study(study, float(a.bench_seconds or BENCH_SECONDS))
         benches = [(cstudy.tags[0].name, f"{cstudy.tags[0].prefix}1")]
         ui.info(f"{BENCH_NAME}: a fixed amount of CPU work, the study's own cases are not used")
+    universe = case_universe(ctx) if not builtin else {}
     eng = Engine(cstudy, ui, ctx.model)
     eng.connect()
     wanted = set(a.node or [])
@@ -221,7 +267,7 @@ def cmd_calibrate(ctx: Ctx) -> int:
             if builtin:
                 params = dict.fromkeys(tag.param_names, "1")
             else:
-                params = dict(zip(tag.param_names, dict(Store(study, tag).matrix())[cn]))
+                params = dict(zip(tag.param_names, universe[(tn, cn)]))
             cap = capacity(n)  # a shared machine must not be pushed over by a measurement
             if cap < max(1, 1 if builtin else tag.processors):
                 with lock:

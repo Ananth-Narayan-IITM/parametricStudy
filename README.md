@@ -210,7 +210,7 @@ With **no case named** `-C` runs the built-in solver-free benchmark (`benchmark/
 `--bench-seconds S` rescales it, shorter is less exact): `-C --default` always, and `-C` on a study whose cases have not run yet.  It needs no OpenFOAM, no mesh and no
 finished case of your study, runs on every node (also in the container runtime, which is prepared first) and leaves
 nothing in the study.  Name one or **several cases** (`-C c1 c5`, any tags) to calibrate with your own solver
-instead: only those cases run (speed = geometric mean of their times alone, then copies of each up to the free safe
+instead (they need not have run, the cases the paramDict defines are enough: `-P` lists the names): only those cases run (speed = geometric mean of their times alone, then copies of each up to the free safe
 cores); `--default` with names stores that result as the default model; the rank-speedup table is measured only by the
 built-in benchmark.  `testCase/openfoam` is built for it.  Before each level the node is
 probed: cores that were busy with *somebody else's* work are recorded, the table is shifted by them, and a warning says

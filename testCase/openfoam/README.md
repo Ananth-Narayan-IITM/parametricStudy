@@ -37,7 +37,7 @@ to its delivered state; nothing generated is kept in this folder.
 source /usr/lib/openfoam/openfoam2406/etc/bashrc      # or your OpenFOAM
 bash testCase/openfoam/run.sh quick                   # small mesh: check, plan, run, status, model, Excel (30 s)
 bash testCase/openfoam/run.sh                         # small mesh: + rerun, delete, append, toggle, renumber, -X, -C, clean (4 min)
-bash testCase/openfoam/run.sh big                     # the study as delivered, then -C with its own cases (15 min)
+bash testCase/openfoam/run.sh big                     # the study as delivered: -C with its own cases first (nothing ran yet), then the run (15 min)
 ```
 
 Both work in a temporary copy (`WORK=/some/folder` to choose it); this folder stays clean.  By hand:
@@ -52,12 +52,15 @@ cp -r testCase/openfoam /tmp/step && bin/parametricStudy /tmp/step -k && bin/par
 
 ```bash
 cp -r testCase/openfoam /work/step && cd /work/step         # a copy: the study writes its results into its folder
-parametricStudy -y                                          # run it once: the cases must exist (they need not be DONE)
-parametricStudy -C step1 step9 --repeat 3                   # several cases are allowed; names of any tag
+parametricStudy -P                                          # lists the case names (step1 ... step12)
+parametricStudy -C step1 step9 --repeat 3                   # several cases are allowed; names of any tag; no earlier run needed
 parametricStudy -C step1 step9 --repeat 3 --default         # the same, stored for every study on this PC (models/default)
 parametricStudy -C step1 --node node3 --repeat 3            # only a new node, measured against the others
 ```
 
+* `-C` needs **no earlier run**: a name may be a case of the study or a case the paramDict defines (`-P` lists them with
+  the numbers the first run will give them: `step1`, `tag2/step9`).  Nothing is created in the study: no case list, no
+  results, no status; only `paramTimings` (and the history entry).
 * `-C` with case names uses **those cases and nothing else**: each runs alone on every node (that is the node speed; with
   several cases the geometric mean of their times) and then as 2, 4, 5 ... copies at once up to the node's free safe
   cores (that is the slowdown under load).  The rank count of a case is fixed (`tag1` 4, `tag2` 2), so the number of

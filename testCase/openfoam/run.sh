@@ -4,7 +4,7 @@
 #   bash testCase/openfoam/run.sh            every option, on a SMALL mesh (about 3 minutes)
 #   bash testCase/openfoam/run.sh quick      check, plan, run, status, model, Excel on the small mesh (30 seconds)
 #   bash testCase/openfoam/run.sh big        the study as delivered (22 500 to 90 000 cells, minutes per case):
-#                                            run it, then calibrate the nodes with its own cases (-C)
+#                                            calibrate the nodes with its own cases (-C) before anything ran, then run it
 #
 # It needs OpenFOAM (source its bashrc first), gmsh and mpirun.  The study is copied to a temporary folder
 # (WORK=...), so this folder stays as it is.  The solver is the real simpleFoam.
@@ -29,6 +29,11 @@ if [ "$MODE" != big ]; then
     sed -i 's/^endTime .*/endTime         300;/' "$STUDY"/tags/*/system/controlDict
 fi
 
+if [ "$MODE" = big ]; then
+    step "calibrate with the study's own cases BEFORE anything ran (several cases are allowed)"
+    ps -C step1 step9 --repeat 1 --node local -y
+    step "what the model learned"; ps --show-timings
+fi
 step "help"; ps -h | head -8
 step "check everything before the run (parameters, mesh variables, nodes, disk)"; ps -k
 step "what the study is"; ps -m
@@ -46,12 +51,7 @@ for s in fifo longestFirst shortestFirst area bestFit; do ps -P -d --schedule "$
 step "one case with its log"; ps -c step1
 step "Excel report"; ps --excel "$WORK/report.xlsx"
 [ "$MODE" = quick ] && { echo; echo "Quick run finished; work folder: $WORK"; exit 0; }
-if [ "$MODE" = big ]; then
-    step "calibrate with the study's own cases (several cases are allowed): a cheap gmsh case and a blockMesh case"
-    ps -C step1 step9 --repeat 1 --node local -y
-    step "what the model learned"; ps --show-timings
-    echo; echo "Big run finished; work folder: $WORK"; exit 0
-fi
+[ "$MODE" = big ] && { echo; echo "Big run finished; work folder: $WORK"; exit 0; }
 
 step "rerun a case"; ps -R step3 -y
 step "delete a case: its number becomes a gap"; ps -D step5 -y; ps -l -v | tail -6
