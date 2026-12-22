@@ -20,9 +20,9 @@ The original EHD case with the tags `coarse` (4 ranks) and `fine` (8 ranks).  `A
 `AllrunSimple`; the worker records time, exit code, memory and the log.
 
 ```bash
-bin/parametricStudy testCase/openfoam -k       # check (needs OpenFOAM and gmsh on the nodes)
-bin/parametricStudy testCase/openfoam -P -d    # plan
-bin/parametricStudy testCase/openfoam -d -y    # run
+bin/allParametric testCase/openfoam -k       # check (needs OpenFOAM and gmsh on the nodes)
+bin/allParametric testCase/openfoam -P -d    # plan
+bin/allParametric testCase/openfoam -d -y    # run
 ```
 
 `system/nodes.conf` lists `local` and the ssh nodes `taylor` and `pascal`; set `distributed false` in
