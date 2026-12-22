@@ -6,7 +6,9 @@ The first tests need no OpenFOAM.  The ones that run the solvers are skipped whe
 """
 
 import csv
+import os
 import shutil
+import signal
 import subprocess
 from pathlib import Path
 
@@ -55,14 +57,14 @@ def test_the_check_accepts_the_study_and_knows_the_mesh_variables(tmp_path):
     assert "[FAIL]" not in r.stdout + r.stderr, r.stdout + r.stderr
     p = cli(root, "-P")
     assert p.returncode == 0, p.stdout + p.stderr
-    assert "Nx=80 Ny=40 u=20" in p.stdout, "the geo parameters are part of the case list"
+    assert "Nx=400 Ny=200 u=20" in p.stdout, "the geo parameters are part of the case list"
     assert "u=20 nu=2e-5" in p.stdout
 
 
 def test_a_parameter_that_is_not_in_the_geo_file_is_reported(tmp_path):
     root = copy_case(tmp_path)
     geo = root / "tags" / "tag1" / "Mesh" / "step.geo"
-    geo.write_text(geo.read_text().replace("Ny = 20;", "Nz = 20;"))
+    geo.write_text(geo.read_text().replace("Ny = 100;", "Nz = 100;"))
     r = cli(root, "-k")
     assert r.returncode != 0 and "Ny" in r.stdout + r.stderr, r.stdout + r.stderr
 
@@ -77,7 +79,7 @@ def test_gmsh_mesh_variables_reach_every_case_and_the_table(tmp_path):
     out = root / "tags" / "tag1" / "parametricStudy"
     geo = {c: (out / c / "Mesh" / "step.geo").read_text() for c in ("step1", "step2")}
     assert "Nx = 40;" in geo["step1"] and "Nx = 60;" in geo["step2"], "each case keeps its own mesh variables"
-    assert "Nx = 40;" in (root / "tags" / "tag1" / "Mesh" / "step.geo").read_text(), (
+    assert "Nx = 200;" in (root / "tags" / "tag1" / "Mesh" / "step.geo").read_text(), (
         "the base case is unchanged"
     )
     cells = {}
@@ -97,7 +99,16 @@ def test_a_case_stopped_by_abort_is_terminated_not_done(tmp_path):
     root = copy_case(tmp_path)
     set_values(root, "tag2", u="(10)", nu="(1e-5)")
     ctl = root / "tags" / "tag2" / "system" / "controlDict"
-    ctl.write_text(ctl.read_text().replace("endTime         600;", "endTime         200000;"))
+    ctl.write_text(ctl.read_text().replace("endTime         500;", "endTime         200000;"))
+    calc = (
+        root / "tags" / "tag2" / "calculationScript"
+    )  # a small mesh: the test is about the abort, not the load
+    calc.write_text(
+        calc.read_text()
+        .replace("nIn    50;", "nIn    10;")
+        .replace("nDown  200;", "nDown  40;")
+        .replace("nVert  100;", "nVert  10;")
+    )
     p = subprocess.Popen(
         [str(Path(__file__).resolve().parents[1] / "bin" / "parametricStudy"), str(root), "-T", "tag2", "-y"],
         stdout=subprocess.PIPE,
@@ -117,6 +128,11 @@ def test_a_case_stopped_by_abort_is_terminated_not_done(tmp_path):
     finally:
         if p.poll() is None:
             p.kill()
+        for pidfile in root.glob("parametricSuite/work/jobs/*/*/*/job.pid"):  # never leave a solver running
+            try:
+                os.killpg(int(pidfile.read_text()), signal.SIGKILL)
+            except (ValueError, OSError):
+                pass
     assert states(root) == {"step1": "TERMINATED"}
 
 

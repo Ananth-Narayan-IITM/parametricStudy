@@ -15,6 +15,9 @@ FoamFile
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
 // The same backward-facing step as tag1, made by blockMesh.  Units: step heights (scale = 0.01 m).
+// The cell counts come from calculationScript (nIn, nDown, nVert).
+#include "$FOAM_CASE/calculationScript"
+
 scale   0.01;
 
 vertices
@@ -29,9 +32,9 @@ vertices
 
 blocks
 (
-    hex (0 1 4 3  8  9 12 11) (10 10 1) simpleGrading (1 1 1)   // inlet channel
-    hex (1 2 5 4  9 10 13 12) (40 10 1) simpleGrading (1 1 1)   // upper block behind the step
-    hex (6 7 2 1 14 15 10  9) (40 10 1) simpleGrading (1 1 1)   // lower block behind the step
+    hex (0 1 4 3  8  9 12 11) ($nIn $nVert 1) simpleGrading (1 1 1)   // inlet channel
+    hex (1 2 5 4  9 10 13 12) ($nDown $nVert 1) simpleGrading (1 1 1)   // upper block behind the step
+    hex (6 7 2 1 14 15 10  9) ($nDown $nVert 1) simpleGrading (1 1 1)   // lower block behind the step
 );
 
 edges ();

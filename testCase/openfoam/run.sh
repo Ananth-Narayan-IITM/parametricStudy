@@ -1,8 +1,10 @@
 #!/bin/bash
 # Runs the whole OpenFOAM test study through (almost) every option of parametricStudy.
 #
-#   bash testCase/openfoam/run.sh            everything
-#   bash testCase/openfoam/run.sh quick      check, plan, run, status (a minute)
+#   bash testCase/openfoam/run.sh            every option, on a SMALL mesh (about 3 minutes)
+#   bash testCase/openfoam/run.sh quick      check, plan, run, status, model, Excel on the small mesh (30 seconds)
+#   bash testCase/openfoam/run.sh big        the study as delivered (22 500 to 90 000 cells, minutes per case):
+#                                            run it, then calibrate the nodes with its own cases (-C)
 #
 # It needs OpenFOAM (source its bashrc first), gmsh and mpirun.  The study is copied to a temporary folder
 # (WORK=...), so this folder stays as it is.  The solver is the real simpleFoam.
@@ -19,6 +21,13 @@ rm -rf "$STUDY"; mkdir -p "$WORK"
 cp -r "$HERE" "$STUDY"; rm -f "$STUDY/run.sh" "$STUDY/README.md"
 # a small PC is enough: two cases at a time
 sed -i 's/^maxConcurrentCases .*/maxConcurrentCases  2;/' "$STUDY/system/paramDict"
+if [ "$MODE" != big ]; then
+    # the delivered study is a calibration load; testing the tool needs a mesh of a few hundred cells
+    sed -i 's/^Nx (.*/Nx (40 80);/; s/^Ny (.*/Ny (20 40);/; s/^processors  4;/processors  2;/' "$STUDY/tags/tag1/system/paramDict"
+    sed -i 's/^nIn .*/nIn    10;/; s/^nDown .*/nDown  40;/; s/^nVert .*/nVert  10;/' "$STUDY/tags/tag2/calculationScript"
+    sed -i 's/^processors  2;/processors  1;/' "$STUDY/tags/tag2/system/paramDict"
+    sed -i 's/^endTime .*/endTime         300;/' "$STUDY"/tags/*/system/controlDict
+fi
 
 step "help"; ps -h | head -8
 step "check everything before the run (parameters, mesh variables, nodes, disk)"; ps -k
@@ -37,6 +46,12 @@ for s in fifo longestFirst shortestFirst area bestFit; do ps -P -d --schedule "$
 step "one case with its log"; ps -c step1
 step "Excel report"; ps --excel "$WORK/report.xlsx"
 [ "$MODE" = quick ] && { echo; echo "Quick run finished; work folder: $WORK"; exit 0; }
+if [ "$MODE" = big ]; then
+    step "calibrate with the study's own cases (several cases are allowed): a cheap gmsh case and a blockMesh case"
+    ps -C step1 step9 --repeat 1 --node local -y
+    step "what the model learned"; ps --show-timings
+    echo; echo "Big run finished; work folder: $WORK"; exit 0
+fi
 
 step "rerun a case"; ps -R step3 -y
 step "delete a case: its number becomes a gap"; ps -D step5 -y; ps -l -v | tail -6
@@ -62,6 +77,7 @@ tail -5 "$WORK/long.log"
 ps -l -v | grep -E "TERMINATED|DONE" | head -4
 ps -r -y | tail -3
 step "calibrate the node with the built-in benchmark"; ps -C --bench-seconds 3 --repeat 1 --node local
+step "calibrate with two cases of the study itself (several cases are allowed)"; ps -C step1 step9 --repeat 1 --node local -y
 step "what is left on the nodes"; ps --clean-nodes -n
 step "clean: results and the run state; the timing model and the history stay"; ps -x -y
 ls "$STUDY"

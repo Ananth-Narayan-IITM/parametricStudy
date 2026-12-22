@@ -2,8 +2,8 @@
 //
 // Nx and Ny are the MESH VARIABLES that parametricStudy changes in every case (geoParameters Nx Ny in
 // system/paramDict).  Keep them as plain "Name = value;" lines.
-Nx = 40;        // cells along the channel behind the step
-Ny = 20;        // cells across the height of the channel (half of it per block)
+Nx = 200;        // cells along the channel behind the step
+Ny = 100;        // cells across the height of the channel (half of it per block)
 
 h  = 0.01;      // step height [m]
 t  = 0.001;     // thickness of the one-cell layer [m]

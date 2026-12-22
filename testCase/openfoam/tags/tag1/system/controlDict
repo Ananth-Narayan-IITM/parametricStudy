@@ -19,7 +19,7 @@ application     simpleFoam;
 startFrom       startTime;
 startTime       0;
 stopAt          endTime;
-endTime         600;            // a short run: the study is a test of the tool, not of the physics
+endTime         500;            // a fixed number of iterations: the run time depends on the mesh only (calibration)
 deltaT          1;
 
 writeControl    timeStep;

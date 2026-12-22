@@ -18,15 +18,16 @@ FoamFile
 //   Nx and Ny are variables of Mesh/step.geo (geoParameters), u is a value of calculationScript.
 //   -> studyType gridIndependence+parametricStudy (it follows from geoParameters)
 solver      simpleFoam;
-processors  2;
+processors  4;
 
 meshFile    "Mesh/step.geo";    // the geometry; every case gets its own copy with its own Nx and Ny
 meshOut     "Mesh/step.msh";    // written by gmsh in every case
 
 parameters      (Nx Ny u);
 geoParameters   (Nx Ny);        // the parameters that are variables of the .geo file
-Nx (40 80);
-Ny (20 40);
+// 22 500 to 90 000 cells (Nx x Ny x 9/8)
+Nx (200 400);
+Ny (100 200);
 u  (10 20);
 
 runComment  "Grid independence of the backward-facing step (gmsh)";

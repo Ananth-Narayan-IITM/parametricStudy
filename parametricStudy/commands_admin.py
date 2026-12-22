@@ -477,11 +477,20 @@ def cmd_terminate_cases(ctx: Ctx, refs: list[str]) -> int:
         ui.info(f"ABORT written for {t.name}/{c} on {node.name}; waiting for the solver to write and stop")
     deadline = time.time() + study.settings.terminate_wait
     pending = {(t.name, c) for t, c, _ in targets}
+    where = {(t.name, c): (eng.rt[str(e["node"])], str(e["job_dir"])) for t, c, e in targets}
+    last_touch = time.time()
     while pending and time.time() < deadline:
         for tn, c in list(pending):
             if Store(study, study.tag(tn)).status(c)["state"] != "RUNNING":
                 pending.discard((tn, c))
                 ui.ok(f"{tn}/{c} stopped")
+        if pending and time.time() - last_touch >= 3.0:
+            # OpenFOAM's abort function object deletes an ABORT file that is older than itself: one written while the
+            # solver was still starting is lost.  Writing it again every few seconds makes the request reach it.
+            last_touch = time.time()
+            for key in pending:
+                node, job_dir = where[key]
+                node.tp.abort_file(job_dir)
         time.sleep(1.0)
     for tn, c in pending:
         ui.warn(

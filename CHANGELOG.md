@@ -2,6 +2,12 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
+* `-X` writes `ABORT` again every 3 seconds while the case still runs: OpenFOAM's `abort` function object deletes a file
+  that is older than itself, so a request sent while the solver was starting was lost and the case ran to the end.
+* `testCase/openfoam` is a calibration load: gmsh tag 22 500 to 90 000 cells on 4 ranks, blockMesh tag 45 000 cells on 2
+  ranks (cell counts are constants in its `calculationScript`), a fixed 500 iterations (no residual control), so the run
+  time depends on the mesh only; `run.sh` and the tests use a small mesh, `run.sh big` runs the study as delivered and
+  calibrates with its own cases (`-C step1 step9`).
 * History rebuilt for a quick glance: one block per command (when, who, the options without the program name and
   the study folder), the lines below say what happened and never repeat the options; the start and the result of a run
   share a block; the long `Command / By:` layout and the `append-from` listing (now 10 lines) are gone.  Old files are

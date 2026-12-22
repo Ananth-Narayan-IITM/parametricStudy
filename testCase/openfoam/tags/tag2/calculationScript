@@ -18,4 +18,9 @@ FoamFile
 u   10;         // inlet velocity [m/s]
 nu  1e-5;       // kinematic viscosity [m2/s]
 
+// The mesh of blockMeshDict (not parameters of this study; they are columns of the table):
+nIn    50;      // cells along the inlet channel
+nDown  200;     // cells along the channel behind the step
+nVert  100;     // cells across half of the channel height (45 000 cells in total)
+
 // ************************************************************************* //

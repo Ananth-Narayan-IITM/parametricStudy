@@ -1,12 +1,15 @@
 # OpenFOAM test study: backward-facing step
 
 A small, real study (simpleFoam, kOmegaSST, 2-D) to try `parametricStudy` with OpenFOAM, gmsh and mpirun.
-One case takes 3 to 10 seconds; the whole study (12 cases) about 25 seconds on a desktop.
+The study as delivered is a **calibration load**: every case runs a fixed 500 iterations (no residual control), so the
+run time depends on the mesh only.  Cases take about 25 s (22 500 cells, 4 ranks) to 100 s (90 000 cells), the blockMesh
+cases about 70 s (45 000 cells, 2 ranks); the 12 cases need roughly 10 minutes on a desktop.  `run.sh` and the tests
+shrink the mesh to 900 cells (a few seconds per case) so that the tool itself can be tried quickly.
 
 | Tag | Mesh | What varies | Study type |
 |---|---|---|---|
-| `tag1` | **gmsh** (`tags/tag1/Mesh/step.geo`, then `gmshToFoam` and `changeDictionary`) | `Nx`, `Ny` (variables of the `.geo`, `geoParameters`) and `u` | grid independence + parametric |
-| `tag2` | **blockMesh** (`system/blockMeshDict`) | `u`, `nu` (entries of `calculationScript`) | parametric |
+| `tag1` | **gmsh** (`tags/tag1/Mesh/step.geo`, then `gmshToFoam` and `changeDictionary`), 4 ranks | `Nx` (200 400), `Ny` (100 200) (variables of the `.geo`, `geoParameters`) and `u` (10 20): 22 500 to 90 000 cells | grid independence + parametric |
+| `tag2` | **blockMesh** (`system/blockMeshDict`), 2 ranks, 45 000 cells | `u`, `nu` (entries of `calculationScript`); the cell counts `nIn nDown nVert` are constants there | parametric |
 
 The mesh variables are plain `Nx = 40;` lines of the `.geo`.  `parametricStudy` rewrites them in every case's own copy
 (`tags/tag1/parametricStudy/<case>/Mesh/step.geo`), the base copy keeps its value, and the values are columns of the status
@@ -32,8 +35,9 @@ to its delivered state; nothing generated is kept in this folder.
 
 ```bash
 source /usr/lib/openfoam/openfoam2406/etc/bashrc      # or your OpenFOAM
-bash testCase/openfoam/run.sh quick                   # check, plan, run, status, model, Excel (30 s)
-bash testCase/openfoam/run.sh                         # + rerun, delete, append, toggle, renumber, -X, -C, clean (3 min)
+bash testCase/openfoam/run.sh quick                   # small mesh: check, plan, run, status, model, Excel (30 s)
+bash testCase/openfoam/run.sh                         # small mesh: + rerun, delete, append, toggle, renumber, -X, -C, clean (4 min)
+bash testCase/openfoam/run.sh big                     # the study as delivered, then -C with its own cases (15 min)
 ```
 
 Both work in a temporary copy (`WORK=/some/folder` to choose it); this folder stays clean.  By hand:
@@ -43,3 +47,27 @@ cp -r testCase/openfoam /tmp/step && bin/parametricStudy /tmp/step -k && bin/par
 ```
 
 `tests/test_openfoam_case.py` checks the study (and runs it when the OpenFOAM tools are on the PATH).
+
+## Calibrate the nodes with these cases (not with the built-in benchmark)
+
+```bash
+cp -r testCase/openfoam /work/step && cd /work/step         # a copy: the study writes its results into its folder
+parametricStudy -y                                          # run it once: the cases must exist (they need not be DONE)
+parametricStudy -C step1 step9 --repeat 3                   # several cases are allowed; names of any tag
+parametricStudy -C step1 step9 --repeat 3 --default         # the same, stored for every study on this PC (models/default)
+parametricStudy -C step1 --node node3 --repeat 3            # only a new node, measured against the others
+```
+
+* `-C` with case names uses **those cases and nothing else**: each runs alone on every node (that is the node speed; with
+  several cases the geometric mean of their times) and then as 2, 4, 5 ... copies at once up to the node's free safe
+  cores (that is the slowdown under load).  The rank count of a case is fixed (`tag1` 4, `tag2` 2), so the number of
+  copies on a node is `free cores / ranks`: **a case with 1 or 2 ranks gives a finer curve** than one with 4 (on 10
+  safe cores: 1, 2, 4, 5 copies of a 2-rank case, only 1 and 2 copies of a 4-rank case).
+* The built-in benchmark is used only when **no case is named** (and always for `-C --default` without names).  With
+  your own cases the rank-speedup table (`speedup.csv`) is not measured; the scheduler then falls back to the tag's
+  scaling or `ranks^0.85`.
+* Choose cases that look like the real work: one cheap case of each kind of tag.  A longer case is a better yardstick but
+  every level repeats it: the time is about `levels x repeats x case time`.  `-n` lists the levels and the minimum time.
+* Run it on idle nodes.  Cores that other people use while it measures are recorded and a warning says that the numbers
+  include them; the guard also keeps the measurement from pushing a shared node over its safe cores.
+* Nothing from the calibration lands in the study's tables or results; `--show-timings` shows what was learned.
