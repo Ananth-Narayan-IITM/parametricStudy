@@ -2,6 +2,9 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
+* `-m` lists every case of every tag (existing and planned by the paramDict, with state and parameters), names tag
+  folders that are not in `tagCases`, and on a numbering gap prints the renumbering options (`--close-gaps`,
+  `--close-gaps --by-tag`, `--renumber-tags T... -S N`, `-a`) (`tests/test_metadata.py`).
 * `-C` with case names no longer needs an earlier run: names are resolved among the study's cases and the cases the
   paramDict defines (numbered as the first run will number them, `tag/case` also works); nothing is created in the study
   (`tests/test_calibrate_cases.py`).

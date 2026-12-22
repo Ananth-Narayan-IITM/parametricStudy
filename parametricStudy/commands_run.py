@@ -14,7 +14,7 @@ from .context import Ctx, UserError
 from .engine import Engine
 from .model import params_string
 from .scheduler import Plan, pick_policy, simulate
-from .store import Store, all_cases, find_gaps, format_gaps, next_number
+from .store import Store, all_cases, find_gaps, format_gaps, next_number, split_case
 from .util import fmt_duration, fmt_time, natural_key, now_epoch
 
 
@@ -796,8 +796,55 @@ def cmd_metadata(ctx: Ctx) -> int:
             ("tags with history", ", ".join(f"{k}:{v}" for k, v in cnt.items()) or "-"),
         ]
     )
-    warn_gaps(ctx)
+    _metadata_cases(ctx)
     return 0
+
+
+def _metadata_cases(ctx: Ctx) -> None:
+    """@brief ``-m``: every case (existing and planned, of every tag), tag folders not in tagCases, and the gap options."""
+    study, ui = ctx.study, ctx.ui
+    rows = []
+    for t in study.tags:
+        st = Store(study, t)
+        states = st.states()
+        for c, vals in st.matrix():
+            rows.append(
+                [c, t.name, states.get(c, "?"), " ".join(f"{k}={v}" for k, v in zip(t.param_names, vals))]
+            )
+    existing = {(r[1], r[0]) for r in rows}
+    try:
+        planned = compute_new_cases(ctx, "append", list(study.tags))
+    except UserError:
+        planned = []
+    for n in planned:
+        if (n.tag, n.name) not in existing:
+            t = study.tag(n.tag)
+            rows.append(
+                [n.name, n.tag, "planned", " ".join(f"{k}={v}" for k, v in zip(t.param_names, n.values))]
+            )
+    rows.sort(key=lambda r: (split_case(r[0], study.prefix) or 0, r[1]))
+    ui.table(
+        "All cases (existing, and planned by the paramDict)", ["case", "tag", "state", "parameters"], rows
+    )
+    if study.tagged:
+        listed = {t.name for t in study.tags}
+        other = sorted(d.name for d in (study.root / "tags").iterdir() if d.is_dir() and d.name not in listed)
+        if other:
+            ui.info(
+                f"tag folders not in tagCases (ignored): {', '.join(other)}; add them to tagCases to study them"
+            )
+    gaps = find_gaps(study)
+    if gaps:
+        ui.warn(f"case numbers have gaps: missing {format_gaps(gaps)}")
+        ui.line("  Renumbering options (preview any of them with -n):")
+        ui.line("    parametricStudy --close-gaps             renumber every case from 1, no gap")
+        ui.line("    parametricStudy --close-gaps --by-tag    one continuous block per tag")
+        ui.line("    parametricStudy --renumber-tags T... -S N   renumber the cases of the given tags from N")
+        ui.line(
+            "    parametricStudy -a                       or keep the gaps: new cases fill the lowest free numbers"
+        )
+    else:
+        ui.ok("case numbers are continuous (no gap)")
 
 
 def cmd_history(ctx: Ctx) -> int:
