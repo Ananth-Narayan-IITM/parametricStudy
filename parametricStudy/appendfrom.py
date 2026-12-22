@@ -466,7 +466,7 @@ def _dest_resolver(ctx: Ctx, other: Study, target: str):  # type: ignore[no-unty
         if not other.tagged:
             raise UserError(
                 "the folder has no tags, and this study has tags: say which tag receives the cases",
-                f"example:  parametricStudy --append-from <folder> --tag <tag>   (tags here: {here})",
+                f"example:  allParametric --append-from <folder> --tag <tag>   (tags here: {here})",
             )
         if src_tag not in study.tag_names:
             raise UserError(

@@ -1,4 +1,4 @@
-# parametricStudy developer targets.   make help
+# allParametric developer targets.   make help
 PY      ?= .venv/bin/python
 PIP     ?= .venv/bin/pip
 RUFF    ?= .venv/bin/ruff
@@ -29,7 +29,7 @@ lint:
 	$(RUFF) format --check parametricStudy tests
 
 test:
-	$(PYTEST) -n auto --dist loadfile -m "not serial" --cov=parametricStudy --cov-report=term-missing:skip-covered
+	$(PYTEST) -n auto --dist loadfile -m "not serial" --cov=allParametric --cov-report=term-missing:skip-covered
 	$(PYTEST) -m serial --no-cov   # tests that watch the real load of this PC run alone
 
 docs:

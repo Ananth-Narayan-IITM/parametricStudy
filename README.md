@@ -1,4 +1,4 @@
-# parametricStudy
+# allParametric
 
 Parametric study engine for OpenFOAM and DAFoam.  It creates every case of a parameter sweep, decides
 which case runs on which node and when, runs them, copies the results back, keeps tables and an Excel
@@ -13,7 +13,7 @@ report, and **learns from every finished case** so the next schedule is better.
 ```text
 master PC (Python)                          node (bash only)
 ------------------                          ----------------
-parametricStudy -y   --ssh/rsync-->   <tempRoot>/jobs/<suite>/<tag>/<case>/
+allParametric -y   --ssh/rsync-->   <tempRoot>/jobs/<suite>/<tag>/<case>/
   scheduler, model, tables         case/  worker.sh  job.env
   probe  <-- load, cores, state    worker.sh -> ./Allrun -> job.state
   collect <-- results  --rsync--   (job folder removed)
@@ -22,9 +22,9 @@ parametricStudy -y   --ssh/rsync-->   <tempRoot>/jobs/<suite>/<tag>/<case>/
 ## Install
 
 ```bash
-make venv          # .venv with rich, openpyxl, numpy, pytest, ruff
-bin/parametricStudy -h  # or:  make check   (lint + tests + docs)
-bin/parametricStudy -e  # optional: add to PATH and enable tab completion
+make venv          # .venv with rich, openpyxl, numpy, reportlab, markdown-it-py, pytest, ruff
+bin/allParametric -h  # or:  make check   (lint + tests + docs)
+bin/allParametric -e  # optional: add to PATH and enable tab completion
 ```
 
 Requirements: Python >= 3.10, `rsync` and `ssh` on the master; `bash`, `rsync` on a node (no Python).
@@ -33,11 +33,11 @@ Requirements: Python >= 3.10, `rsync` and `ssh` on the master; `bash`, `rsync` o
 ## Quick start
 
 ```bash
-bin/parametricStudy study -k            # check parameters, scripts, nodes, disk, numbering
-bin/parametricStudy study -P            # plan: which case where (times once there is history)
-bin/parametricStudy study -y            # run (earlier results are kept as [backupN]...)
-bin/parametricStudy study -l -v         # status of every case
-bin/parametricStudy study --excel       # Excel report
+bin/allParametric study -k            # check parameters, scripts, nodes, disk, numbering
+bin/allParametric study -P            # plan: which case where (times once there is history)
+bin/allParametric study -y            # run (earlier results are kept as [backupN]...)
+bin/allParametric study -l -v         # status of every case
+bin/allParametric study --excel       # Excel report
 ```
 
 `study/` is a folder with `system/paramDict`, `tags/<tag>/...` and optionally `system/nodes.conf`.  Ready-made
@@ -53,6 +53,7 @@ better name exists the old one stays as an alias.
 |---|---|
 | Run modes | `-b --backup` (default), `-d --delete`, `-a --append`, `-T --tag T...` |
 | Run control | `-r --resume`, `-R --rerun C...`, `-X --terminate C...`, `-W --reason`, `-n --dry-run`, `-y --yes` |
+| Observations | `-o [TEXT]` add a note (`--about X...`, `--from-file F`), `-O [N]` read, `--pdf [FILE]`, `--pdf-template F`, `--pdf-template-init` |
 | Inspect | `-l --status` (`-v`), `-m --metadata`, `-c --case`, `-H --history [N]` (the last N blocks of `parametricHistory.txt`), `-k --check`, `-P --plan`, `--excel [FILE]` |
 | Tags and numbers | `-t --delete-tags` (`--unlist`, `--purge`), `-D --delete-cases`, `--renumber-tags T...` (`-S N`), **`--close-gaps`**, `-M --merge-tags`, `--append-from DIR` (`--on-duplicate`, `--prefer-model`) |
 | Nodes | `--stop-node N...` (`--kill-running`), `--start-node N...`, `--clean-nodes`, `--clean-containers` |
@@ -60,7 +61,7 @@ better name exists the old one stays as an alias.
 | Look | `--theme NAME|FILE`, `--no-color` |
 | Setup | `-e --export`, `--completion`, `-V`, `-h` |
 
-`parametricStudy -h` prints everything with examples.  Senseless combinations are refused with a reason
+`allParametric -h` prints everything with examples.  Senseless combinations are refused with a reason
 (`-x -m`, `-d -a`, `-S` without a numbering command ...).  A typo in a tag or case name suggests the right one.
 
 ## Scheduling
@@ -116,6 +117,29 @@ and does **nothing** to the running cases.  The next cases are planned around it
 off a node without free cores, and the estimates include the slowdown of an over-subscribed node.  The closing
 summary names each episode.  `--stop-node` takes a node away explicitly.
 
+## Observations: your notes, in markdown, at any time
+
+Running many tags and looking back later is confusing without the notes of what was seen and done.  Write them as you go:
+
+```
+allParametric -o "residuals of tag1 stall after 300 it\n- try a finer mesh"   # append a note (markdown; \n = new line)
+allParametric -o --about tag1 step3                        # no text: opens $EDITOR (or reads standard input); about tag1/step3
+allParametric -o --from-file notes.md                      # or take the markdown from a file ( - = standard input )
+allParametric -O                                           # read them all (-O 3: the newest 3; -O --about tag1: only those)
+allParametric --pdf                                        # parametricObservations.pdf (or --pdf FILE)
+```
+
+* One file, `parametricObservations.md`, plain markdown: lists, `**bold**`, `` `code` ``, tables, headings.  A note is
+  **only appended** (numbered, with time and user); nothing rewrites or deletes it, not even `-x --all`.  It works at any
+  time, also while a run is going and with several people writing (the file is locked while a note is added).
+* The PDF carries the identification in the text (study folder, case prefix, tags, cases and their states, observations
+  and their time span, program version, who and when, a short checksum of the notes file) and in the PDF properties
+  (title, author, subject, keywords with the tags and the checksum, creator).
+* Template: `allParametric --pdf-template-init` writes `system/observationTemplate.json`: `title`, `subtitle`, `header`,
+  `footer` (`{study} {program} {version} {date} {user} {page} {pages}`), `logo`, `page` (A4/A3/LETTER), `orientation`,
+  `font`, `fontSize`, `accent`, `margin_mm`, `author`, `sections` (`identification`, `cases`, `observations`).
+  `--pdf-template FILE` uses another one; an unknown key is reported.
+
 ## Repeated parameter values (`-a` and the other run modes)
 
 When a run would create a case whose parameter values already belong to an existing case (the same tag with `-a`, any
@@ -142,7 +166,7 @@ other tag in every mode), you see both side by side and decide per case:
 
 Cases are numbered `prefix1, prefix2, ...` over all tags.  Deleting cases (`-t`, `-D`) leaves gaps.
 
-* `-a` (append) and `-k` warn: `case numbers have gaps: missing 2-3 ... parametricStudy --close-gaps`.
+* `-a` (append) and `-k` warn: `case numbers have gaps: missing 2-3 ... allParametric --close-gaps`.
 * `--close-gaps [-S N]` renumbers **all** cases from 1 in their order, with no gap; results, tables, logs and the
   timing history follow.  `-n` previews it.
 * `--close-gaps --by-tag [-S N]` gives **one block of numbers per tag** (tags in study order, the order inside a
@@ -298,7 +322,7 @@ What a study generates and which switch removes it:
 
 `-x` alone keeps the timing model and the history.  All of them list what goes first, ask for the typed code (`-y`
 skips it, no terminal means no), and `-n` shows without deleting.  `-x` refuses while `parametricSuite/jobs.json` still
-names jobs (they run, or hold results nobody has fetched): `parametricStudy -r` finishes them, `--clean-nodes` cleans
+names jobs (they run, or hold results nobody has fetched): `allParametric -r` finishes them, `--clean-nodes` cleans
 the nodes afterwards.  After `--clear-history` the next entry starts a new file.
 
 ## Deleting results: the list and the typed code
@@ -358,8 +382,8 @@ not with tags, `geoParameters` or `coreScreening`; a failure stops the chain, th
 * Every case is started with `docker exec` in its job folder below the mount (`tempRoot` of the node must lie
   inside `containerSource`), the results are copied back, the job folder is deleted.
 * The container stays after the run (`containerKeep true`, the default) so the next study does not compile;
-  `containerKeep false` removes it at the end, `parametricStudy --clean-containers` removes the kept ones (also the `paramstudy-…` containers of old versions).
-* `parametricStudy --clean-nodes` cleans every node of this study's leftovers: job folders whose worker is gone and
+  `containerKeep false` removes it at the end, `allParametric --clean-containers` removes the kept ones (also the `paramstudy-…` containers of old versions).
+* `allParametric --clean-nodes` cleans every node of this study's leftovers: job folders whose worker is gone and
   whose results are not waiting for a pull, and the kept containers.  Running jobs, results not yet fetched (`-r`
   fetches them), and folders of other studies or users are never touched.  `-n` lists, `-y` skips the captcha.
 * `containerAllmake`: `auto` (default, also `true`), `always`, `never` (also `false`).  `-k` tells for every node

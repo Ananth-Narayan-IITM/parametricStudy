@@ -3,7 +3,7 @@
 
 Option names follow the old bash engine (``-m -r -t -l -x -P -C ...``).  Where a
 better name exists it is added and the old one is kept as an alias, so no
-script breaks.  ``parametricStudy --help`` lists everything; ``--help-topics`` lists
+script breaks.  ``allParametric --help`` lists everything; ``--help-topics`` lists
 the longer explanations.
 """
 
@@ -19,7 +19,7 @@ from .config import ConfigError
 from .context import Ctx, UserError
 from .ui import UI, ThemeError, load_theme
 
-PROG = "parametricStudy"
+PROG = "allParametric"
 
 EPILOG = """\
 Combinations that make sense
@@ -41,22 +41,26 @@ Colours
   NO_COLOR=1 or --no-color switches colour off.
 
 Examples
-  parametricStudy -k                              check everything before a long run
-  parametricStudy /path/study -d                  fresh run, delete old results
-  parametricStudy -a                              add a new batch of cases
-  parametricStudy -P                              plan: which case where, predicted lead time
-  parametricStudy -r -n                           what would a resume do?
-  parametricStudy -R c12 c15                      rerun two cases
-  parametricStudy -X c12 -W "not converging"      stop a running case, keep its files
-  parametricStudy -t coarse -n                    preview a tag deletion
-  parametricStudy --close-gaps -y                 renumber from 1, no gap
-  parametricStudy -C --default                    measure the nodes, keep it in models/default
-  parametricStudy --stop-node n3 -W "needed"      nobody new on n3 for the running suite
-  parametricStudy --toggle P --case c3 c4         mark cases as passed (F = failed; no P/F flips them)
-  parametricStudy --excel                         write the Excel report
+  allParametric -k                              check everything before a long run
+  allParametric /path/study -d                  fresh run, delete old results
+  allParametric -a                              add a new batch of cases
+  allParametric -P                              plan: which case where, predicted lead time
+  allParametric -r -n                           what would a resume do?
+  allParametric -R c12 c15                      rerun two cases
+  allParametric -X c12 -W "not converging"      stop a running case, keep its files
+  allParametric -t coarse -n                    preview a tag deletion
+  allParametric --close-gaps -y                 renumber from 1, no gap
+  allParametric -C --default                    measure the nodes, keep it in models/default
+  allParametric --stop-node n3 -W "needed"      nobody new on n3 for the running suite
+  allParametric --toggle P --case c3 c4         mark cases as passed (F = failed; no P/F flips them)
+  allParametric --excel                         write the Excel report
 """
 
 COMMAND_DESTS = [
+    "observe",
+    "observations",
+    "pdf",
+    "pdf_template_init",
     "metadata",
     "resume",
     "delete_tags",
@@ -97,7 +101,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog=PROG,
         usage=f"{PROG} [caseDir] [run mode]  |  {PROG} [caseDir] <command> [options]",
-        description="parametricStudy - parametric study engine for OpenFOAM / DAFoam (Python master, thin bash workers).\n"
+        description="allParametric - parametric study engine for OpenFOAM / DAFoam (Python master, thin bash workers).\n"
         "caseDir is optional; the current directory is used when it is left out.",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -354,6 +358,49 @@ def build_parser() -> argparse.ArgumentParser:
     )
     g.add_argument("-v", "--verbose", action="store_true", help="more detail (-l: every case)")
 
+    g = p.add_argument_group("Observations (your notes, markdown, appended any time)")
+    g.add_argument(
+        "-o",
+        "--observe",
+        nargs="?",
+        const="",
+        metavar="TEXT",
+        help="append an observation; without TEXT it opens $EDITOR (or reads standard input). \\n in TEXT is a new line",
+    )
+    g.add_argument(
+        "--from-file", metavar="FILE", help="with -o: take the markdown from FILE (- = standard input)"
+    )
+    g.add_argument(
+        "--about",
+        nargs="+",
+        metavar="X",
+        help="with -o: the tags/cases the note is about; with -O/--pdf: show only those notes",
+    )
+    g.add_argument(
+        "-O",
+        "--observations",
+        nargs="?",
+        const=0,
+        type=int,
+        metavar="N",
+        help="show the observations (the newest N; all when N is left out)",
+    )
+    g.add_argument(
+        "--pdf",
+        nargs="?",
+        const=True,
+        metavar="FILE",
+        help="PDF of the study identification, the cases and the observations (default parametricObservations.pdf)",
+    )
+    g.add_argument(
+        "--pdf-template", metavar="FILE", help="PDF template (default system/observationTemplate.json)"
+    )
+    g.add_argument(
+        "--pdf-template-init",
+        action="store_true",
+        help="write system/observationTemplate.json (title, header/footer, logo, page, font, colour, sections) to edit",
+    )
+
     g = p.add_argument_group("Safety")
     g.add_argument("-n", "--dry-run", action="store_true", help="show what would happen; change nothing")
     g.add_argument(
@@ -425,7 +472,7 @@ def validate(a: argparse.Namespace) -> None:
         a.terminate_cases = a.terminate
         cmds.append("terminate_cases")
     if a.terminate is not None and not a.terminate and not a.stop_node:
-        raise UserError("-X needs case names", "parametricStudy -X c12 -W 'why'")
+        raise UserError("-X needs case names", "allParametric -X c12 -W 'why'")
     # -t is also read as --tag by mistake? keep both distinct
     if len(cmds) > 1:
         raise UserError(
@@ -541,7 +588,7 @@ def main(argv: list[str] | None = None) -> int:
         ui.error(str(exc), exc.hint)
         return 2
     except ConfigError as exc:
-        ui.error(str(exc), "parametricStudy -k checks the whole configuration")
+        ui.error(str(exc), "allParametric -k checks the whole configuration")
         return 2
     except KeyboardInterrupt:
         ui.warn("interrupted")
@@ -571,11 +618,16 @@ def select_command(ctx: Ctx):
     """
     from . import commands_admin as adm
     from . import commands_model as mod
+    from . import commands_notes as notes
     from . import commands_run as run
 
     a = ctx.args
     table = [
         (a.export, cmd_export, False),
+        (a.observe is not None, notes.cmd_observe, False),
+        (a.observations is not None, notes.cmd_observations, False),
+        (bool(a.pdf), notes.cmd_pdf, False),
+        (a.pdf_template_init, notes.cmd_pdf_template_init, False),
         (a.check, adm.cmd_check, False),
         (a.history is not None, run.cmd_history, False),
         (a.status, run.cmd_status, False),
@@ -617,9 +669,9 @@ def select_command(ctx: Ctx):
 def cmd_export(ctx: Ctx) -> int:
     """@brief ``-e``: add the command and tab completion to ``~/.bashrc``."""
     root = Path(__file__).resolve().parent.parent
-    line = f'export PATH="{root}/bin:$PATH"  # parametricStudy\nsource <({PROG} --completion)  # parametricStudy completion\n'
+    line = f'export PATH="{root}/bin:$PATH"  # allParametric\nsource <({PROG} --completion)  # allParametric completion\n'
     rc = Path("~/.bashrc").expanduser()
-    if rc.is_file() and "# parametricStudy" in rc.read_text():
+    if rc.is_file() and "# allParametric" in rc.read_text():
         ctx.ui.ok("already set up in ~/.bashrc")
         return 0
     ctx.ui.line(line)

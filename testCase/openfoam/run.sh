@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the whole OpenFOAM test study through (almost) every option of parametricStudy.
+# Runs the whole OpenFOAM test study through (almost) every option of allParametric.
 #
 #   bash testCase/openfoam/run.sh            every option, on a SMALL mesh (about 3 minutes)
 #   bash testCase/openfoam/run.sh quick      check, plan, run, status, model, Excel on the small mesh (30 seconds)

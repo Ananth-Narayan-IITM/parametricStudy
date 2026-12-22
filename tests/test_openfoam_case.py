@@ -110,7 +110,7 @@ def test_a_case_stopped_by_abort_is_terminated_not_done(tmp_path):
         .replace("nVert  100;", "nVert  10;")
     )
     p = subprocess.Popen(
-        [str(Path(__file__).resolve().parents[1] / "bin" / "parametricStudy"), str(root), "-T", "tag2", "-y"],
+        [str(Path(__file__).resolve().parents[1] / "bin" / "allParametric"), str(root), "-T", "tag2", "-y"],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,

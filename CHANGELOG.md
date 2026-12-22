@@ -2,6 +2,15 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
+* The command is called `allParametric` again (as in the bash engine): `bin/allParametric`, tab completion, help and
+  documentation. The python package and the data folders keep the name `parametricStudy`.
+* Observations: `-o [TEXT]` appends a markdown note to `parametricObservations.md` at any time (also during a run,
+  as often as wanted; `--about TAG/CASE...` says what it is about, `--from-file FILE`, editor or standard input when TEXT
+  is left out). `-O [N]` shows them (`--about` filters). `--pdf [FILE]` makes a PDF with the identification of the study
+  (folder, tags, cases and states, user, time, checksum of the notes) in the document and in the PDF properties
+  (title, author, subject, keywords, creator). `--pdf-template FILE` / `system/observationTemplate.json` (written by
+  `--pdf-template-init`) set title, header, footer, logo, page, font, colour and sections. The notes are only ever
+  appended; not even `-x --all` removes them (`tests/test_observations.py`).
 * `-m` lists every case of every tag (existing and planned by the paramDict, with state and parameters), names tag
   folders that are not in `tagCases`, and on a numbering gap prints the renumbering options (`--close-gaps`,
   `--close-gaps --by-tag`, `--renumber-tags T... -S N`, `-a`) (`tests/test_metadata.py`).

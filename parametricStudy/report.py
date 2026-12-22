@@ -61,7 +61,7 @@ def print_run_summary(ctx: Ctx, s: Summary, wall: float) -> None:
     (ui.ok if s.ok else ui.warn)(
         "all cases finished"
         if s.ok
-        else "some cases did not finish; parametricStudy -l shows which, -r repeats them"
+        else "some cases did not finish; allParametric -l shows which, -r repeats them"
     )
 
 

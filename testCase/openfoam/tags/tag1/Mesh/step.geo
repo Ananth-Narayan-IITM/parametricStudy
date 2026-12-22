@@ -1,6 +1,6 @@
 // Backward-facing step, 2-D, one cell thick.  gmsh makes the mesh, gmshToFoam converts it.
 //
-// Nx and Ny are the MESH VARIABLES that parametricStudy changes in every case (geoParameters Nx Ny in
+// Nx and Ny are the MESH VARIABLES that allParametric changes in every case (geoParameters Nx Ny in
 // system/paramDict).  Keep them as plain "Name = value;" lines.
 Nx = 200;        // cells along the channel behind the step
 Ny = 100;        // cells across the height of the channel (half of it per block)

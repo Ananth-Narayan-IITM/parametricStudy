@@ -59,9 +59,9 @@ def test_help_lists_every_group_and_the_old_options(run):
 
 def test_version_and_completion(run):
     rc, out = run("-V")
-    assert rc == 0 and out.strip() == f"parametricStudy {__version__}"
+    assert rc == 0 and out.strip() == f"allParametric {__version__}"
     rc, out = run("--completion")
-    assert "complete -o default -F _parametricStudy_complete parametricStudy" in out and "--close-gaps" in out
+    assert "complete -o default -F _allParametric_complete allParametric" in out and "--close-gaps" in out
     assert completion_script().count("--") > 20
 
 
@@ -238,4 +238,4 @@ def test_export_setup_is_idempotent(run, tmp_path):
     assert rc == 0
     rc, out = run(tmp_path, "-e", "-y")
     assert "already set up" in out
-    assert "# parametricStudy" in (tmp_path / "home" / ".bashrc").read_text()
+    assert "# allParametric" in (tmp_path / "home" / ".bashrc").read_text()

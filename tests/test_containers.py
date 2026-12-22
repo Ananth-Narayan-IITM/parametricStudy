@@ -283,7 +283,7 @@ def test_two_studies_build_the_shared_tree_only_once_at_a_time(tmp_path, monkeyp
     e = Env(tmp_path, monkeypatch)
     e.allmake("sleep 1; echo compiled >> built.txt")
     outs = []
-    exe = str(Path(__file__).resolve().parent.parent / "bin" / "parametricStudy")
+    exe = str(Path(__file__).resolve().parent.parent / "bin" / "allParametric")
 
     def one(name):
         root = e.study(name)

@@ -14,7 +14,7 @@ FoamFile
 }
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
-// The parameters of the study that are not mesh variables.  parametricStudy rewrites these lines in every case.
+// The parameters of the study that are not mesh variables.  allParametric rewrites these lines in every case.
 u   10;         // inlet velocity [m/s]
 nu  1e-5;       // kinematic viscosity [m2/s]
 

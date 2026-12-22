@@ -33,7 +33,7 @@ runTimeModifiable true;
 
 functions
 {
-    // parametricStudy -X creates the file ABORT in the case: write the fields and stop
+    // allParametric -X creates the file ABORT in the case: write the fields and stop
     abort
     {
         type    abort;

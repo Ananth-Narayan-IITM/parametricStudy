@@ -99,7 +99,13 @@ def check_data_follows_names(root: Path) -> None:
         assert names == {c for c, _ in st.matrix()}, f"{t.name}: result folders {sorted(names)}"
 
 
-def cli(root: Path | str, *args: str, env: dict[str, str] | None = None, timeout: float = 120.0):
+def cli(
+    root: Path | str,
+    *args: str,
+    env: dict[str, str] | None = None,
+    timeout: float = 120.0,
+    input: str | None = None,
+):
     """@brief Run the CLI in a fresh process (so it can be killed like a power cut)."""
     e = {**os.environ, **(env or {})}
     return subprocess.run(
@@ -115,6 +121,7 @@ def cli(root: Path | str, *args: str, env: dict[str, str] | None = None, timeout
         env=e,
         capture_output=True,
         text=True,
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL if input is None else None,
+        input=input,
         timeout=timeout,
     )

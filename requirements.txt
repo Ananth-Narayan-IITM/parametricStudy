@@ -1,3 +1,5 @@
 rich>=13
 openpyxl>=3.1
 numpy>=1.24
+reportlab>=4
+markdown-it-py>=3

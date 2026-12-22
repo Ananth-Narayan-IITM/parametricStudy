@@ -20,7 +20,7 @@ while the other nodes keep working.  The decision and the build run on the node 
 source folder, so two studies never build the same tree at the same time.  Cases run with
 ``docker exec`` in their job folder below the mount (the node's ``tempRoot`` lies inside
 ``containerSource``).  With ``containerKeep false`` the container is removed when the run ends;
-``parametricStudy --clean-containers`` removes the kept ones.  Only the master (this Python code) knows
+``allParametric --clean-containers`` removes the kept ones.  Only the master (this Python code) knows
 about all this: no code is installed on the node.
 """
 

@@ -1,6 +1,6 @@
 # OpenFOAM test study: backward-facing step
 
-A small, real study (simpleFoam, kOmegaSST, 2-D) to try `parametricStudy` with OpenFOAM, gmsh and mpirun.
+A small, real study (simpleFoam, kOmegaSST, 2-D) to try `allParametric` with OpenFOAM, gmsh and mpirun.
 The study as delivered is a **calibration load**: every case runs a fixed 500 iterations (no residual control), so the
 run time depends on the mesh only.  Cases take about 25 s (22 500 cells, 4 ranks) to 100 s (90 000 cells), the blockMesh
 cases about 70 s (45 000 cells, 2 ranks); the 12 cases need roughly 10 minutes on a desktop.  `run.sh` and the tests
@@ -11,7 +11,7 @@ shrink the mesh to 900 cells (a few seconds per case) so that the tool itself ca
 | `tag1` | **gmsh** (`tags/tag1/Mesh/step.geo`, then `gmshToFoam` and `changeDictionary`), 4 ranks | `Nx` (200 400), `Ny` (100 200) (variables of the `.geo`, `geoParameters`) and `u` (10 20): 22 500 to 90 000 cells | grid independence + parametric |
 | `tag2` | **blockMesh** (`system/blockMeshDict`), 2 ranks, 45 000 cells | `u`, `nu` (entries of `calculationScript`); the cell counts `nIn nDown nVert` are constants there | parametric |
 
-The mesh variables are plain `Nx = 40;` lines of the `.geo`.  `parametricStudy` rewrites them in every case's own copy
+The mesh variables are plain `Nx = 40;` lines of the `.geo`.  `allParametric` rewrites them in every case's own copy
 (`tags/tag1/parametricStudy/<case>/Mesh/step.geo`), the base copy keeps its value, and the values are columns of the status
 table.  `-k` stops with the line to add when a parameter is neither in the `.geo` nor in `calculationScript`.
 
@@ -43,7 +43,7 @@ bash testCase/openfoam/run.sh big                     # the study as delivered: 
 Both work in a temporary copy (`WORK=/some/folder` to choose it); this folder stays clean.  By hand:
 
 ```bash
-cp -r testCase/openfoam /tmp/step && bin/parametricStudy /tmp/step -k && bin/parametricStudy /tmp/step -y
+cp -r testCase/openfoam /tmp/step && bin/allParametric /tmp/step -k && bin/allParametric /tmp/step -y
 ```
 
 `tests/test_openfoam_case.py` checks the study (and runs it when the OpenFOAM tools are on the PATH).
@@ -52,10 +52,10 @@ cp -r testCase/openfoam /tmp/step && bin/parametricStudy /tmp/step -k && bin/par
 
 ```bash
 cp -r testCase/openfoam /work/step && cd /work/step         # a copy: the study writes its results into its folder
-parametricStudy -P                                          # lists the case names (step1 ... step12)
-parametricStudy -C step1 step9 --repeat 3                   # several cases are allowed; names of any tag; no earlier run needed
-parametricStudy -C step1 step9 --repeat 3 --default         # the same, stored for every study on this PC (models/default)
-parametricStudy -C step1 --node node3 --repeat 3            # only a new node, measured against the others
+allParametric -P                                          # lists the case names (step1 ... step12)
+allParametric -C step1 step9 --repeat 3                   # several cases are allowed; names of any tag; no earlier run needed
+allParametric -C step1 step9 --repeat 3 --default         # the same, stored for every study on this PC (models/default)
+allParametric -C step1 --node node3 --repeat 3            # only a new node, measured against the others
 ```
 
 * `-C` needs **no earlier run**: a name may be a case of the study or a case the paramDict defines (`-P` lists them with

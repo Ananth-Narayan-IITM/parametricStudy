@@ -15,7 +15,7 @@ FoamFile
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
 // Tag 2: parametric study of the same step, meshed by blockMesh (no meshFile, no geoParameters).
-//   -> studyType parametricStudy
+//   -> studyType allParametric
 solver      simpleFoam;
 processors  2;                  // the tags of one study may use different rank counts
 

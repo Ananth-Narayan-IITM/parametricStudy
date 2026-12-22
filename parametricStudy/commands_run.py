@@ -54,7 +54,7 @@ def warn_gaps(ctx: Ctx, context: str = "") -> list[tuple[int, int]]:
     if gaps:
         ctx.ui.warn(
             f"case numbers have gaps{(' ' + context) if context else ''}: missing {format_gaps(gaps)}. "
-            "Close them with:  parametricStudy --close-gaps   (renumbers every case from 1, no gap)"
+            "Close them with:  allParametric --close-gaps   (renumbers every case from 1, no gap)"
         )
     return gaps
 
@@ -238,6 +238,14 @@ def resolve_repeats(ctx: Ctx, repeats: list[Repeat]) -> set[str] | None:
     return skip
 
 
+def case_names_planned(ctx: Ctx) -> set[str]:
+    """@brief Names of the cases a run would create (empty when the paramDict cannot be planned)."""
+    try:
+        return {n.name for n in compute_new_cases(ctx, "append", list(ctx.study.tags))}
+    except UserError:
+        return set()
+
+
 def compute_new_cases(
     ctx: Ctx, mode: str, tags: list[TagSpec], include_existing: bool = False, skip: set[str] | None = None
 ) -> list[NewCase]:
@@ -328,7 +336,7 @@ def preflight(ctx: Ctx) -> None:
     if errors:
         raise UserError(
             f"{len(errors)} configuration error(s); nothing was started",
-            "run  parametricStudy -k  for the full check",
+            "run  allParametric -k  for the full check",
         )
 
 
@@ -686,7 +694,7 @@ def print_plan(ctx: Ctx, plan: Plan, why: str, spans: dict[str, float], eng: Eng
         )
     else:
         ui.info(
-            "no timing history yet: the lead time cannot be predicted. Run the cases once (or calibrate: parametricStudy -C) and the plan will show times"
+            "no timing history yet: the lead time cannot be predicted. Run the cases once (or calibrate: allParametric -C) and the plan will show times"
         )
     if plan.note:
         ui.warn(plan.note)
@@ -837,11 +845,11 @@ def _metadata_cases(ctx: Ctx) -> None:
     if gaps:
         ui.warn(f"case numbers have gaps: missing {format_gaps(gaps)}")
         ui.line("  Renumbering options (preview any of them with -n):")
-        ui.line("    parametricStudy --close-gaps             renumber every case from 1, no gap")
-        ui.line("    parametricStudy --close-gaps --by-tag    one continuous block per tag")
-        ui.line("    parametricStudy --renumber-tags T... -S N   renumber the cases of the given tags from N")
+        ui.line("    allParametric --close-gaps             renumber every case from 1, no gap")
+        ui.line("    allParametric --close-gaps --by-tag    one continuous block per tag")
+        ui.line("    allParametric --renumber-tags T... -S N   renumber the cases of the given tags from N")
         ui.line(
-            "    parametricStudy -a                       or keep the gaps: new cases fill the lowest free numbers"
+            "    allParametric -a                       or keep the gaps: new cases fill the lowest free numbers"
         )
     else:
         ui.ok("case numbers are continuous (no gap)")

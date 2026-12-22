@@ -1085,7 +1085,7 @@ class Engine:
             right=["cores", "safe ranks", "busy", "others", "free", "speed"],
         )
         if not any(n.online for n in self.rt.values()):
-            raise EngineError("no node answers; check nodes.conf and the ssh connection (parametricStudy -k)")
+            raise EngineError("no node answers; check nodes.conf and the ssh connection (allParametric -k)")
 
     def _loop(self, pending: list[Job], policy: str, t0: float) -> None:
         """@brief Main loop: poll, collect, launch."""
@@ -1124,7 +1124,7 @@ class Engine:
                 self._skip(pending, "chain stopped: an earlier case did not finish", "SKIPPED")
                 self.ui.error(
                     "the chain stops here: the rest of the cases are SKIPPED",
-                    "fix the cause, then parametricStudy -r continues from the first case that is not DONE",
+                    "fix the cause, then allParametric -r continues from the first case that is not DONE",
                 )
                 pending.clear()
                 continue
@@ -1416,7 +1416,7 @@ class Engine:
                     except DiskFull as exc:
                         self._detach = True
                         self.summary.disk_full = True
-                        self.ui.error(str(exc), "free some space on the master, then  parametricStudy -r")
+                        self.ui.error(str(exc), "free some space on the master, then  allParametric -r")
                         return
                 elif state in ("LOST", "MISSING"):
                     a.lost_seen += 1  # one bad reading is not enough: a transient must not kill a case
@@ -1633,13 +1633,11 @@ class Engine:
         self.summary.detached = True
         n = self._active_total()
         if self.summary.disk_full:
-            self.ui.warn(
-                f"{n} job(s) stay on their nodes and are fetched by the next run (parametricStudy -r)"
-            )
+            self.ui.warn(f"{n} job(s) stay on their nodes and are fetched by the next run (allParametric -r)")
         else:
             self.ui.warn(
                 f"hangup: {n} running case(s) are left running on their nodes; "
-                "the next run (parametricStudy -r) takes them over"
+                "the next run (allParametric -r) takes them over"
             )
         self.summary.warnings.append("the run was detached; jobs were left on the nodes")
 

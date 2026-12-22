@@ -31,7 +31,7 @@ def test_one_run_is_one_block_with_the_options_and_the_outcome(done):
     assert lines[0].endswith("-y") and "@" in lines[0], "when, who and the options as typed"
     assert lines[1].strip().startswith("new run: 4 case(s) c1 .. c4")
     assert lines[2].strip().startswith("result: 4 done, 0 failed, 0 terminated in ")
-    for noise in ("Command", "By:", "parametricStudy -y", str(done)):
+    for noise in ("Command", "By:", "allParametric -y", str(done)):
         assert noise not in blocks[0], noise
 
 
@@ -64,10 +64,10 @@ def test_an_old_format_file_is_still_shown(done, run):
     (done / "parametricHistory.txt").write_text(
         "Parametric Study History\nCase directory: /x\n"
         + "=" * 70
-        + "\n\n2026-01-01 10:00:00 UTC\nCommand\n  By: a@b\n  Command: parametricStudy -y\n"
+        + "\n\n2026-01-01 10:00:00 UTC\nCommand\n  By: a@b\n  Command: allParametric -y\n"
     )
     rc, out = run(done, "-H")
-    assert rc == 0 and "Command: parametricStudy -y" in out
+    assert rc == 0 and "Command: allParametric -y" in out
 
 
 # -x and the triggers -----------------------------------------------------

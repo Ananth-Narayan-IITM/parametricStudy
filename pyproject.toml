@@ -8,13 +8,13 @@ version = "3.0.0"
 description = "Parametric study engine for OpenFOAM / DAFoam: Python master, thin bash workers"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["rich>=13", "openpyxl>=3.1", "numpy>=1.24"]
+dependencies = ["rich>=13", "openpyxl>=3.1", "numpy>=1.24", "reportlab>=4", "markdown-it-py>=3"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-cov>=5", "pytest-xdist>=3", "ruff>=0.5"]
 
 [project.scripts]
-parametricStudy = "parametricStudy.cli:main"
+allParametric = "parametricStudy.cli:main"
 
 [tool.setuptools]
 packages = ["parametricStudy"]

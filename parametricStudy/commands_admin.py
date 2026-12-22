@@ -42,7 +42,7 @@ def cmd_check(ctx: Ctx) -> int:
         errors += 1
         ui.error(
             "a renumbering was interrupted (parametricSuite/renumber.journal)",
-            "the next command that changes the study rolls it back; or run  parametricStudy --close-gaps -n",
+            "the next command that changes the study rolls it back; or run  allParametric --close-gaps -n",
         )
     for p in renumber.leftovers(study):
         ui.warn(f"leftover of an interrupted renumbering: {p}")
@@ -559,7 +559,7 @@ def cmd_clean_nodes(ctx: Ctx) -> int:
                 busy = True
                 ui.info(f"{n.name}: {d} is running: kept")
             elif d in registered:
-                ui.info(f"{n.name}: {d} holds results not fetched yet (parametricStudy -r): kept")
+                ui.info(f"{n.name}: {d} holds results not fetched yet (allParametric -r): kept")
             elif o == owner:
                 mine.append(d)
                 kb += size
