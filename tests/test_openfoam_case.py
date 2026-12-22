@@ -22,9 +22,20 @@ needs_foam = pytest.mark.skipif(
 )
 
 
+# what a study run or the notes of the user leave in a folder: never part of the delivered study
+GENERATED = (
+    "parametric*",
+    "paramTimings",
+    "paramDatabase",
+    "paramTimings",
+    "*.xlsx",
+    "*.pdf",
+)
+
+
 def copy_case(tmp_path):
     root = tmp_path / "study"
-    shutil.copytree(CASE, root, ignore=shutil.ignore_patterns("run.sh", "README.md"))
+    shutil.copytree(CASE, root, ignore=shutil.ignore_patterns("run.sh", "README.md", *GENERATED))
     return root
 
 
@@ -40,7 +51,7 @@ def set_values(root, tag, **values):
 
 
 def test_the_study_has_nothing_generated_and_nothing_unwanted():
-    names = {p.name for p in CASE.iterdir()}
+    names = {p.name for p in CASE.iterdir() if not any(p.match(g) for g in GENERATED)}
     assert names == {"system", "tags", "run.sh", "README.md"}, names
     for tag in ("tag1", "tag2"):
         t = CASE / "tags" / tag

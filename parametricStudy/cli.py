@@ -58,7 +58,6 @@ Examples
 
 COMMAND_DESTS = [
     "observe",
-    "observations",
     "pdf",
     "pdf_template_init",
     "metadata",
@@ -374,16 +373,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--about",
         nargs="+",
         metavar="X",
-        help="with -o: the tags/cases the note is about; with -O/--pdf: show only those notes",
-    )
-    g.add_argument(
-        "-O",
-        "--observations",
-        nargs="?",
-        const=0,
-        type=int,
-        metavar="N",
-        help="render the observations (the newest N; all when N is left out) as a preview in the PDF viewer (--text: in the terminal)",
+        help="with -o: the tags/cases the note is about; with --pdf: only the notes about them",
     )
     g.add_argument(
         "--pdf",
@@ -392,8 +382,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="PDF of the study identification, the cases and the observations (default parametricObservations.pdf)",
     )
-    g.add_argument("--no-open", action="store_true", help="with -O/--pdf: do not open the PDF viewer")
-    g.add_argument("--text", action="store_true", help="with -O: print the notes in the terminal instead of a preview")
+    g.add_argument("--no-open", action="store_true", help="with --pdf: do not open the PDF viewer")
     g.add_argument(
         "--pdf-template", metavar="FILE", help="PDF template (default system/observationTemplate.json)"
     )
@@ -627,7 +616,6 @@ def select_command(ctx: Ctx):
     table = [
         (a.export, cmd_export, False),
         (a.observe is not None, notes.cmd_observe, False),
-        (a.observations is not None, notes.cmd_observations, False),
         (bool(a.pdf), notes.cmd_pdf, False),
         (a.pdf_template_init, notes.cmd_pdf_template_init, False),
         (a.check, adm.cmd_check, False),

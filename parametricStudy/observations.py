@@ -32,13 +32,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from . import __version__
+from . import __version__, latex
 from .util import atomic_write, fmt_time, now_epoch
 
 FILE = "parametricObservations.md"
 _HEAD = re.compile(r"^## Observation (\d+) · (.+?) · (.+?) · (.*)$")
 HELP_TEXT = (
-    "<!-- Write your observation in markdown below this line (lists, **bold**, `code`, tables, headings ...).\n"
+    "<!-- Markdown and LaTeX ($x^2$, $$...$$, align, tabular) are allowed.\n"
     "     Lines inside this comment are dropped.  An empty text is not saved. -->\n"
 )
 
@@ -122,7 +122,7 @@ def append(root: Path, tz: str, text: str, scope: str) -> Entry:
 
 
 VIM = "vim"  # the editor of the observations is always vim (tests replace it by a script)
-MARKER = "<!-- allParametric: write your new observation below this line (markdown); everything above can be edited too. -->"
+MARKER = "<!-- allParametric: new observation below this line: markdown and LaTeX ($x^2$, $$...$$, align, tabular); earlier notes can be edited too. -->"
 
 
 def interactive() -> bool:
@@ -281,13 +281,41 @@ def matches(e: Entry, about: list[str]) -> bool:
     return any(a in words or a.split("/")[-1] in words or a.split("/")[0] in words for a in about)
 
 
-def _inline(tokens) -> str:
+def _text(content: str, tex, base: float) -> str:
+    """@brief Plain text with the LaTeX placeholders replaced by the formula images (or the source in red on an error)."""
+    if tex is None:
+        return escape(content)
+    out, pos = [], 0
+    for m in latex.PLACEHOLDER.finditer(content):
+        out.append(escape(content[pos : m.start()]))
+        it = tex.items.get(m.group(2))
+        pos = m.end()
+        if it is None or it.png is None:
+            err = (
+                f' <font size="7" color="#c0392b">[{escape(it.error.splitlines()[0])}]</font>'
+                if it and it.error
+                else ""
+            )
+            out.append(
+                f'<font face="Courier" color="#c0392b">{escape(it.source if it else m.group(0))}</font>{err}'
+            )
+            continue
+        k = base / 10.0
+        valign = -it.depth * k if m.group(1) == "I" else 0
+        out.append(
+            f'<img src="{it.png}" width="{it.width * k:.2f}" height="{it.height * k:.2f}" valign="{valign:.2f}"/>'
+        )
+    out.append(escape(content[pos:]))
+    return "".join(out)
+
+
+def _inline(tokens, tex=None, base: float = 10.0) -> str:
     """@brief markdown-it inline tokens to the small XML of reportlab paragraphs."""
     out: list[str] = []
     for t in tokens or []:
         k = t.type
         if k == "text":
-            out.append(escape(t.content))
+            out.append(_text(t.content, tex, base))
         elif k in ("softbreak", "hardbreak"):
             out.append("<br/>")
         elif k == "code_inline":
@@ -315,7 +343,7 @@ def _inline(tokens) -> str:
     return "".join(out)
 
 
-def markdown_flowables(text: str, styles: dict, base: float, width: float) -> list:
+def markdown_flowables(text: str, styles: dict, base: float, width: float, tex=None) -> list:
     """@brief Convert markdown into reportlab flowables (headings, paragraphs, lists, code, quotes, tables, rules).
 
     @param text Markdown source.
@@ -328,6 +356,7 @@ def markdown_flowables(text: str, styles: dict, base: float, width: float) -> li
     from reportlab.lib import colors
     from reportlab.platypus import (
         HRFlowable,
+        Image,
         ListFlowable,
         ListItem,
         Paragraph,
@@ -337,6 +366,8 @@ def markdown_flowables(text: str, styles: dict, base: float, width: float) -> li
         TableStyle,
     )
 
+    if tex is not None:
+        text = tex.prepare(text)
     md = MarkdownIt("commonmark").enable("table").enable("strikethrough")
     toks = md.parse(text)
 
@@ -347,10 +378,21 @@ def markdown_flowables(text: str, styles: dict, base: float, width: float) -> li
             k = t.type
             if k == "heading_open":
                 level = min(int(t.tag[1]), 4)
-                out.append(Paragraph(_inline(toks[i + 1].children), styles[f"h{level}"]))
+                out.append(Paragraph(_inline(toks[i + 1].children, tex, base), styles[f"h{level}"]))
                 i += 3
             elif k == "paragraph_open":
-                out.append(Paragraph(_inline(toks[i + 1].children), styles["body"]))
+                kids = toks[i + 1].children or []
+                only = kids[0].content.strip() if len(kids) == 1 and kids[0].type == "text" else ""
+                m = latex.PLACEHOLDER.fullmatch(only) if tex is not None and only else None
+                item = tex.items.get(m.group(2)) if m else None
+                if m and m.group(1) == "D" and item is not None and item.png is not None:
+                    k = base / 10.0
+                    w, h = item.width * k, item.height * k
+                    if w > width:
+                        w, h = width, h * width / w
+                    out.append(Image(str(item.png), width=w, height=h, hAlign="CENTER"))
+                else:
+                    out.append(Paragraph(_inline(kids, tex, base), styles["body"]))
                 i += 3
             elif k in ("fence", "code_block"):
                 out.append(Preformatted(t.content.rstrip("\n"), styles["code"]))
@@ -401,7 +443,7 @@ def markdown_flowables(text: str, styles: dict, base: float, width: float) -> li
                     if toks[j].type == "tr_open":
                         row = []
                     elif toks[j].type in ("th_open", "td_open"):
-                        row.append(Paragraph(_inline(toks[j + 1].children), styles["cell"]))
+                        row.append(Paragraph(_inline(toks[j + 1].children, tex, base), styles["cell"]))
                     elif toks[j].type == "tr_close":
                         rows.append(row)
                     j += 1
@@ -443,6 +485,7 @@ DEFAULT_TEMPLATE: dict[str, object] = {
     "author": "",
     "colors": {},
     "sections": ["identification", "tags", "cases", "observations"],
+    "latexPreamble": "",
     "intro": "",
     "tagBlock": "{tag.comment}\n\n*{tag.note}*",
     "placeholders": (
@@ -762,6 +805,16 @@ def build_pdf(
         [PageTemplate(id="p", frames=[Frame(margin, margin, width, page[1] - margin * 2.1, id="main")])]
     )
     story: list = []
+    # LaTeX: every formula of every text is compiled in one pdflatex run before the flowables are made
+    tex = latex.Cache(str(tpl.get("latexPreamble", "")))
+    texts = [e.body for e in entries]
+    texts += [f(tpl["intro"])] if tpl["intro"] else []
+    texts += [f(tpl["tagBlock"], n).strip() for n in infos] if tpl["tagBlock"] else []
+    for t_ in texts:
+        tex.prepare(t_)
+    tex.compile()
+    if tex.items:
+        ident["LaTeX"] = tex.note
 
     def p(text: str, st: str = "cell") -> Paragraph:
         return Paragraph(escape(text), styles[st])
@@ -857,7 +910,7 @@ def build_pdf(
     )
     story += [tt, Spacer(1, base * 0.5)]
     if tpl["intro"]:
-        story += markdown_flowables(f(tpl["intro"]), styles, base, width)
+        story += markdown_flowables(f(tpl["intro"]), styles, base, width, tex)
 
     secs = [str(x) for x in tpl["sections"]]  # type: ignore[union-attr]
     grid = [("GRID", (0, 0), (-1, -1), 0.3, colors.lightgrey), ("VALIGN", (0, 0), (-1, -1), "TOP")]
@@ -875,7 +928,7 @@ def build_pdf(
         for n, i in infos.items():
             c = tag_color[n]
             body = (
-                markdown_flowables(f(tpl["tagBlock"], n).strip(), styles, base, width - 30)
+                markdown_flowables(f(tpl["tagBlock"], n).strip(), styles, base, width - 30, tex)
                 if tpl["tagBlock"]
                 else []
             )
@@ -974,7 +1027,10 @@ def build_pdf(
                     ),
                 )
             )
-            story += markdown_flowables(e.body, styles, base, width)
-    doc.build(story, canvasmaker=Numbered)
+            story += markdown_flowables(e.body, styles, base, width, tex)
+    try:
+        doc.build(story, canvasmaker=Numbered)
+    finally:
+        tex.cleanup()
     os.replace(tmp, out)
     return ident

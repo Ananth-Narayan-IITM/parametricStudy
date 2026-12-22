@@ -53,7 +53,7 @@ better name exists the old one stays as an alias.
 |---|---|
 | Run modes | `-b --backup` (default), `-d --delete`, `-a --append`, `-T --tag T...` |
 | Run control | `-r --resume`, `-R --rerun C...`, `-X --terminate C...`, `-W --reason`, `-n --dry-run`, `-y --yes` |
-| Observations | `-o [TEXT]` add a note (`--about X...`, `--from-file F`), `-O [N]` read, `--pdf [FILE]`, `--pdf-template F`, `--pdf-template-init` |
+| Observations | `-o [TEXT]` add a note (`--about X...`, `--from-file F`), `--pdf [FILE]` (renders markdown and LaTeX), `--pdf-template F`, `--pdf-template-init` |
 | Inspect | `-l --status` (`-v`), `-m --metadata`, `-c --case`, `-H --history [N]` (the last N blocks of `parametricHistory.txt`), `-k --check`, `-P --plan`, `--excel [FILE]` |
 | Tags and numbers | `-t --delete-tags` (`--unlist`, `--purge`), `-D --delete-cases`, `--renumber-tags T...` (`-S N`), **`--close-gaps`**, `-M --merge-tags`, `--append-from DIR` (`--on-duplicate`, `--prefer-model`) |
 | Nodes | `--stop-node N...` (`--kill-running`), `--start-node N...`, `--clean-nodes`, `--clean-containers` |
@@ -125,8 +125,8 @@ Running many tags and looking back later is confusing without the notes of what 
 allParametric -o "residuals of tag1 stall after 300 it\n- try a finer mesh"   # append a note (markdown; \n = new line)
 allParametric -o --about tag1 step3                        # no text: opens vim with the earlier notes; this one is about tag1/step3
 allParametric -o --from-file notes.md                      # or take the markdown from a file ( - = standard input )
-allParametric -O                                           # preview in the PDF viewer (-O 3: newest 3; --about tag1; --text: terminal)
 allParametric --pdf                                        # parametricObservations.pdf (or --pdf FILE), opened in the viewer
+allParametric --pdf --about tag1                           # only the notes about tag1
 ```
 
 * One file, `parametricObservations.md`, plain markdown: lists, `**bold**`, `` `code` ``, tables, headings.  Notes are
@@ -140,8 +140,21 @@ allParametric --pdf                                        # parametricObservati
   it, and a new empty observation waits at the end with the cursor there.  Save and quit (`:wq`) to keep it; `:q!` throws
   the edit away; an empty new note is dropped.  The version before is kept as `parametricObservations.md.bak`; a note
   somebody else added meanwhile is kept.  `-o "text"` still appends a short note directly.
-* `-O` renders the notes (markdown) as a PDF **preview in the default PDF viewer** (`--text`: in the terminal; without a
-  display or terminal it prints them), `--pdf` writes the PDF and opens it (`--no-open`: do not open).
+* There is no separate viewer command: `--pdf` writes the PDF and opens it in the default PDF viewer (`--no-open`: do not
+  open); `--about X` limits it to the notes about those tags/cases.
+* **LaTeX works in every note, in the tag comments and in the template texts** (rendered by the real `pdflatex`, so all
+  packages of the installation work; needs `pdflatex` (texlive) and `pdftocairo` (poppler-utils)):
+
+  | you write | result |
+  |---|---|
+  | `$Re = \frac{U h}{\nu}$` or `\(...\)` | inline formula, on the baseline of the text |
+  | `$$ ... $$`, `\[ ... \]`, `\begin{equation}`, `align`, `gather`, `multline` ... | display equations (numbered ones as in LaTeX) |
+  | `\begin{tabular}...`, `array`, `pmatrix`, `table` ... | any environment, compiled as it is (booktabs, multirow, siunitx ... are loaded when installed) |
+  | `\begin{itemize}`/`enumerate`, `\textbf \emph \textit \texttt`, `\section` | converted to markdown |
+
+  Code (`` `...` `` and fences) and prices such as `$5 and $6` are left alone.  A formula with a LaTeX error is printed as
+  source in red with the first error, the others are rendered; the PDF's identification table says how many.  Own macros
+  and packages: template key `latexPreamble` (for example `"\\newcommand{\\Re}{\\mathrm{Re}}"`).
 * The PDF uses the colours of the allParametric theme (`--theme`).
 * Template: `allParametric --pdf-template-init` writes `system/observationTemplate.json`: `title`, `subtitle`, `header`,
   `footer`, `logo`, `page` (A4/A3/LETTER), `orientation`, `font`, `fontSize`, `margin_mm`, `author`, `colors` (override

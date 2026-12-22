@@ -4,8 +4,11 @@
 import re
 import subprocess
 
+import pytest
 from conftest import make_suite
 from helpers import cli
+
+from parametricStudy import latex
 
 FILE = "parametricObservations.md"
 
@@ -29,16 +32,15 @@ def test_a_note_can_be_written_while_the_study_is_busy_and_after_clean(run, tmp_
     assert "after the run" in (root / FILE).read_text(), "not even -x --all deletes the notes"
 
 
-def test_showing_filters_and_limits(run, tmp_path):
+def test_pdf_can_be_limited_to_the_notes_about_some_tags(run, tmp_path):
     root = make_suite(tmp_path / "s", tags=("a", "b"), m="1 2", t="1")
     for txt, about in (("alpha one", ["a"]), ("beta two", ["b"]), ("gamma three", ["a", "c1"])):
         assert run(root, "-o", txt, "--about", *about)[0] == 0
-    rc, out = run(root, "-O")
-    assert rc == 0 and "alpha one" in out and "beta two" in out and "gamma three" in out
-    rc, out = run(root, "-O", "1")
-    assert "gamma three" in out and "alpha one" not in out
-    rc, out = run(root, "-O", "--about", "b")
-    assert "beta two" in out and "alpha one" not in out
+    rc, out = run(root, "--pdf", str(tmp_path / "b.pdf"), "--no-open", "--about", "b")
+    assert rc == 0 and "1 observation(s)" in out, out
+    rc, out = run(root, "--pdf", str(tmp_path / "a.pdf"), "--no-open", "--about", "a")
+    assert "2 observation(s)" in out, out
+    assert run(root, "-O")[0] == 2, "-O was removed: the PDF is the way to see the notes"
 
 
 def test_input_from_standard_input_and_from_a_file(tmp_path):
@@ -235,10 +237,49 @@ def test_a_missing_vim_is_installed_with_the_package_manager(monkeypatch):
         raise AssertionError("a failed installation must be reported")
 
 
-def test_O_prints_in_the_terminal_without_a_viewer_and_pdf_writes_without_opening(run, tmp_path):
+def test_pdf_writes_without_opening_a_viewer(run, tmp_path):
     root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
     assert run(root, "-o", "shown **bold**")[0] == 0
-    rc, out = run(root, "-O")
-    assert rc == 0 and "shown" in out, "no terminal and no display: the notes are printed"
     rc, out = run(root, "--pdf", str(tmp_path / "v.pdf"), "--no-open")
     assert rc == 0 and (tmp_path / "v.pdf").is_file() and "opened in" not in out
+
+
+needs_latex = pytest.mark.skipif(not latex.available(), reason="pdflatex and pdftocairo are needed")
+
+
+def test_latex_is_found_outside_code_and_replaced_by_placeholders():
+    c = latex.Cache()
+    t = c.prepare(
+        "Inline $a^2$ and \\(b\\), cost $5 and $6, `code $x$`.\n\n$$E=mc^2$$\n\n"
+        "\\begin{tabular}{l}\nx\n\\end{tabular}\n\n\\begin{itemize}\n\\item one\n\\end{itemize}"
+    )
+    kinds = sorted((it.kind, it.source) for it in c.items.values())
+    assert ("I", "$a^2$") in kinds and ("I", "$b$") in kinds and ("D", "\\[E=mc^2\\]") in kinds
+    assert any(k == "D" and "tabular" in s for k, s in kinds)
+    assert "`code $x$`" in t and "$5 and $6" in t and "- one" in t
+    assert len(c.items) == 4
+
+
+@needs_latex
+def test_equations_tables_and_errors_are_rendered_in_the_pdf(run, tmp_path):
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    note = tmp_path / "n.md"
+    note.write_text(
+        "Reynolds $Re=\\frac{U h}{\\nu}$\n\n$$\\int_0^1 x\\,dx=\\tfrac12$$\n\n"
+        "\\begin{align}a&=b\\\\c&=d\\end{align}\n\n"
+        "\\begin{tabular}{lr}\\hline x & 1\\\\ \\hline\\end{tabular}\n\n$$\\nosuchmacro$$\n"
+    )
+    assert run(root, "-o", "--from-file", str(note))[0] == 0
+    out_pdf = tmp_path / "m.pdf"
+    rc, out = run(root, "--pdf", str(out_pdf), "--no-open")
+    assert rc == 0 and out_pdf.is_file(), out
+    assert "4 formula(s) rendered by pdflatex, 1 with LaTeX errors" in out, out
+    assert out_pdf.read_bytes().count(b"/Subtype /Image") >= 4, "the formulas are images in the PDF"
+
+
+def test_a_missing_latex_is_reported_and_the_source_is_shown(monkeypatch):
+    monkeypatch.setattr(latex.shutil, "which", lambda n: None)
+    c = latex.Cache()
+    c.prepare("$x$")
+    c.compile()
+    assert "not found" in c.note and all(it.error for it in c.items.values())

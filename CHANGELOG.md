@@ -2,9 +2,13 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
+* LaTeX in the notes (and the tag comments / template texts): inline and display math, `align`/`equation`, `tabular` and
+  other environments are compiled by `pdflatex` in one run and placed in the PDF as images (`latexPreamble` in the
+  template for own macros); errors are shown per formula. `-O` was removed (and `--text`): `--pdf` is the way to see the
+  notes. `--pdf --about TAG` limits the notes.
 * `-o` without text always opens vim (installed with the package manager when missing; no `$EDITOR`) on all earlier notes
   plus an empty new one: earlier notes can be corrected, the previous version is kept as `.bak`, a note added by somebody
-  else meanwhile is kept. `-O` renders the notes as a PDF preview in the default viewer (`--text` for the terminal), `--pdf`
+  else meanwhile is kept. `--pdf`
   opens the PDF it wrote (`--no-open` to skip). New PDF look: stat tiles, a stripe and card per tag in tag colours,
   tinted case states, note cards. The PDF is redesigned: the colours come from the
   allParametric theme (`--theme`), a banner, a tag table with the comment and note of every tag, coloured case states and

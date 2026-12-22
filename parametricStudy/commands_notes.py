@@ -1,15 +1,10 @@
 """@file commands_notes.py
-@brief ``-o`` add an observation, ``-O`` read them, ``--pdf`` make a PDF of them, ``--pdf-template-init``."""
+@brief ``-o`` add an observation (vim), ``--pdf`` make a PDF of them, ``--pdf-template-init``."""
 
 from __future__ import annotations
 
-import os
-import shutil
 import sys
 from pathlib import Path
-
-from rich.markdown import Markdown
-from rich.text import Text
 
 from . import observations as obs
 from .commands_run import case_names_planned
@@ -54,7 +49,7 @@ def cmd_observe(ctx: Ctx) -> int:
             raise UserError(str(exc)) from exc
         if added or changed:
             ctx.log_history([f"observations: {added} added, {changed} changed ({scope or 'study'})"])
-            ui.ok(f"{status}; {added} added, {changed} changed  (-O shows them, --pdf makes a PDF)")
+            ui.ok(f"{status}; {added} added, {changed} changed  (--pdf renders them as a PDF)")
         else:
             ui.info(status)
         return 0
@@ -68,23 +63,16 @@ def cmd_observe(ctx: Ctx) -> int:
         return 0
     e = obs.append(ctx.root, ctx.study.settings.tz, text, scope)
     ctx.log_history([f"observation {e.number} added ({e.scope})"])
-    ui.ok(
-        f"observation {e.number} appended to {obs.file_of(ctx.root).name}  (-O shows them, --pdf makes a PDF)"
-    )
+    ui.ok(f"observation {e.number} appended to {obs.file_of(ctx.root).name}  (--pdf renders them as a PDF)")
     return 0
 
 
-def _build(ctx: Ctx, out: Path, only_notes: bool) -> tuple[dict[str, str], str, int]:
+def _build(ctx: Ctx, out: Path) -> tuple[dict[str, str], str, int]:
     """@brief Make the PDF (template, theme, ``--about`` filter); returns ``(identification, template source, notes)``."""
     a = ctx.args
     try:
         tpl, src = obs.load_template(ctx.root, a.pdf_template)
-        if only_notes:
-            tpl["sections"] = ["observations"]
-            tpl["intro"] = ""
         entries = [e for e in obs.read(ctx.root) if obs.matches(e, a.about or [])]
-        if only_notes and isinstance(a.observations, int) and a.observations > 0:
-            entries = entries[-a.observations :]
         ident = obs.build_pdf(ctx.study, entries, out, tpl, src, ctx.ui.theme)
     except ValueError as exc:
         raise UserError(
@@ -98,41 +86,6 @@ def _build(ctx: Ctx, out: Path, only_notes: bool) -> tuple[dict[str, str], str, 
     return ident, src, len(entries)
 
 
-def cmd_observations(ctx: Ctx) -> int:
-    """@brief ``-O [N]``: the observations rendered (markdown) as a preview in the PDF viewer; in the terminal without one."""
-    a, ui = ctx.args, ctx.ui
-    entries = [e for e in obs.read(ctx.root) if obs.matches(e, a.about or [])]
-    if not entries:
-        ui.info("no observations yet: write one with  allParametric -o")
-        return 0
-    n = a.observations if isinstance(a.observations, int) and a.observations > 0 else 0
-    if n:
-        entries = entries[-n:]
-    if not a.text and not a.no_open and _viewer_possible():
-        import tempfile
-
-        fd, name = tempfile.mkstemp(prefix="allParametric-observations-", suffix=".pdf")
-        os.close(fd)
-        _build(ctx, Path(name), True)
-        if obs.open_viewer(Path(name)):
-            ui.ok(f"preview opened in the PDF viewer ({len(entries)} observation(s)): {name}")
-            return 0
-    for e in entries:
-        ui.console.print(Text(f"#{e.number}  {e.when}  {e.who}  [{e.scope}]", style=ui.style("title")))
-        ui.console.print(Markdown(e.body))
-        ui.console.print()
-    return 0
-
-
-def _viewer_possible() -> bool:
-    """@brief Is there a terminal, a display and an opener?"""
-    return bool(
-        sys.stdout.isatty()
-        and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
-        and any(shutil.which(x) for x in ("xdg-open", "gio", "open"))
-    )
-
-
 def cmd_pdf(ctx: Ctx) -> int:
     """@brief ``--pdf [FILE]``: PDF of the study identification, its tags and cases and the observations; opened afterwards."""
     a, ui = ctx.args, ctx.ui
@@ -140,8 +93,10 @@ def cmd_pdf(ctx: Ctx) -> int:
     if ctx.dry:
         ui.info(f"would write {out}")
         return 0
-    ident, src, n = _build(ctx, out, False)
+    ident, src, n = _build(ctx, out)
     ctx.log_history([f"observation PDF written: {out.name} ({n} observation(s))"])
+    if "LaTeX" in ident:
+        (ui.warn if "error" in ident["LaTeX"] or "not" in ident["LaTeX"] else ui.info)(ident["LaTeX"])
     ui.ok(f"PDF written: {out}  ({n} observation(s), template: {src}, source {ident['Source']})")
     if not a.no_open and obs.open_viewer(out):
         ui.info("opened in the PDF viewer")
