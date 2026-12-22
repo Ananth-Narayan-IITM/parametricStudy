@@ -54,7 +54,7 @@ better name exists the old one stays as an alias.
 | Run modes | `-b --backup` (default), `-d --delete`, `-a --append`, `-T --tag T...` |
 | Run control | `-r --resume`, `-R --rerun C...`, `-X --terminate C...`, `-W --reason`, `-n --dry-run`, `-y --yes` |
 | Observations | `-o [TEXT]` add a note (`--about X...`, `--from-file F`), `--pdf [FILE]` (renders markdown and LaTeX), `--pdf-template F`, `--pdf-template-init` |
-| Inspect | `-l --status` (`-v`), `-m --metadata`, `-c --case`, `-H --history [N]` (the last N blocks of `parametricHistory.txt`), `-k --check`, `-P --plan`, `--excel [FILE]` |
+| Inspect | `-l --status` (`-v`), `-m --metadata` (every tag folder of `tags/`, listed in tagCases or not, with comments, all cases and the gap check), `-c --case`, `-H --history [N]` (the last N blocks of `parametricHistory.txt`), `-k --check`, `-P --plan`, `--excel [FILE]` |
 | Tags and numbers | `-t --delete-tags` (`--unlist`, `--purge`), `-D --delete-cases`, `--renumber-tags T...` (`-S N`), **`--close-gaps`**, `-M --merge-tags`, `--append-from DIR` (`--on-duplicate`, `--prefer-model`) |
 | Nodes | `--stop-node N...` (`--kill-running`), `--start-node N...`, `--clean-nodes`, `--clean-containers` |
 | Scheduling and model | `--schedule MODE`, `-C --calibrate [C...]` (`--node`, `--repeat`, `--default`), `--show-timings` (`--model-show`), `--forget-timings` (`--model-forget`) |

@@ -15,6 +15,9 @@
   cards for the notes. Template placeholders: `{study} {tags} {ncases} {done} {nobs} ...` and `{TAGNAME.comment}`,
   `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`, `.done`; `intro` and `tagBlock` are markdown texts.
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
+* `-m` reads every folder in `tags/`, also those `tagCases` does not list: the tag table has all of them (listed yes/no,
+  type, ranks, parameters, cases, done, runTag, comment, note; an unreadable paramDict is reported in the row), the case
+  table has the cases of all tags, and the gap check counts all tags (the numbers of an unlisted tag are not free).
 * The command is called `allParametric` again (as in the bash engine): `bin/allParametric`, tab completion, help and
   documentation. The python package and the data folders keep the name `parametricStudy`.
 * Observations: `-o [TEXT]` appends a markdown note to `parametricObservations.md` at any time (also during a run,

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import foamdict
-from .util import suggest
+from .util import natural_key, suggest
 
 #: Entries a tag paramDict may override (everything else comes from the main file).
 TAG_KEYS = [
@@ -529,6 +529,24 @@ class Study:
             raise ConfigError(
                 f"all tags must use the same prefix, found: {', '.join(sorted(prefixes))}",
             )
+
+    def unlisted_tags(self) -> list[tuple[str, TagSpec | None, str]]:
+        """@brief The tag folders in ``tags/`` that ``tagCases`` does not list (read only, for ``-m``).
+
+        @return ``(name, spec, problem)`` per folder; ``spec`` is ``None`` when its paramDict cannot be read (``problem`` says why).
+        """
+        out: list[tuple[str, TagSpec | None, str]] = []
+        if not self.tagged or not (self.root / "tags").is_dir():
+            return out
+        listed = {t.name for t in self.tags}
+        for d in sorted((self.root / "tags").iterdir(), key=lambda p: natural_key(p.name)):
+            if not d.is_dir() or d.name in listed:
+                continue
+            try:
+                out.append((d.name, self._make_tag(d.name, d), ""))
+            except (ConfigError, foamdict.FoamParseError, OSError) as exc:
+                out.append((d.name, None, str(exc)))
+        return out
 
     def _make_tag(self, name: str, root: Path) -> TagSpec:
         """@brief Parse one tag."""

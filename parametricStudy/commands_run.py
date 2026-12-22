@@ -779,24 +779,12 @@ def cmd_metadata(ctx: Ctx) -> int:
             ("time zone", s.tz),
         ]
     )
-    rows = []
-    for t in study.tags:
-        st = Store(study, t)
-        states = st.states()
-        done = sum(1 for v in states.values() if v == "DONE")
-        rows.append(
-            [
-                t.name,
-                t.study_type,
-                t.processors,
-                " ".join(t.param_names),
-                f"{done}/{len(states)}",
-                t.run_tag,
-                t.comment,
-                t.note,
-            ]
-        )
-    ui.table("Tags", ["tag", "type", "ranks", "parameters", "done", "runTag", "comment", "note"], rows)
+    ui.table(
+        "Tags (every folder in tags/; 'listed' = in tagCases, the ones a run uses)",
+        ["tag", "listed", "type", "ranks", "parameters", "cases", "done", "runTag", "comment", "note"],
+        [_tag_row(study, t, True, "") for t in study.tags]
+        + [_tag_row(study, sp, False, err, name) for name, sp, err in study.unlisted_tags()],
+    )
     cnt = ctx.model.counts()
     ui.kv(
         [
@@ -808,16 +796,49 @@ def cmd_metadata(ctx: Ctx) -> int:
     return 0
 
 
+def _tag_row(study, t, listed: bool, problem: str, name: str = "") -> list[object]:
+    """@brief One row of the ``-m`` tag table (``t`` is ``None`` for a tag whose paramDict cannot be read)."""
+    if t is None:
+        return [name, "no", "?", "?", "?", "?", "?", "", f"cannot be read: {problem}"[:60], ""]
+    st = Store(study, t)
+    states = st.states()
+    done = sum(1 for v in states.values() if v == "DONE")
+    return [
+        t.name,
+        "yes" if listed else "no",
+        t.study_type,
+        t.processors,
+        " ".join(t.param_names),
+        len(states) or len(t.combos),
+        f"{done}/{len(states)}",
+        t.run_tag,
+        t.comment,
+        t.note,
+    ]
+
+
 def _metadata_cases(ctx: Ctx) -> None:
-    """@brief ``-m``: every case (existing and planned, of every tag), tag folders not in tagCases, and the gap options."""
+    """@brief ``-m``: every case of every tag folder (existing, and planned for the listed tags) and the gap options."""
     study, ui = ctx.study, ctx.ui
+    unlisted = [(n, sp) for n, sp, _ in study.unlisted_tags() if sp is not None]
+    everyone = [(t, True) for t in study.tags] + [(sp, False) for _, sp in unlisted]
     rows = []
-    for t in study.tags:
+    used: set[int] = set()
+    for t, listed in everyone:
         st = Store(study, t)
         states = st.states()
         for c, vals in st.matrix():
+            n = split_case(c, study.prefix)
+            if n is not None:
+                used.add(n)
             rows.append(
-                [c, t.name, states.get(c, "?"), " ".join(f"{k}={v}" for k, v in zip(t.param_names, vals))]
+                [
+                    c,
+                    t.name,
+                    states.get(c, "?"),
+                    " ".join(f"{k}={v}" for k, v in zip(t.param_names, vals)),
+                    "yes" if listed else "no",
+                ]
             )
     existing = {(r[1], r[0]) for r in rows}
     try:
@@ -828,22 +849,30 @@ def _metadata_cases(ctx: Ctx) -> None:
         if (n.tag, n.name) not in existing:
             t = study.tag(n.tag)
             rows.append(
-                [n.name, n.tag, "planned", " ".join(f"{k}={v}" for k, v in zip(t.param_names, n.values))]
+                [
+                    n.name,
+                    n.tag,
+                    "planned",
+                    " ".join(f"{k}={v}" for k, v in zip(t.param_names, n.values)),
+                    "yes",
+                ]
             )
     rows.sort(key=lambda r: (split_case(r[0], study.prefix) or 0, r[1]))
     ui.table(
-        "All cases (existing, and planned by the paramDict)", ["case", "tag", "state", "parameters"], rows
+        "All cases of all tags (existing, and planned by the paramDict of the listed tags)",
+        ["case", "tag", "state", "parameters", "listed"],
+        rows,
     )
-    if study.tagged:
-        listed = {t.name for t in study.tags}
-        other = sorted(d.name for d in (study.root / "tags").iterdir() if d.is_dir() and d.name not in listed)
-        if other:
-            ui.info(
-                f"tag folders not in tagCases (ignored): {', '.join(other)}; add them to tagCases to study them"
-            )
-    gaps = find_gaps(study)
-    if gaps:
-        ui.warn(f"case numbers have gaps: missing {format_gaps(gaps)}")
+    others = [n for n, _ in unlisted] + [n for n, sp, _ in study.unlisted_tags() if sp is None]
+    if others:
+        ui.info(
+            f"tags not in tagCases: {', '.join(others)}.  A run, -l, --close-gaps and --renumber-tags only see the listed "
+            "tags; add the others to tagCases to work with them"
+        )
+    real = _gaps_of(used)
+    mine = find_gaps(study)
+    if real:
+        ui.warn(f"case numbers have gaps (all tags counted): missing {format_gaps(real)}")
         ui.line("  Renumbering options (preview any of them with -n):")
         ui.line("    allParametric --close-gaps             renumber every case from 1, no gap")
         ui.line("    allParametric --close-gaps --by-tag    one continuous block per tag")
@@ -852,7 +881,25 @@ def _metadata_cases(ctx: Ctx) -> None:
             "    allParametric -a                       or keep the gaps: new cases fill the lowest free numbers"
         )
     else:
-        ui.ok("case numbers are continuous (no gap)")
+        ui.ok("case numbers are continuous (no gap) when all tags are counted")
+    if mine and not real:
+        ui.info(
+            f"the listed tags alone have gaps ({format_gaps(mine)}): the numbers belong to the tags that are not in "
+            "tagCases, so they are not free; do not --close-gaps before those tags are listed or moved away"
+        )
+
+
+def _gaps_of(used: set[int]) -> list[tuple[int, int]]:
+    """@brief Ranges of unused numbers below the highest used number."""
+    out: list[tuple[int, int]] = []
+    start: int | None = None
+    for n in range(1, (max(used) if used else 0) + 1):
+        if n not in used:
+            start = n if start is None else start
+        elif start is not None:
+            out.append((start, n - 1))
+            start = None
+    return out
 
 
 def cmd_history(ctx: Ctx) -> int:

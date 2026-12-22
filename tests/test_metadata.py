@@ -1,6 +1,8 @@
 """@file test_metadata.py
 @brief ``-m`` lists every case (existing and planned), unlisted tag folders and the renumbering options."""
 
+import re
+
 from conftest import make_suite
 
 
@@ -26,3 +28,19 @@ def test_metadata_without_gap_says_so(run, tmp_path):
     root = make_suite(tmp_path / "s", tags=("a",), m="1 2", t="1")
     rc, out = run(root, "-m")
     assert rc == 0 and "no gap" in out, out
+
+
+def test_metadata_shows_every_tag_folder_also_those_not_in_tagcases(run, tmp_path):
+    root = make_suite(tmp_path / "s", tags=("a", "b"), m="1 2", t="1")
+    assert run(root, "-y")[0] == 0  # cases c1-c4: a has c1-c2, b has c3-c4
+    main = root / "system" / "paramDict"
+    main.write_text(re.sub(r"tagCases\s*\([^)]*\)", "tagCases (a)", main.read_text()))
+    rc, out = run(root, "-m")
+    assert rc == 0, out
+    tags = out.split("All cases")[0]
+    assert re.search(r"│ a\s+│ yes", tags) and re.search(r"│ b\s+│ no", tags), tags
+    cases = out.split("All cases")[1]
+    for c in ("c1", "c2", "c3", "c4"):
+        assert c in cases, "cases of the tag that is not listed are shown too"
+    assert "tags not in tagCases: b" in out
+    assert "no gap" in out, "the numbers of b are used, so there is no gap when all tags are counted"
