@@ -135,9 +135,14 @@ allParametric --pdf                                        # parametricObservati
 * The PDF carries the identification in the text (study folder, case prefix, tags, cases and their states, observations
   and their time span, program version, who and when, a short checksum of the notes file) and in the PDF properties
   (title, author, subject, keywords with the tags and the checksum, creator).
+* `-o` without text opens your editor (`$VISUAL`, `$EDITOR`, else nano/vim/vi): write, correct, save, quit.
+* The PDF uses the colours of the allParametric theme (`--theme`).
 * Template: `allParametric --pdf-template-init` writes `system/observationTemplate.json`: `title`, `subtitle`, `header`,
-  `footer` (`{study} {program} {version} {date} {user} {page} {pages}`), `logo`, `page` (A4/A3/LETTER), `orientation`,
-  `font`, `fontSize`, `accent`, `margin_mm`, `author`, `sections` (`identification`, `cases`, `observations`).
+  `footer`, `logo`, `page` (A4/A3/LETTER), `orientation`, `font`, `fontSize`, `margin_mm`, `author`, `colors` (override
+  single theme roles, `#rrggbb`), `sections` (`identification`, `tags`, `cases`, `observations`), `intro` and `tagBlock`
+  (markdown).  Placeholders: `{study} {prefix} {tags} {ntags} {ncases} {done} {nobs} {user} {date} {program} {version}
+  {page} {pages}` and per tag `{TAGNAME.comment}`, `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`,
+  `.done` (the comment is `runComment` of the tag's paramDict; inside `tagBlock` the current tag is `{tag.comment}`).
   `--pdf-template FILE` uses another one; an unknown key is reported.
 
 ## Repeated parameter values (`-a` and the other run modes)

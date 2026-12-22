@@ -74,3 +74,20 @@ allParametric -C step1 --node node3 --repeat 3            # only a new node, mea
 * Run it on idle nodes.  Cores that other people use while it measures are recorded and a warning says that the numbers
   include them; the guard also keeps the measurement from pushing a shared node over its safe cores.
 * Nothing from the calibration lands in the study's tables or results; `--show-timings` shows what was learned.
+
+## Notes and the PDF report
+
+Write down what you see while the tags run; looking back is much easier:
+
+```
+allParametric -o                                   # opens your editor ($VISUAL, $EDITOR, else nano/vim/vi); fix mistakes, save, quit
+allParametric -o "tag1: Ny 200 is slow\n- try Nx 300" --about tag1 step3   # or a short note directly
+allParametric -O                                   # read the notes (-O 3: the newest 3; -O --about tag1)
+allParametric --pdf                                # parametricObservations.pdf
+```
+
+Notes are markdown, only ever appended (`parametricObservations.md`), also while a run is going.  `--pdf` prints the
+identification of the study, the tags with their comments, the cases with coloured states and your notes, in the colours
+of the allParametric theme (`--theme`).  `system/observationTemplate.json` is the template: title, header and footer
+text, page, font, colours, sections and `intro`/`tagBlock` texts with placeholders such as `{tag1.comment}`,
+`{tag2.runTag}`, `{ncases}` (the comments come from `runComment` of each tag's paramDict).

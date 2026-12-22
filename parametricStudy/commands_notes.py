@@ -43,7 +43,12 @@ def cmd_observe(ctx: Ctx) -> int:
     elif a.observe:
         text = a.observe.replace("\\n", "\n")
     else:
-        text = obs.from_editor()
+        known = [t.name for t in ctx.study.tags]
+        hint = f"     Tags: {', '.join(known)}.  Cases: -P lists them; say which with --about.\n"
+        try:
+            text = obs.from_editor(hint=hint)
+        except RuntimeError as exc:
+            raise UserError(str(exc)) from exc
     if not text:
         ui.warn("empty observation: nothing was written")
         return 1
@@ -90,7 +95,9 @@ def cmd_pdf(ctx: Ctx) -> int:
         ui.info(f"would write {out} with {len(entries)} observation(s), template: {src}")
         return 0
     try:
-        ident = obs.build_pdf(ctx.study, entries, out, tpl, src)
+        ident = obs.build_pdf(ctx.study, entries, out, tpl, src, ctx.ui.theme)
+    except ValueError as exc:
+        raise UserError(f"template: {exc}") from exc
     except ImportError as exc:
         raise UserError(
             f"the PDF needs the python packages reportlab and markdown-it-py ({exc})",

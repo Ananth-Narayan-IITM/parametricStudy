@@ -116,3 +116,39 @@ def test_the_command_is_called_allparametric(tmp_path):
     )
     assert r.stdout.startswith("allParametric ")
     assert root.exists()
+
+
+def test_placeholders_give_the_comment_of_a_tag_and_unknown_ones_are_reported(run, tmp_path):
+    from parametricStudy import observations as obs
+
+    tags = {"t1": {f: f"<{f}>" for f in obs.TAG_FIELDS}}
+    assert obs.fill("{t1.comment}|{tag.note}|{x}", {"x": "X"}, tags, "t1") == "<comment>|<note>|X"
+    for bad in ("{t9.comment}", "{t1.bogus}", "{nope}"):
+        try:
+            obs.fill(bad, {}, tags)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    (root / "system" / "observationTemplate.json").write_text('{"intro": "{zzz}"}')
+    rc, out = run(root, "--pdf", str(tmp_path / "x.pdf"))
+    assert rc == 2 and "placeholder" in out
+
+
+def test_the_pdf_takes_the_colours_of_the_theme():
+    from parametricStudy import observations as obs
+    from parametricStudy.ui import DEFAULT_THEME
+
+    pal = obs.palette({**DEFAULT_THEME, "border": "#112233"}, {"tag": "#abcdef"})
+    assert pal["accent"].lower() == "#112233" and pal["tag"] == "#abcdef"
+
+
+def test_an_editor_is_found_without_editor_variables(monkeypatch):
+    from parametricStudy import observations as obs
+
+    monkeypatch.delenv("VISUAL", raising=False)
+    monkeypatch.delenv("EDITOR", raising=False)
+    monkeypatch.setattr(obs.shutil, "which", lambda n: "/usr/bin/nano" if n == "nano" else None)
+    assert obs.editor_command() == ["nano"]
+    monkeypatch.setenv("EDITOR", "code -w")
+    assert obs.editor_command() == ["code", "-w"]

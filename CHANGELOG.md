@@ -2,6 +2,12 @@
 
 ## 3.0.0 - Python rewrite (branch python-rewrite)
 
+* `-o` without text always opens an editor (`$VISUAL`, `$EDITOR`, else `sensible-editor`, `editor`, nano, vim, vi), so
+  mistakes can be corrected; standard input only without a terminal. The PDF is redesigned: the colours come from the
+  allParametric theme (`--theme`), a banner, a tag table with the comment and note of every tag, coloured case states and
+  cards for the notes. Template placeholders: `{study} {tags} {ncases} {done} {nobs} ...` and `{TAGNAME.comment}`,
+  `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`, `.done`; `intro` and `tagBlock` are markdown texts.
+  `testCase/openfoam` has a template and note-taking steps in `run.sh`.
 * The command is called `allParametric` again (as in the bash engine): `bin/allParametric`, tab completion, help and
   documentation. The python package and the data folders keep the name `parametricStudy`.
 * Observations: `-o [TEXT]` appends a markdown note to `parametricObservations.md` at any time (also during a run,
