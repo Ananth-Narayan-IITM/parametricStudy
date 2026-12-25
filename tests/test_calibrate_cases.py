@@ -36,3 +36,19 @@ def test_an_unknown_case_is_reported_with_a_hint(run, tmp_path):
     assert rc == 2 and "neither in the study nor defined by the paramDict" in out, out
     rc, out = run(root, "-C", "zz/c1", "-n")
     assert rc == 2
+
+
+def test_a_calibration_case_that_fails_stops_the_calibration_and_stores_nothing(run, tmp_path):
+    root = make_suite(tmp_path / "s", tags=("a",), m="99", t="1", nodes="local local 0 4 auto\n")
+    rc, out = run(root, "-C", "c1", "--repeat", "1")
+    assert rc == 2 and "calibration case a/c1 failed on local" in out and "exit code 1" in out, out
+    assert "fake solver failure" in out, "the end of its log is shown"
+    assert not (root / "paramTimings" / "nodeSpeed.csv").exists(), "a failed run must not become a node speed"
+
+
+def test_node_in_nodes_conf_but_not_distributed_gets_a_clear_message(run, tmp_path):
+    root = make_suite(
+        tmp_path / "s", tags=("a",), m="1", t="1", nodes="local local 0 4 auto\nn2 ssh 1 auto /tmp/x\n"
+    )
+    rc, out = run(root, "-C", "c1", "--node", "n2", "-n")
+    assert rc == 2 and "distributed true" in out, out

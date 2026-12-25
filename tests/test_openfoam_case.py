@@ -50,12 +50,21 @@ def set_values(root, tag, **values):
     f.write_text("\n".join(lines) + "\n")
 
 
+def tracked_files() -> list[Path]:
+    """@brief The files of the delivered study (the committed ones: a run in this folder adds generated files)."""
+    r = subprocess.run(["git", "ls-files", str(CASE)], capture_output=True, text=True, cwd=CASE)
+    if r.returncode == 0 and r.stdout.strip():
+        return [Path(x) for x in r.stdout.split("\n") if x]
+    return [p for p in CASE.rglob("*") if p.is_file() and not any(p.match(g) for g in GENERATED)]
+
+
 def test_the_study_has_nothing_generated_and_nothing_unwanted():
     names = {p.name for p in CASE.iterdir() if not any(p.match(g) for g in GENERATED)}
     assert names == {"system", "tags", "run.sh", "README.md"}, names
+    files = [str(f) for f in tracked_files()]
+    assert not [f for f in files if "/log." in f or "polyMesh/" in f], "no log or mesh is delivered"
     for tag in ("tag1", "tag2"):
         t = CASE / "tags" / tag
-        assert not list(t.rglob("log.*")) and not (t / "constant" / "polyMesh").exists()
         assert not (t / "0").exists() and (t / "0.orig" / "U").is_file()
         assert (t / "system" / "paramDict").is_file() and (t / "calculationScript").is_file()
     assert (CASE / "tags" / "tag1" / "Mesh" / "step.geo").is_file()

@@ -272,6 +272,9 @@ class Engine:
         self._hard_stop = False
         self.summary = Summary()
         self.walls: dict[str, float] = {}
+        self.fail_info: dict[
+            str, str
+        ] = {}  # case -> why it did not finish (with the end of its log): for calibration
         self._sig_old: dict[int, object] = {}
         self._wait_reported: set[str] = set()
         self._allow_new = True  # may the scheduler pick a node whose container is not prepared yet?
@@ -1547,7 +1550,16 @@ class Engine:
         os.sync()  # the results are on the master's disk before anything else is changed: the node still has them
         self._crash_point("archived")
         cells = cells_of(dest)
-        self.walls[a.case] = wall
+        if state == "DONE":
+            self.walls[a.case] = wall
+        else:
+            tail = ""
+            full = dest / "log.Allrun.full"
+            if full.is_file():
+                tail = " | ".join(
+                    x.strip() for x in full.read_text(errors="replace").splitlines()[-4:] if x.strip()
+                )
+            self.fail_info[a.case] = f"{reason or state}" + (f": {tail[:400]}" if tail else "")
         elapsed = round(wall)
         if state == "DONE":
             self.summary.done += 1

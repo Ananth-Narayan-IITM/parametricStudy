@@ -90,3 +90,10 @@ identification of the study, the tags with their comments (markdown and LaTeX: `
 of the allParametric theme (`--theme`).  `system/observationTemplate.json` is the template: title, header and footer
 text, page, font, colours, sections and `intro`/`tagBlock` texts with placeholders such as `{tag1.comment}`,
 `{tag2.runTag}`, `{ncases}` (the comments come from `runComment` of each tag's paramDict).
+
+## On other nodes
+
+The tags decompose with `method scotch;`: every node needs an OpenFOAM with Scotch (`decomposePar` stops with
+`dummyScotchDecomp ... FOAM exiting` otherwise), plus `gmsh` for tag1.  Check with `allParametric -k` and, if in doubt,
+run one case by hand on the node.  A calibration case that fails (`-C step2 ...`) stops the calibration with the exit
+code and the end of its log and stores nothing; `--node X` needs `distributed true;` in `system/paramDict`.

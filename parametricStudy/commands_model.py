@@ -215,7 +215,24 @@ def cmd_calibrate(ctx: Ctx) -> int:
     eng.connect()
     wanted = set(a.node or [])
     if wanted - set(eng.rt):
-        raise UserError(f"unknown node(s): {', '.join(sorted(wanted - set(eng.rt)))}")
+        bad = sorted(wanted - set(eng.rt))
+        conf = study.root / "system" / "nodes.conf"
+        listed = (
+            {
+                ln.split()[0]
+                for ln in conf.read_text().splitlines()
+                if ln.strip() and not ln.lstrip().startswith("#")
+            }
+            if conf.is_file()
+            else set()
+        )
+        inconf = [b for b in bad if b in listed]
+        raise UserError(
+            f"unknown node(s): {', '.join(bad)}",
+            "they are in nodes.conf but not used: set  distributed true;  in system/paramDict"
+            if inconf
+            else f"nodes in use: {', '.join(sorted(eng.rt))}",
+        )
     nodes = [n for n in eng.rt.values() if n.online and (not wanted or n.name in wanted)]
     yard = None
     if wanted:  # a yardstick that is not measured now: the fastest known node
@@ -289,6 +306,13 @@ def cmd_calibrate(ctx: Ctx) -> int:
                             batch.append(act)
                     if not _wait(eng, n.name, batch):
                         raise UserError("calibration interrupted or timed out")
+                    why = [f"{b.case}: {eng.fail_info[b.case]}" for b in batch if b.case in eng.fail_info]
+                    if why:
+                        raise UserError(
+                            f"calibration case {tn}/{cn} failed on {n.name} ({p} ranks x {k} copies): {why[0]}",
+                            "run it by hand on that node (is the nodes.conf environment file right and the same "
+                            "tools installed?); nothing was stored",
+                        )
                     ws = _walls(eng, [b.case for b in batch])
                     if len(batch) < k or not all(w > 0 for w in ws):
                         raise UserError(

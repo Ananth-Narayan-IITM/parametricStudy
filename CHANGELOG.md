@@ -15,6 +15,9 @@
   cards for the notes. Template placeholders: `{study} {tags} {ncases} {done} {nobs} ...` and `{TAGNAME.comment}`,
   `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`, `.done`; `intro` and `tagBlock` are markdown texts.
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
+* `-C` no longer stores a node speed from cases that failed (a quick failure such as "exit code 127" on a node was
+  measured as a 0-second case and gave speed 328): it stops with the node, the exit code and the end of the case's log
+  and keeps the old model. `-C --node X` with X in nodes.conf but `distributed false` says so.
 * `-m` reads every folder in `tags/`, also those `tagCases` does not list: the tag table has all of them (listed yes/no,
   type, ranks, parameters, cases, done, runTag, comment, note; an unreadable paramDict is reported in the row), the case
   table has the cases of all tags, and the gap check counts all tags (the numbers of an unlisted tag are not free).
