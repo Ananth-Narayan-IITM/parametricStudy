@@ -307,6 +307,7 @@ class Engine:
         jobs = [a.job_dir for a in n.active.values()]
         now = self.clock()
         try:
+            n.tp.resolve()
             facts, lines = n.tp.probe(jobs)
         except TransportError as exc:
             n.error = str(exc)

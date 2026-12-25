@@ -246,7 +246,11 @@ was lost with the node (power cut, wiped disk) goes back to the queue once inste
 
 ### Calibration (`-C`): speed and slowdown against busy cores
 
-`-C` measures two things per node:
+`-C` measures two things per node.  **A node must be free first**: it is probed before anything runs, and a node on which
+other people use more than `calibrationIdleMax` cores (paramDict, default 0.5) is ignored with a warning (the others are
+still measured).  The cores a calibration may fill are all cores of the node minus the busy ones: **the utilisation
+factor is taken as 1.0** here (`nodeLoadGuard false` switches both checks off).
+
 
 1. **speed**: the benchmark alone on the node (1 copy) (relative to the fastest node = 1.0);
 2. **slowdown against busy cores**: copies run at once (1, 2, 3, 4, then growing steps up to the free cores; a long
@@ -407,6 +411,13 @@ not with tags, `geoParameters` or `coreScreening`; a failure stops the chain, th
   inside `containerSource`), the results are copied back, the job folder is deleted.
 * The container stays after the run (`containerKeep true`, the default) so the next study does not compile;
   `containerKeep false` removes it at the end, `allParametric --clean-containers` removes the kept ones (also the `paramstudy-…` containers of old versions).
+* `nodes.conf`: the tempRoot and envScript of a node may start with `$HOME`, `${HOME}` or `~`: it is the home folder
+  **of that node** (read once over ssh), so one file works for users with different home folders, e.g.
+  `reynolds ssh 4 auto $HOME/.parametricWork $HOME/.parametricStudy.env`.  For `local` the home of this PC.
+* Leftovers in the tempRoot of the nodes (OpenFOAM job folders; for DAFoam also the kept containers) of earlier runs, after
+  a crash or `kill`: `allParametric --clean-nodes -n` lists them and the size, `--clean-nodes` removes this study's
+  (typed code, `-y` skips it).  `--include-others` also removes the not-running folders of other studies or without owner
+  in that tempRoot.  Running jobs and results not fetched yet (`-r`) are never touched.
 * `allParametric --clean-nodes` cleans every node of this study's leftovers: job folders whose worker is gone and
   whose results are not waiting for a pull, and the kept containers.  Running jobs, results not yet fetched (`-r`
   fetches them), and folders of other studies or users are never touched.  `-n` lists, `-y` skips the captcha.

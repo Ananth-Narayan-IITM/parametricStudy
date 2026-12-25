@@ -560,19 +560,22 @@ def cmd_clean_nodes(ctx: Ctx) -> int:
                 ui.info(f"{n.name}: {d} is running: kept")
             elif d in registered:
                 ui.info(f"{n.name}: {d} holds results not fetched yet (allParametric -r): kept")
-            elif o == owner:
+            elif o == owner or (ctx.args.include_others and not alive):
                 mine.append(d)
                 kb += size
             else:
                 other.append(d)
         for d in other:
-            ui.info(f"{n.name}: {d} belongs to another study or has no owner: left alone")
+            ui.info(f"{n.name}: {d} belongs to another study or has no owner: left alone (--include-others)")
         plan.append(
             (n, mine, kb, ["containers"] if not busy and study.settings.runtime == "container" else [])
         )
         total_kb += kb
     for n, mine, kb, cont in plan:
-        ui.info(f"{n.name}: {len(mine)} job folder(s), {kb / 1024:.1f} MB" + (", containers" if cont else ""))
+        ui.info(
+            f"{n.name}: {len(mine)} job folder(s) in {n.spec.temp_root}/jobs, {kb / 1024:.1f} MB"
+            + (", containers" if cont else "")
+        )
     if ctx.dry:
         ui.info("dry run: nothing removed")
         return 0

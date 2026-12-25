@@ -73,6 +73,7 @@ def make_suite(
         pollInterval 0.2;
         smokeCases 0;
         nodeLoadGuard false;  // the tests run in parallel and share the CPU: tests of the guard switch it on
+
         {extra_main}
         """)
     )

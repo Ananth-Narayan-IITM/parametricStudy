@@ -18,6 +18,16 @@ from .store import Store
 from .util import fmt_duration, natural_key
 
 
+def foreign_busy(n: NodeRT) -> float:
+    """@brief Cores in use by somebody else on the node (ours are subtracted)."""
+    return max(0.0, n.busy - n.our_ranks())
+
+
+def calibration_free(n: NodeRT) -> int:
+    """@brief Cores a calibration may fill: all cores of the node minus the busy ones (utilisation factor 1.0)."""
+    return max(0, int(n.cores or n.phys) - round(n.busy))
+
+
 def _wait(eng: Engine, node_name: str, jobs: list[ActiveJob], limit: float = 24 * 3600) -> bool:
     """@brief Block until the given jobs of one node have been collected.
 
@@ -210,6 +220,7 @@ def cmd_calibrate(ctx: Ctx) -> int:
         cstudy = make_bench_study(study, float(a.bench_seconds or BENCH_SECONDS))
         benches = [(cstudy.tags[0].name, f"{cstudy.tags[0].prefix}1")]
         ui.info(f"{BENCH_NAME}: a fixed amount of CPU work, the study's own cases are not used")
+    idle_max = study.settings.calibration_idle_max
     universe = case_universe(ctx) if not builtin else {}
     eng = Engine(cstudy, ui, ctx.model)
     eng.connect()
@@ -246,11 +257,15 @@ def cmd_calibrate(ctx: Ctx) -> int:
     if ctx.dry:
         secs = float(a.bench_seconds or BENCH_SECONDS) if builtin else 0.0
         for n in nodes:
-            eng.assess(n, eng.clock())
             fixed = None if builtin else max(1, cstudy.tag(benches[0][0]).processors)
-            gr = calibration_grid(n.free_now, fixed)
-            txt = " ".join(f"{p}x{k}" for p, k in gr) or "nothing (no free safe cores)"
-            msg = f"{n.name}: {n.state}, {n.free_now} free safe cores; runs (ranks x copies): {txt} (x{reps})"
+            free = calibration_free(n)
+            gr = calibration_grid(free, fixed)
+            txt = " ".join(f"{p}x{k}" for p, k in gr) or "nothing (no free core)"
+            idle = foreign_busy(n) <= study.settings.calibration_idle_max
+            msg = (
+                f"{n.name}: {'idle' if idle else f'BUSY ({foreign_busy(n):.1f} cores of others): ignored'}, "
+                f"{free} free core(s) (utilisation 1.0); runs (ranks x copies): {txt} (x{reps})"
+            )
             if builtin:
                 msg += f"; at least {len(gr) * reps * secs / 60:.0f} min"
             ui.info(msg)
@@ -273,12 +288,23 @@ def cmd_calibrate(ctx: Ctx) -> int:
     lock = threading.Lock()
 
     def capacity(n: NodeRT) -> int:
-        """@brief Cores the measurement may fill: the safe cores minus everything that is busy (the guard's rule)."""
+        """@brief Cores the measurement may fill: all cores (utilisation factor 1.0) minus everything busy now."""
         eng._probe_one(n)
-        return eng.assess(n, eng.clock()).free
+        if not n.online or n.stopped:
+            return 0
+        return calibration_free(n) if study.settings.load_guard else int(n.cores or n.phys)
 
     def measure(n: NodeRT) -> None:
         """@brief The whole grid of one node (nodes are measured at the same time: they do not disturb each other)."""
+        eng._probe_one(n)
+        if (
+            study.settings.load_guard and n.online and foreign_busy(n) > idle_max
+        ):  # the node must be free before anything is measured on it
+            ui.warn(
+                f"{n.name} is busy with other people's work ({foreign_busy(n):.1f} cores in use, more than "
+                f"{idle_max:g}): ignored, calibrate it when it is idle"
+            )
+            return
         for tn, cn in benches:
             tag = cstudy.tag(tn)
             if builtin:
@@ -288,7 +314,9 @@ def cmd_calibrate(ctx: Ctx) -> int:
             cap = capacity(n)  # a shared machine must not be pushed over by a measurement
             if cap < max(1, 1 if builtin else tag.processors):
                 with lock:
-                    skipped.append(f"{n.name}: {n.state} ({n.state_reason or 'no free safe cores'})")
+                    skipped.append(
+                        f"{n.name}: only {max(cap, 0)} free core(s), the case needs {tag.processors}"
+                    )
                 return
             fixed = None if builtin else max(1, tag.processors)
             grid = [(fixed or 1, 1)] if (yard is not None and n is yard) else calibration_grid(cap, fixed)
@@ -349,6 +377,14 @@ def cmd_calibrate(ctx: Ctx) -> int:
             shutil.rmtree(cstudy.root, ignore_errors=True)
         if eng.containers is not None:
             eng.containers.teardown()
+    if not walls:
+        for msg in skipped:
+            ui.warn(f"not measured - {msg}")
+        raise UserError(
+            "no node could be measured",
+            "every node is busy with other people's work or has too few free cores; try when they are idle "
+            "(calibrationIdleMax in paramDict raises the limit)",
+        )
     alone = {n: sum(math.log(w) for w in d.values()) / len(d) for n, d in walls.items() if d}
     gm = {n: math.exp(v) for n, v in alone.items()}
     fastest = min(gm.values())
@@ -361,7 +397,8 @@ def cmd_calibrate(ctx: Ctx) -> int:
         ui.warn(f"not measured - {msg}")
     if not walls:
         raise UserError(
-            "no node could be measured", "other people's load leaves no free safe core; try later"
+            "no node could be measured",
+            "every node is busy with other people's work (or has too few free cores); try again when they are idle",
         )
     cont: dict[str, list[tuple[int, float]]] = {}
     spd: dict[str, list[tuple[int, float]]] = {}

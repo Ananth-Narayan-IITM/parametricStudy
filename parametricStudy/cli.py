@@ -278,6 +278,12 @@ def build_parser() -> argparse.ArgumentParser:
         "the kept containers; running jobs and results not yet fetched are never touched (-n only lists)",
     )
     g.add_argument(
+        "--include-others",
+        action="store_true",
+        help="with --clean-nodes: also remove the NOT RUNNING job folders of other studies or without an owner in the "
+        "tempRoot of the nodes (your own leftovers of earlier studies); the list is shown first, running ones stay",
+    )
+    g.add_argument(
         "--clean-containers",
         action="store_true",
         help="container runtime: remove the kept per-node containers (the next study compiles again)",

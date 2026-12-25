@@ -456,3 +456,59 @@ def test_a_lost_job_needs_two_consecutive_readings(tmp_path):
     eng._collect(3.0)
     eng._collect(4.0)
     assert a.key not in n.active and eng.summary.failed == 1
+
+
+# ---------------------------------------------------------------- $HOME in nodes.conf, free node for -C
+def test_home_variables_in_nodes_conf_are_expanded(tmp_path, monkeypatch):
+    from parametricStudy.config import parse_nodes
+    from parametricStudy.transport import SshTransport
+
+    monkeypatch.setenv("HOME", "/home/me")
+    f = tmp_path / "nodes.conf"
+    f.write_text(
+        "local local 0 auto $HOME/psl ${HOME}/env.sh\nr ssh 2 auto $HOME/work ~/envs/of.sh\nq ssh 2 auto /abs ${HOME}/x\n"
+    )
+    nodes = parse_nodes(f, tmp_path)
+    assert (nodes[0].temp_root, nodes[0].env_script) == ("/home/me/psl", "/home/me/env.sh"), (
+        "local: expanded now"
+    )
+    assert (nodes[1].temp_root, nodes[1].env_script) == ("$HOME/work", "~/envs/of.sh"), "ssh: the node's home"
+    tp = SshTransport(nodes[1])
+    monkeypatch.setattr(
+        tp,
+        "run",
+        lambda cmd, stdin=None, timeout=None: type("R", (), {"ok": True, "out": "/home/rey", "err": ""})(),
+    )
+    tp.resolve()
+    assert (nodes[1].temp_root, nodes[1].env_script) == ("/home/rey/work", "/home/rey/envs/of.sh")
+    tp2 = SshTransport(nodes[2])
+    monkeypatch.setattr(
+        tp2, "run", lambda *a, **k: type("R", (), {"ok": True, "out": "/home/q", "err": ""})()
+    )
+    tp2.resolve()
+    assert (nodes[2].temp_root, nodes[2].env_script) == ("/abs", "/home/q/x")
+
+
+def test_calibration_ignores_a_node_that_is_busy_with_other_work(run, tmp_path, monkeypatch):
+    from parametricStudy import commands_model as cm
+
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1", nodes="local local 0 4 auto\n")
+    monkeypatch.setattr(cm, "foreign_busy", lambda n: 3.0)
+    (root / "system" / "paramDict").write_text(
+        (root / "system" / "paramDict")
+        .read_text()
+        .replace("nodeLoadGuard false;", "nodeLoadGuard true;")
+        .replace("calibrationIdleMax 1000;", "calibrationIdleMax 0.5;")
+    )
+    rc, out = run(root, "-C", "c1", "--repeat", "1")
+    assert rc == 2 and "busy with other people's work" in out and "ignored" in out, out
+    assert not (root / "paramTimings" / "nodeSpeed.csv").exists()
+
+
+def test_calibration_capacity_ignores_the_utilization_factor():
+    from types import SimpleNamespace
+
+    from parametricStudy.commands_model import calibration_free
+
+    n = SimpleNamespace(cores=12, phys=12, busy=1.2)
+    assert calibration_free(n) == 11, "all cores minus the busy ones, whatever utilizationTarget says"

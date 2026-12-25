@@ -15,6 +15,10 @@
   cards for the notes. Template placeholders: `{study} {tags} {ncases} {done} {nobs} ...` and `{TAGNAME.comment}`,
   `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`, `.done`; `intro` and `tagBlock` are markdown texts.
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
+* `-C`: a node is probed first and ignored with a warning when other people use more than `calibrationIdleMax` cores
+  (default 0.5; the other nodes are measured); the cores to fill are all cores minus the busy ones (utilisation factor
+  1.0, not `utilizationTarget`). `nodes.conf`: `$HOME`, `${HOME}`, `~` in tempRoot/envScript mean the home of that node
+  (local: of this PC). `--clean-nodes --include-others` also removes idle job folders of other studies.
 * `-C` no longer stores a node speed from cases that failed (a quick failure such as "exit code 127" on a node was
   measured as a 0-second case and gave speed 328): it stops with the node, the exit code and the end of the case's log
   and keeps the old model. `-C --node X` with X in nodes.conf but `distributed false` says so.

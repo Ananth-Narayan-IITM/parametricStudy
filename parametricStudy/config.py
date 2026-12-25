@@ -38,6 +38,7 @@ TAG_KEYS = [
 
 #: Every entry the engine reads, used to catch typos (``utilisationTarget``).
 KNOWN_KEYS = {
+    "calibrationIdleMax",
     *TAG_KEYS,
     "tag",
     "tagCases",
@@ -246,6 +247,11 @@ class Settings:
         return self._i("nodeLoadMargin", 0)
 
     @property
+    def calibration_idle_max(self) -> float:
+        """@brief Cores other people may use on a node for it to count as free for ``-C`` (default 0.5)."""
+        return max(0.0, self._f("calibrationIdleMax", 0.5))
+
+    @property
     def load_interval(self) -> int:
         """@brief Seconds between CPU samples of one node."""
         return self._i("nodeLoadInterval", 5, 1)
@@ -376,7 +382,7 @@ def parse_nodes(path: Path, study_root: Path) -> list[NodeSpec]:
         f = line.split()
         if len(f) < 4:
             raise ConfigError(
-                f"{path}:{no}: expected 'name transport rank cores [tempRoot] [envScript]', got '{line}'"
+                f"{path}:{no}: expected 'name transport rank cores [tempRoot] [envScript]' (paths may start with $HOME, ${{HOME}} or ~: the home of that node), got '{line}'"
             )
         name, transport = f[0], f[1]
         if transport not in ("local", "ssh"):
@@ -398,7 +404,11 @@ def parse_nodes(path: Path, study_root: Path) -> list[NodeSpec]:
                     f"{path}:{no}: ssh node '{name}' needs an explicit tempRoot (a folder on that node)"
                 )
             temp = local_temp
-        nodes.append(NodeSpec(name, transport, rank, cores, temp, f[5] if len(f) > 5 else "none"))
+        env = f[5] if len(f) > 5 else "none"
+        if transport == "local":  # this PC: expand $HOME, ${HOME}, ~ and other variables now
+            temp = os.path.expanduser(os.path.expandvars(temp))
+            env = env if env == "none" else os.path.expanduser(os.path.expandvars(env))
+        nodes.append(NodeSpec(name, transport, rank, cores, temp, env))
     if not nodes:
         raise ConfigError(f"{path}: no node listed")
     return nodes

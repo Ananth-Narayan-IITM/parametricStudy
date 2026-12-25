@@ -194,6 +194,10 @@ def test_invalid_readings_are_never_taken_as_an_idle_node(tmp_path, capsys):
     eng, n = eng_node(tmp_path)
 
     class T:
+        def resolve(self):
+
+            pass
+
         def probe(self, jobs):
             return {"phys": "12", "logical": "12", "busy": "-1"}, {}
 
@@ -213,6 +217,10 @@ def test_a_probe_that_works_again_clears_the_invalid_count(tmp_path):
     vals = iter(["-1", "-1", "3.5"])
 
     class T:
+        def resolve(self):
+
+            pass
+
         def probe(self, jobs):
             return {"phys": "12", "logical": "12", "busy": next(vals)}, {}
 
@@ -229,6 +237,10 @@ def test_a_node_that_was_away_forgets_its_old_readings(tmp_path):
     n.last_probe = 1.0
 
     class T:
+        def resolve(self):
+
+            pass
+
         def probe(self, jobs):
             return {"phys": "12", "logical": "12", "busy": "0.5"}, {}
 

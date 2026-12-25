@@ -275,3 +275,19 @@ def test_clean_nodes_keeps_results_that_are_not_fetched_yet(tmp_path):
     out, _ = q.communicate(timeout=120)
     assert q.returncode == 0, out
     assert states(root) == {"c1": "DONE"}
+
+
+def test_clean_nodes_include_others_removes_idle_folders_of_other_studies_but_not_running_ones(tmp_path):
+    root = study(tmp_path, t="1")
+    other = leftover(tmp_path, "old2", "c8", "/somebody/elses/study")
+    nobody = leftover(tmp_path, "old5", "c5", "")
+    proc = subprocess.Popen(["sleep", "60"])
+    live = leftover(tmp_path, "old6", "c4", "/somebody/else", pid=str(proc.pid))
+    r = cli(root, "--clean-nodes", "-y")
+    assert other.is_dir() and nobody.is_dir(), "without --include-others they stay"
+    r = cli(root, "--clean-nodes", "--include-others", "-y")
+    proc.kill()
+    proc.wait()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not other.exists() and not nobody.exists(), r.stdout
+    assert live.is_dir(), "a running job of another study is never touched"

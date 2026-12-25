@@ -17,6 +17,7 @@ once the results are back.  Nothing is installed or kept on a node.
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import subprocess
 import time
@@ -99,6 +100,15 @@ class Transport:
         """@param node The node. @param timeout Seconds before a command is given up."""
         self.node = node
         self.timeout = timeout
+
+    def resolve(self) -> None:
+        """@brief Replace a leading ``$HOME``, ``${HOME}`` or ``~`` of the node's paths by the home folder of the node.
+
+        Done once per run, before the first command that uses a path.  Nothing to do for a local node
+        (``nodes.conf`` is expanded when it is read).
+
+        @throws TransportError when the home folder of the node cannot be read.
+        """
 
     # to be provided by subclasses ------------------------------------
     def run(self, cmd: str, stdin: str | None = None, timeout: float | None = None) -> Result:
@@ -297,6 +307,27 @@ class SshTransport(Transport):
         if env:
             return [*shlex.split(env), "-a"]
         return ["rsync", "-a", "-e", " ".join(shlex.quote(a) for a in SshTransport.ssh_cmd())]
+
+    _home: str | None = None
+
+    def resolve(self) -> None:
+        """@brief Expand ``$HOME`` / ``${HOME}`` / ``~`` in tempRoot and envScript with the home of the node."""
+        paths = (self.node.temp_root, self.node.env_script)
+        if not any(re.match(r"(\$HOME|\$\{HOME\}|~)(/|$)", x) for x in paths):
+            return
+        if self._home is None:
+            res = self.run('printf "%s" "$HOME"')
+            if not res.ok or not res.out.strip().startswith("/"):
+                raise TransportError(
+                    f"cannot read $HOME of {self.node.name}: {res.err.strip()[:100] or res.out[:50]}"
+                )
+            self._home = res.out.strip()
+
+        def one(x: str) -> str:
+            return re.sub(r"^(\$HOME|\$\{HOME\}|~)(?=/|$)", lambda _m: self._home or "", x)
+
+        self.node.temp_root = one(self.node.temp_root)
+        self.node.env_script = one(self.node.env_script)
 
     def run(self, cmd: str, stdin: str | None = None, timeout: float | None = None) -> Result:
         """@brief Run ``cmd`` through ssh (stdin is ``/dev/null`` when none is given)."""
