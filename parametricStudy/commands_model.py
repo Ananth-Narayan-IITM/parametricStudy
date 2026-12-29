@@ -282,6 +282,7 @@ def cmd_calibrate(ctx: Ctx) -> int:
     rat: dict[str, dict[tuple[int, int], list[float]]] = {}  # node -> (ranks, copies) -> wall / alone wall
     others: dict[str, list[float]] = {}  # node -> busy cores of other people seen before each run
     skipped: list[str] = []
+    bad_nodes: list[str] = []  # nodes on which a calibration case failed: left out, the others go on
     base = study.root / "parametricSuite" / "calibration"
     shutil.rmtree(base, ignore_errors=True)
     errors: list[BaseException] = []
@@ -336,11 +337,11 @@ def cmd_calibrate(ctx: Ctx) -> int:
                         raise UserError("calibration interrupted or timed out")
                     why = [f"{b.case}: {eng.fail_info[b.case]}" for b in batch if b.case in eng.fail_info]
                     if why:
-                        raise UserError(
-                            f"calibration case {tn}/{cn} failed on {n.name} ({p} ranks x {k} copies): {why[0]}",
-                            "run it by hand on that node (is the nodes.conf environment file right and the same "
-                            "tools installed?); nothing was stored",
-                        )
+                        with lock:
+                            bad_nodes.append(
+                                f"{n.name}: calibration case {tn}/{cn} failed ({p} ranks x {k} copies): {why[0][:300]}"
+                            )
+                        return
                     ws = _walls(eng, [b.case for b in batch])
                     if len(batch) < k or not all(w > 0 for w in ws):
                         raise UserError(
@@ -378,11 +379,11 @@ def cmd_calibrate(ctx: Ctx) -> int:
         if eng.containers is not None:
             eng.containers.teardown()
     if not walls:
-        for msg in skipped:
+        for msg in [*bad_nodes, *skipped]:
             ui.warn(f"not measured - {msg}")
         raise UserError(
             "no node could be measured",
-            "every node is busy with other people's work or has too few free cores; try when they are idle "
+            "see the warnings above: a node that failed the case (missing tool, wrong envScript) or is busy "
             "(calibrationIdleMax in paramDict raises the limit)",
         )
     alone = {n: sum(math.log(w) for w in d.values()) / len(d) for n, d in walls.items() if d}
@@ -393,6 +394,8 @@ def cmd_calibrate(ctx: Ctx) -> int:
         speeds = {n: (ref / w, w) for n, w in gm.items() if n != yard.name}
     else:
         speeds = {n: (fastest / w, w) for n, w in gm.items()}
+    for msg in bad_nodes:
+        ui.warn(f"not measured - {msg}")
     for msg in skipped:
         ui.warn(f"not measured - {msg}")
     if not walls:

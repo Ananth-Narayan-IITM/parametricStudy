@@ -14,8 +14,14 @@ FoamFile
 }
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
-numberOfSubdomains 2;           // set by allParametric to the rank count of the case
+numberOfSubdomains 4;           // set by allParametric to the rank count of the case
 
-method          scotch;
+method          simple;      // no Scotch library needed on the nodes
+
+simpleCoeffs
+{
+    n           (4 1 1);     // = numberOfSubdomains (processors of the tag)
+    delta       0.001;
+}
 
 // ************************************************************************* //

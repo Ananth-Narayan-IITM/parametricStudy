@@ -15,6 +15,9 @@
   cards for the notes. Template placeholders: `{study} {tags} {ncases} {done} {nobs} ...` and `{TAGNAME.comment}`,
   `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`, `.done`; `intro` and `tagBlock` are markdown texts.
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
+* `-C`: a node on which a calibration case fails is left out with the reason and the end of the case's log; the other
+  nodes are still measured (before, one bad node stopped everything). `testCase/openfoam` decomposes with `simple`
+  (the node builds had no Scotch: `decomposePar` failed with exit code 1 on every node); tag1 needs `gmsh` on the node.
 * `-C`: a node is probed first and ignored with a warning when other people use more than `calibrationIdleMax` cores
   (default 0.5; the other nodes are measured); the cores to fill are all cores minus the busy ones (utilisation factor
   1.0, not `utilizationTarget`). `nodes.conf`: `$HOME`, `${HOME}`, `~` in tempRoot/envScript mean the home of that node

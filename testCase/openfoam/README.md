@@ -93,7 +93,8 @@ text, page, font, colours, sections and `intro`/`tagBlock` texts with placeholde
 
 ## On other nodes
 
-The tags decompose with `method scotch;`: every node needs an OpenFOAM with Scotch (`decomposePar` stops with
+The tags decompose with `method simple;` (no Scotch library needed: several node builds lack it and `decomposePar` stops
 `dummyScotchDecomp ... FOAM exiting` otherwise), plus `gmsh` for tag1.  Check with `allParametric -k` and, if in doubt,
-run one case by hand on the node.  A calibration case that fails (`-C step2 ...`) stops the calibration with the exit
-code and the end of its log and stores nothing; `--node X` needs `distributed true;` in `system/paramDict`.
+run one case by hand on the node.  A node on which a calibration case fails (missing tool, wrong envScript) is left out with the
+reason and the log end, the other nodes are still measured; `--node X` needs `distributed true;` in `system/paramDict`.
+`gmsh` (tag1) must be installed on the nodes; tag2 (blockMesh) needs nothing extra: use `-C step9 ...` on nodes without it.
