@@ -91,8 +91,10 @@ the template `calculationScript` or the mesh file, which is how an important one
 ## Chains: `continueFromPrevious` (ramps and hysteresis loops)
 
 For a parameter that is raised step by step (`T` from 0 to 500, then back), each case starts from the result of the one
-before.  `continueFromPrevious true;` in paramDict runs the cases of a plain study (no tags, no `geoParameters`, no
-`coreScreening`) strictly one after the other, in the order of the numbers; values may repeat.
+before.  `continueFromPrevious true;` runs the cases of a **tag** strictly one after the other, in the order of the
+numbers; values may repeat.  Put it in the paramDict of one tag to make only that tag a chain (the other tags run in
+parallel as usual), or in the main paramDict for all.  A `geoParameter` may be in a chain only with one value (the mesh
+must stay the same); `coreScreening` cannot be combined.  If a step fails, the rest of **that** chain is `SKIPPED`.
 
 **What the next case gets.**  For every field of the base `0.orig`:
 
@@ -111,17 +113,22 @@ case as it is.  Needs `foamDictionary` on the node (the OpenFOAM environment is 
 A step that cannot be prepared **fails with the reason** in its log and the chain stops (the rest is `SKIPPED`; `-r`
 continues from the failed case).
 
-**Your case script must not reset the solution.**  The worker sets `PS_CHAIN=1` and `PS_CHAIN_FROM=<previous case>` from
+**Your case script must not reset the solution, and must reuse the mesh.**  The fields of the previous result are in the cell
+order of ITS mesh (after `renumberMesh` that is another order than `gmshToFoam` gives), so the continuation keeps
+`constant/polyMesh` of the previous case: no `gmshToFoam`, `blockMesh`, `renumberMesh` or seed in a continuation.  The worker sets `PS_CHAIN=1` and `PS_CHAIN_FROM=<previous case>` from
 the second case on.  Commands that make an initial condition (`setFields`, `setExprFields`, `funkySetFields`,
 `potentialFoam`, `mapFields`) have to be skipped then:
 
 ```bash
 cp -r 0.orig 0                              # 0.orig already is the merged start of this step
-[ -n "$PS_CHAIN" ] || setExprFields         # seed only the first case
+if [ -z "$PS_CHAIN" ]; then                 # the first case only: mesh, seed, renumbering
+    gmsh ...; gmshToFoam ...; setExprFields
+fi
+./updateRunScript
+[ -n "$PS_CHAIN" ] || renumberMesh -overwrite
 ```
 
-`-k` warns when a chain script runs one of them without mentioning `PS_CHAIN`.  The mesh commands may stay (the same mesh
-comes out).  `-R` of a case in the middle of a chain says which later cases were computed from its old result.
+`-k` warns when a chain script runs one of them, or a mesh command, without mentioning `PS_CHAIN`.  `-R` of a case in the middle of a chain says which later cases were computed from its old result.
 
 ## Scheduling
 

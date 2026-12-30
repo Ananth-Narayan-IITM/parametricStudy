@@ -181,7 +181,7 @@ def test_a_failing_case_stops_the_chain_and_skips_the_rest(run, tmp_path):
     rc, out = run(root, "-y")
     assert rc != 0
     assert states(root) == {"c1": "DONE", "c2": "DONE", "c3": "FAILED", "c4": "SKIPPED", "c5": "SKIPPED"}
-    assert "chain stops here" in out
+    assert "stops here" in out
     s = Study(root)
     from parametricStudy.store import Store
 
@@ -208,13 +208,23 @@ def test_a_case_whose_predecessor_is_not_done_is_refused(run, tmp_path):
     run(root, "-y")
     run(root, "--toggle", "F", "--case", "c1", "-W", "x")
     rc, out = run(root, "-R", "c2", "-y")
-    assert rc != 0 and "previous case c1 is FAILED" in out
+    assert rc != 0 and "c1 is FAILED" in out, out
 
 
-def test_chain_is_refused_with_tags_geo_and_screening(run, tmp_path):
-    root = make_suite(tmp_path / "t", tags=("a", "b"), extra_main="continueFromPrevious true;")
+def test_chain_is_refused_with_a_moving_geo_parameter_and_with_screening(run, tmp_path):
+    root = make_suite(
+        tmp_path / "t",
+        tags=("a",),
+        m="1 2",
+        extra_main="continueFromPrevious true;",
+        tag_extra="geoParameters (M);",
+    )
     rc, out = run(root, "-k")
-    assert rc == 1 and "not supported with tags" in out
+    assert rc == 1 and "geoParameters that change (M)" in out, out
+    still = make_suite(tmp_path / "t2", tags=("a", "b"), extra_main="continueFromPrevious true;")
+    assert "geoParameters that change" not in run(still, "-k")[1], (
+        "tags are fine; a constant geo parameter too"
+    )
     plain = make_plain(
         tmp_path, [1, 2], extra_main="continueFromPrevious true;\ncoreScreening true;\ncoreList (1 2);"
     )
@@ -575,6 +585,9 @@ def test_check_warns_when_a_chain_script_resets_the_initial_condition(run, tmp_p
     (root / "AllrunSimple").write_text("#!/bin/bash\nsetExprFields\n")
     rc, out = run(root, "-k")
     assert "setExprFields" in out and "PS_CHAIN" in out, out
+    (root / "AllrunSimple").write_text("#!/bin/bash\nblockMesh\nrenumberMesh -overwrite\n")
+    rc, out = run(root, "-k")
+    assert "cell order of ITS mesh" in out and "blockMesh" in out, out
     (root / "AllrunSimple").write_text('#!/bin/bash\n[ -n "$PS_CHAIN" ] || setExprFields\n')
     (root / "Allrun").write_text('#!/bin/bash\n# uses PS_CHAIN\ncd "$(dirname "$0")"; ./AllrunSimple\n')
     rc, out = run(root, "-k")
@@ -586,3 +599,46 @@ def test_rerunning_a_case_in_the_middle_of_a_chain_says_what_is_stale(run, tmp_p
     assert run(root, "-y")[0] == 0
     rc, out = run(root, "-R", "c2", "-y")
     assert rc == 0 and "started from the old result of c2" in out and "c3, c4" in out, out
+
+
+def tag_chain_study(tmp_path, m="1 2 3"):
+    """Tag a is a chain (its own paramDict says so), tag b is not; the fake solver of a fails for M = 99."""
+    root = make_suite(tmp_path / "tc", tags=("a", "b"), m=m, t="1")
+    pd = root / "tags" / "a" / "system" / "paramDict"
+    pd.write_text(pd.read_text() + "\ncontinueFromPrevious True;\n")
+    write_allrun(root, CHAIN_SOLVER, "a")
+    return root
+
+
+def test_a_tag_can_be_a_chain_while_the_others_run_in_parallel(run, tmp_path):
+    root = tag_chain_study(tmp_path)
+    rc, out = run(root, "-y")
+    assert rc == 0, out
+    assert states(root) == {f"c{i}": "DONE" for i in range(1, 7)}
+    lines = out.splitlines()
+    pos = {
+        x: next(i for i, ln in enumerate(lines) if ln.strip().startswith(x))
+        for x in ("START  a/c1", "DONE   a/c1", "START  a/c2", "DONE   a/c2", "START  a/c3")
+    }
+    assert (
+        pos["START  a/c1"] < pos["DONE   a/c1"] < pos["START  a/c2"] < pos["DONE   a/c2"] < pos["START  a/c3"]
+    ), pos
+    first_b = min(i for i, ln in enumerate(lines) if ln.strip().startswith("START  b/"))
+    assert first_b < pos["DONE   a/c2"], "tag b was not held back by the chain of tag a"
+    assert [(root / f"tags/a/parametricStudy/c{i}/10/count").read_text().strip() for i in (1, 2, 3)] == [
+        "1",
+        "2",
+        "3",
+    ]
+    assert "(tag a; the other tags run as usual)" in out
+
+
+def test_a_failed_step_skips_only_the_rest_of_its_own_chain(run, tmp_path):
+    root = tag_chain_study(tmp_path, m="1 99 3")
+    pdb = root / "tags" / "b" / "system" / "paramDict"
+    pdb.write_text(pdb.read_text().replace("99", "5"))  # the fake solver fails for M = 99: only tag a gets it
+    rc, out = run(root, "-y")
+    st = states(root)
+    assert st["c1"] == "DONE" and st["c2"] == "FAILED" and st["c3"] == "SKIPPED", st
+    assert {st["c4"], st["c5"], st["c6"]} == {"DONE"}, "tag b is not a chain and ran on"
+    assert "the chain of a stops here" in out

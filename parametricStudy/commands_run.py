@@ -581,8 +581,8 @@ def cmd_rerun(ctx: Ctx) -> int:
         return 0
     import shutil
 
-    if ctx.study.settings.continue_from_previous:  # a chain: what follows was computed from the old result
-        for t, cs in sel.items():
+    for t, cs in sel.items():  # a chain: what follows was computed from the old result
+        if ctx.study.tag(t).chain:
             order = Store(ctx.study, ctx.study.tag(t)).matrix_names()
             first = min((order.index(c) for c in cs if c in order), default=len(order))
             later = [c for c in order[first + 1 :] if c not in cs]

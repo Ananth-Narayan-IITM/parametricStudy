@@ -279,12 +279,6 @@ def test_cross_tag_duplicates_need_confirmation(run, suite):
     assert not (suite / "tags" / "alpha" / "paramDatabase").exists(), "nothing may start before the abort"
 
 
-def test_continue_from_previous_is_refused_with_tags(run, tmp_path):
-    root = make_suite(tmp_path / "s", extra_main="continueFromPrevious true;")
-    rc, out = run(root, "-y")
-    assert rc == 2 and "continueFromPrevious is not supported with tags" in out
-
-
 def test_configuration_error_stops_before_starting(run, tmp_path):
     root = make_suite(tmp_path / "s", tags=("a",))
     (root / "tags" / "a" / "calculationScript").write_text("M 1;\n")

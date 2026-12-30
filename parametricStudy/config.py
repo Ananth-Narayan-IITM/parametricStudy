@@ -36,6 +36,7 @@ TAG_KEYS = [
     "storeAllTime",
     "logTimeZone",
     "runScript",
+    "continueFromPrevious",
 ]
 
 #: Every entry the engine reads, used to catch typos (``utilisationTarget``).
@@ -145,6 +146,9 @@ class TagSpec:
     run_tag: str = ""
     note: str = ""
     duplicates: list[list[str]] = field(default_factory=list)
+    chain: bool = (
+        False  # continueFromPrevious for this tag: its cases run one after the other, each from the last
+    )
 
     @property
     def study_dir(self) -> Path:
@@ -582,9 +586,10 @@ class Study:
             for r in foamdict.as_list(e.get("requiredParameters"))
             if r not in names and len(foamdict.as_list(e.get(r))) == 1
         }
-        combos, dups = self._combos(
-            name, e, names, keep_duplicates=self.settings.continue_from_previous, fixed=list(fixed.values())
-        )
+        chain = foamdict.as_bool(
+            e.get("continueFromPrevious"), False
+        )  # in the tag's paramDict, or the main one for all
+        combos, dups = self._combos(name, e, names, keep_duplicates=chain, fixed=list(fixed.values()))
         names = [*names, *fixed]
         return TagSpec(
             name=name,
@@ -603,6 +608,7 @@ class Study:
             run_tag=str(e.get("runTag", "")),
             note=str(e.get("authorNote", "")),
             duplicates=dups,
+            chain=chain,
         )
 
     @staticmethod
@@ -723,7 +729,7 @@ class Study:
                 )
             if not 0 < st.core_eff_min <= 1:
                 issues.append(Issue("error", f"coreEffMin {st.core_eff_min} is not in (0, 1]", "e.g. 0.8"))
-            if st.continue_from_previous:
+            if st.continue_from_previous or any(t.chain for t in self.tags):
                 issues.append(
                     Issue(
                         "error",
@@ -731,21 +737,20 @@ class Study:
                         "use one of them",
                     )
                 )
-        if st.continue_from_previous:
-            if self.tagged:
+        for t in self.tags:
+            if not t.chain:
+                continue
+            moving = [
+                p
+                for p in t.geo_params
+                if p in t.param_names and len({c[t.param_names.index(p)] for c in t.combos}) > 1
+            ]
+            if moving:
                 issues.append(
                     Issue(
                         "error",
-                        "continueFromPrevious is not supported with tags",
-                        "a chain is one ordered series of cases: use a plain study",
-                    )
-                )
-            if any(t.geo_params for t in self.tags):
-                issues.append(
-                    Issue(
-                        "error",
-                        "continueFromPrevious is not supported with geoParameters",
-                        "the mesh must stay the same along the chain",
+                        f"tag '{t.name}': continueFromPrevious with geoParameters that change ({' '.join(moving)})",
+                        "the mesh must stay the same along the chain; a geoParameter with one value is fine",
                     )
                 )
         sched = self.settings.scheduling
@@ -817,31 +822,40 @@ class Study:
                     run_text = (t.root / t.run_script).read_text(errors="replace")
                 except OSError:
                     run_text = ""
-                if st.continue_from_previous:
-                    ic = re.findall(
-                        r"\b(setFields|setExprFields|funkySetFields|potentialFoam|mapFields)\b",
-                        "".join(
-                            f.read_text(errors="replace")
-                            for f in (
-                                t.root / "AllrunSimple",
-                                t.root / t.run_script,
-                                t.root / "preProcessing",
-                            )
-                            if f.is_file()
-                        ),
+                if t.chain:
+                    text = "".join(
+                        f.read_text(errors="replace")
+                        for f in (t.root / "AllrunSimple", t.root / t.run_script, t.root / "preProcessing")
+                        if f.is_file()
                     )
-                    if ic and "PS_CHAIN" not in run_text:
-                        issues.append(
-                            Issue(
-                                "warn",
-                                f"tag '{t.name}': continueFromPrevious, and the case script runs {ic[0]}: it would "
-                                "reset the solution the chain hands over",
-                                'skip it in a continuation:  [ -n "$PS_CHAIN" ] || '
-                                + ic[0]
-                                + "   (PS_CHAIN=1, "
-                                "PS_CHAIN_FROM=<previous case> are set from the second case on)",
-                            )
+                    if "PS_CHAIN" not in text:
+                        ic = re.findall(
+                            r"\b(setFields|setExprFields|funkySetFields|potentialFoam|mapFields)\b", text
                         )
+                        mesh = re.findall(
+                            r"\b(gmshToFoam|blockMesh|renumberMesh|snappyHexMesh|extrudeMesh|fluentMeshToFoam)\b",
+                            text,
+                        )
+                        if ic:
+                            issues.append(
+                                Issue(
+                                    "warn",
+                                    f"tag '{t.name}': continueFromPrevious, and the case script runs {ic[0]}: it would "
+                                    "reset the solution the chain hands over",
+                                    f'skip it in a continuation:  [ -n "$PS_CHAIN" ] || {ic[0]}   (PS_CHAIN=1, '
+                                    "PS_CHAIN_FROM=<previous case> are set from the second case on)",
+                                )
+                            )
+                        if mesh:
+                            issues.append(
+                                Issue(
+                                    "warn",
+                                    f"tag '{t.name}': continueFromPrevious, and the case script runs {mesh[0]}: the "
+                                    "fields of the previous result belong to the cell order of ITS mesh",
+                                    "a continuation reuses the mesh it is given (constant/polyMesh of the previous "
+                                    f'case): skip meshing and renumbering,  [ -n "$PS_CHAIN" ] || {mesh[0]}',
+                                )
+                            )
                 if "runDetails.sh" in run_text or "run_detailed_case" in run_text:
                     issues.append(
                         Issue(

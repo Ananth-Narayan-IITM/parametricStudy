@@ -738,11 +738,7 @@ class Engine:
         try:
             shutil.rmtree(stage, ignore_errors=True)
             values = [job.params.get(n, "") for n in tag.param_names]
-            seed = (
-                self.chain_seed(tag, job.case)
-                if self.s.continue_from_previous and archive_to is None
-                else None
-            )
+            seed = self.chain_seed(tag, job.case) if tag.chain and archive_to is None else None
             self.prepare_workspace(tag, job.case, values, stage, ranks=job.ranks, seed=seed)
         except (EngineError, OSError) as exc:
             self._fail_launch(store, job, str(exc), archive_to)
@@ -1121,10 +1117,18 @@ class Engine:
 
     def _loop(self, pending: list[Job], policy: str, t0: float) -> None:
         """@brief Main loop: poll, collect, launch."""
-        chain = self.s.continue_from_previous
-        if chain:
-            policy = "fifo"  # a chain has one order, and one case at a time
-            self.ui.info("continueFromPrevious: one case at a time, each starts from the previous result")
+        chain_tags = {t.name for t in self.study.tags if t.chain and any(j.tag == t.name for j in pending)}
+        if chain_tags:
+            if chain_tags == {j.tag for j in pending}:
+                policy = "fifo"  # only chains: each has one order
+            where = (
+                ""
+                if not self.study.tagged
+                else f" (tag {', '.join(sorted(chain_tags))}; the other tags run as usual)"
+            )
+            self.ui.info(
+                f"continueFromPrevious: one case at a time, each starts from the previous result{where}"
+            )
         resolved, spans, why = self._resolve_policy(pending, policy)
         self._plan_sig = self._signature()
         self.summary.policy = resolved
@@ -1135,7 +1139,7 @@ class Engine:
             self.ui.info(
                 "predicted lead time: " + ", ".join(f"{k} {fmt_duration(v)}" for k, v in spans.items())
             )
-        smoke_done = chain or self.s.smoke_cases <= 0 or len(pending) <= self.s.smoke_cases
+        smoke_done = self.s.smoke_cases <= 0 or len(pending) <= self.s.smoke_cases
         smoke_started = False
         smoke_deadline = 0.0
         smoke_keys: set[str] = set()
@@ -1152,26 +1156,32 @@ class Engine:
             self._collect(now)
             if self._detach:
                 continue
-            if chain and pending and (self.summary.failed or self.summary.terminated):
-                self._skip(pending, "chain stopped: an earlier case did not finish", "SKIPPED")
-                self.ui.error(
-                    "the chain stops here: the rest of the cases are SKIPPED",
-                    "fix the cause, then allParametric -r continues from the first case that is not DONE",
-                )
-                pending.clear()
-                continue
+            for tg in sorted(
+                chain_tags
+            ):  # a chain whose last case did not finish cannot go on; the other tags do
+                mine = [j for j in pending if j.tag == tg]
+                broken = self._chain_broken(tg, mine)
+                if mine and broken:
+                    self._skip(mine, f"chain stopped: {broken}", "SKIPPED")
+                    for j in mine:
+                        pending.remove(j)
+                    self.ui.error(
+                        f"the chain{f' of {tg}' if self.study.tagged else ''} stops here: the rest of its cases are SKIPPED "
+                        f"({broken})",
+                        "fix the cause, then allParametric -r continues from the first case that is not DONE",
+                    )
             self._apply_controls()
-            if not chain:
-                new = self._replan(pending, policy, resolved)
-                if new is not None:
-                    resolved, spans, why = new
-                    self.summary.policy = resolved
+            new = self._replan(pending, policy, resolved)
+            if new is not None:
+                resolved, spans, why = new
+                self.summary.policy = resolved
             # smoke test: the cheapest cases first, on different nodes
             if not smoke_done and not smoke_started:
                 smoke_started = True
-                smoke = sorted(pending, key=lambda j: (j.base if j.known else 1e18, j.order))[
-                    : self.s.smoke_cases
-                ]
+                smoke = sorted(
+                    (j for j in pending if self._chain_ready(j, pending)),
+                    key=lambda j: (j.base if j.known else 1e18, j.order),
+                )[: self.s.smoke_cases]
                 used: set[str] = set()
                 plan: list[tuple[Job, NodeRT]] = []
                 for j in smoke:
@@ -1304,19 +1314,40 @@ class Engine:
         """@brief Can this node take the job right now?"""
         return self.node_view(n, now).free_ranks() >= j.ranks
 
+    def _chain_ready(self, j: Job, pending: list[Job]) -> bool:
+        """@brief May this job start with respect to its chain? (``True`` for a tag that is not a chain.)
+
+        A chain tag starts its first waiting case only, and only while no case of that tag runs.
+        """
+        if not self.study.tag(j.tag).chain:
+            return True
+        if any(k.startswith(f"{j.tag}/") for n in self.rt.values() for k in n.active):
+            return False
+        first = min((p for p in pending if p.tag == j.tag), key=lambda p: natural_key(p.case))
+        return j is first
+
+    def _chain_broken(self, tag: str, mine: list[Job]) -> str:
+        """@brief Why the chain of ``tag`` cannot go on (``""`` when it can): the case before the next one did not end DONE."""
+        if not mine:
+            return ""
+        first = min(mine, key=lambda p: natural_key(p.case))
+        names = sorted((c for c, _ in self.stores[tag].matrix()), key=natural_key)
+        i = names.index(first.case) if first.case in names else 0
+        if i == 0:
+            return ""
+        state = self.stores[tag].status(names[i - 1])["state"]
+        return f"{names[i - 1]} is {state}" if state in ("FAILED", "TERMINATED", "SKIPPED") else ""
+
     def _launch_ready(self, pending: list[Job], policy: str, now: float) -> None:
         """@brief Start as many jobs as the scheduler allows."""
-        if self.s.continue_from_previous and self._active_total() >= 1:
-            return
         for case, name in list(self._reserved.items()):
             if self.rt[name].prep != "building":
                 del self._reserved[case]  # the node is ready (or failed): the scheduler decides again
         guard = 0
         while guard < 1000:
             guard += 1
-            if self.s.continue_from_previous and self._active_total() >= 1:
-                break  # a chain runs one case at a time
-            avail = [j for j in pending if j.case not in self._reserved]
+            # a chain tag runs one case at a time, in order; the other tags are not held back by it
+            avail = [j for j in pending if j.case not in self._reserved and self._chain_ready(j, pending)]
             if not avail:
                 break
             self._allow_new = self._need_more_nodes(avail, pending)

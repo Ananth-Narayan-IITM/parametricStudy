@@ -25,6 +25,11 @@
   script it continues (so it can skip `setExprFields` and the like); `-k` warns when it does not. A failed step
   reports why and stops the chain; `-R` in the middle of a chain names the later cases that are now stale. Tested
   with real OpenFOAM (cavity, U = 1, 2, 3, 2, ascii and binary) in `tests/test_chain_openfoam.py`.
+* continueFromPrevious per tag: `continueFromPrevious true;` in the paramDict of a tag makes that tag a chain (one case
+  at a time, in order) while the other tags run in parallel; a failed step skips only the rest of its own chain. Before it
+  was read only in the main paramDict and refused with tags (a tag-level entry was silently ignored). A geoParameter
+  with one value is allowed in a chain. The fields of a previous result belong to the cell order of its mesh, so the
+  continuation keeps its `constant/polyMesh`; `-k` warns when a chain script meshes or renumbers without `PS_CHAIN`.
 * `-c CASE` follows a RUNNING case live (like `tail -f` of its log on the node, ending with the case or Ctrl-C) when one
   case is named and a terminal is attached; `--no-follow` prints the last 20 lines as before.
 * The "exceeded its capacity" warning is printed only for a node where our cases are running, and only when the other
