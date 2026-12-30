@@ -15,6 +15,8 @@
   cards for the notes. Template placeholders: `{study} {tags} {ncases} {done} {nobs} ...` and `{TAGNAME.comment}`,
   `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`, `.done`; `intro` and `tagBlock` are markdown texts.
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
+* The default theme is a complete explicit-RGB palette for a dark terminal (bright green header bar with dark text, pink
+  captcha, soft green/cyan/amber/red states); edit `themes/default.json` to change it.
 * `themes/default.json` is now what a run uses when no theme is chosen (before, only `--theme default` read the file and
   otherwise a copy inside the program was used, so edits had no effect). Order: `--theme`, `PARAMETRICSTUDY_THEME`,
   `~/.config/parametricStudy/theme.json`, `themes/default.json`.
