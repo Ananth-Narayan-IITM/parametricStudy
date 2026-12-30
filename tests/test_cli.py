@@ -305,9 +305,43 @@ def test_a_default_model_folder_that_cannot_be_written_is_explained(tmp_path, mo
     try:
         if os.access(ro, os.W_OK):
             return
-        root = make_suite(tmp_path / "s", tags=("a",), m="1 2 3", t="1")
+        root = make_suite(
+            tmp_path / "s", tags=("a",), m="1 2 3", t="1", extra_main="updateDefaultModel true;\n"
+        )
         r = cli(root, "-y", env={"PARAMETRIC_MODEL_DIR": str(ro / "default")})
         out = r.stdout + r.stderr
         assert r.returncode == 0 and "default model not updated" in out and "kept in the study" in out, out
     finally:
         ro.chmod(0o755)
+
+
+def test_the_default_model_is_not_updated_unless_asked(tmp_path):
+    from conftest import make_suite
+    from helpers import cli
+
+    md = tmp_path / "md"
+    root = make_suite(tmp_path / "s", tags=("a",), m="1 2 3", t="1")
+    assert cli(root, "-y", env={"PARAMETRIC_MODEL_DIR": str(md)}).returncode == 0
+    assert not (md / "nodeSpeed.csv").exists(), "a normal run leaves the shared model alone"
+    assert list((root / "paramTimings").glob("*")), "the study keeps its own timings"
+    root2 = make_suite(
+        tmp_path / "s2", tags=("a",), m="1 2 3", t="1", extra_main="updateDefaultModel true;\n"
+    )
+    assert cli(root2, "-y", env={"PARAMETRIC_MODEL_DIR": str(md)}).returncode == 0
+
+
+def test_required_parameters_stop_a_study_that_forgot_one(tmp_path):
+    from conftest import make_suite
+    from helpers import cli
+
+    root = make_suite(
+        tmp_path / "s", tags=("a",), m="1 2", t="1", extra_main="requiredParameters (M T ghost);\n"
+    )
+    r = cli(root, "-k")
+    assert r.returncode != 0 and "requiredParameters ghost" in r.stdout + r.stderr, r.stdout + r.stderr
+    r = cli(root, "-y")
+    assert r.returncode != 0 and "ghost" in r.stdout + r.stderr
+    ok = make_suite(tmp_path / "s2", tags=("a",), m="1 2", t="1", extra_main="requiredParameters (M T);\n")
+    assert cli(ok, "-y").returncode == 0
+    none = make_suite(tmp_path / "s3", tags=("a",), m="1 2", t="1")
+    assert cli(none, "-y").returncode == 0, "without the entry nothing is monitored"

@@ -15,6 +15,12 @@
   cards for the notes. Template placeholders: `{study} {tags} {ncases} {done} {nobs} ...` and `{TAGNAME.comment}`,
   `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`, `.done`; `intro` and `tagBlock` are markdown texts.
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
+* `updateDefaultModel` now defaults to **false**: a run never touches the model shared by every study on the PC; each
+  study keeps its own timings (`paramTimings`) and plans from them. Only `-C --default` (or `updateDefaultModel true`)
+  changes the shared default model.
+* New optional `requiredParameters (A B);` in paramDict (or a tag's paramDict): the check (and so every run) fails when
+  one of them is not in the tag's `parameters`, so a value is never taken silently from calculationScript or the mesh
+  file. Without the entry nothing is monitored.
 * Tab completion is cached: `allParametric -e` now writes lines that generate `~/.cache/allParametric.completion` once
   (rebuilt when the program is newer) and only `source` it, so a new shell costs about 3 ms instead of 0.3 s. Running
   `-e` again replaces an older setup line. The warning "default model not updated" says why (the folder of the shared

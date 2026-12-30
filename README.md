@@ -98,9 +98,13 @@ Every DONE case is an observation (tag, node, wall time, parameters, CPU load). 
 
 Failed, terminated and zero-time cases never teach anything.  Files: `paramTimings/observations.csv` (append only,
 includes the estimate that was made for each case), `model.csv`, `nodeSpeed.csv`, `contention.csv`.
-`system/nodeSpeed.conf` (your own ranking) wins over everything.  After a run the learned speeds are folded into
-the **default model of this PC** in `models/default/` (stored in the repo, see its README), so a new study starts
-from what all earlier studies learned.  `--show-timings` shows ranking, case costs, error of the predictions and the
+`system/nodeSpeed.conf` (your own ranking) wins over everything.  A run only updates the study's own timings; the
+**default model of this PC** in `models/default/` (stored in the repo, see its README) is changed by `-C --default`,
+or by every finished run if you set `updateDefaultModel true;` (default: false).
+
+To never forget a parameter (its value would silently come from `calculationScript` or the mesh file), list the
+important ones in paramDict: `requiredParameters (U nu);`. The check fails and no case starts when a tag does not
+name them in `parameters`. Without the entry nothing is monitored.  `--show-timings` shows ranking, case costs, error of the predictions and the
 estimates of the waiting cases; `-C` measures node speed and the slowdown under load (see below).
 
 ## When somebody else uses your node

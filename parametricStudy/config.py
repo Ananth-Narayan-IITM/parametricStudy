@@ -24,6 +24,7 @@ TAG_KEYS = [
     "prefix",
     "processors",
     "parameters",
+    "requiredParameters",
     "geoParameters",
     "sets",
     "meshFile",
@@ -288,8 +289,8 @@ class Settings:
 
     @property
     def update_default_model(self) -> bool:
-        """@brief Whether finished runs also refine the PC's default model."""
-        return foamdict.as_bool(self.e.get("updateDefaultModel"), True)
+        """@brief Whether finished runs also refine the PC's default model (default: no; ``-C`` is the way to change it)."""
+        return foamdict.as_bool(self.e.get("updateDefaultModel"), False)
 
     @property
     def tz(self) -> str:
@@ -741,6 +742,18 @@ class Study:
                 issues.append(
                     Issue(
                         "error", f"tag '{t.name}': no parameters", "add  parameters (A B);  and value lists"
+                    )
+                )
+            req = foamdict.as_list(t.entries.get("requiredParameters"))
+            lacking = [r for r in req if r not in t.param_names]
+            if lacking:
+                issues.append(
+                    Issue(
+                        "error",
+                        f"tag '{t.name}': requiredParameters {' '.join(lacking)} not in the parameters of paramDict "
+                        f"({' '.join(t.param_names)})",
+                        "state them in parameters (and give their values) instead of relying on the value in "
+                        "calculationScript or the mesh file; or remove them from requiredParameters",
                     )
                 )
             if t.duplicates:

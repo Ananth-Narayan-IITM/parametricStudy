@@ -1748,7 +1748,7 @@ class Engine:
                 f"default model not updated: {exc}.  The timings of this run are kept in the study (paramTimings) "
                 f"and the next plan uses them; only the model shared by every study on this PC ({self.model.default_dir}) "
                 "is not writable for this user.  Give this user write access there, or set PARAMETRIC_MODEL_DIR to a "
-                "folder it can write (updateDefaultModel false in paramDict switches the update off)"
+                "folder it can write (the shared model is only updated when paramDict says  updateDefaultModel true)"
             )
 
     # ---- signals -----------------------------------------------------------

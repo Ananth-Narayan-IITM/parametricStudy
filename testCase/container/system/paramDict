@@ -34,6 +34,10 @@ terminateWait       60;         // -X: seconds the solver gets to stop after ABO
 nodeLoadGuard       true;
 logTimeZone         UTC;
 
+// Guard against a forgotten parameter: every tag must list these in its  parameters  (otherwise the check fails and
+// nothing starts).  Leave the entry out and nothing is checked.
+requiredParameters     (U nu);
+
 // ---- container workers ------------------------------------------------------------------------------------------
 // The values below are those of the DAFoam image (OpenFOAM is loaded by its loadDAFoam.sh).  A stock OpenFOAM image:
 //   containerImage opencfd/openfoam-default:2406;  containerUser root;  containerMount /mnt/work;
