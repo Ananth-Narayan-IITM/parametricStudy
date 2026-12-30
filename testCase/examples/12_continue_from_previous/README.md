@@ -1,6 +1,6 @@
 # 12 continueFromPrevious (hysteresis chains)
 
-Cases run strictly one after the other.  The latest written time of a case becomes `0` (and `0.orig`) of the next, the mesh is kept, and parameter values may repeat (a loop up and down).  If a case fails the chain stops and the rest is `SKIPPED`; after the cause is fixed `-r` continues from the failed case.  Not allowed with tags, `geoParameters` or `coreScreening`.  Here every case adds 1 to a counter it inherits, so case N ends with step N.
+Cases run strictly one after the other.  The latest written time of a case becomes the start (`0` and `0.orig`) of the next, with the boundary conditions of the base case evaluated for the new parameters (`chainseed.sh`; a real OpenFOAM chain is tested in `tests/test_chain_openfoam.py`), the mesh is kept, and parameter values may repeat (a loop up and down).  If a case fails the chain stops and the rest is `SKIPPED`; after the cause is fixed `-r` continues from the failed case.  Not allowed with tags, `geoParameters` or `coreScreening`.  The case script learns it is a continuation from `PS_CHAIN` / `PS_CHAIN_FROM`. Here every case adds 1 to a counter it inherits, so case N ends with step N.
 
 Run it:
 

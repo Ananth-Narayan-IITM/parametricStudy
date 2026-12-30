@@ -30,6 +30,15 @@ if [ -n "${ENV_SCRIPT:-}" ] && [ "$ENV_SCRIPT" != none ]; then
 fi
 RUNNER=${RUNNER:-Allrun}
 cd case || exit 2
+# continueFromPrevious: .chain/seed.sh puts the previous result's fields (with the boundary conditions of this case)
+# into 0 and 0.orig before the case script starts.  The case script learns it from PS_CHAIN / PS_CHAIN_FROM, so it
+# can leave out what makes an initial condition (setFields, setExprFields, ...): the solution must not be reset.
+SEED=""
+if [ -f .chain/seed.sh ]; then
+    SEED="bash .chain/seed.sh || exit 3; "
+    export PS_CHAIN=1 PS_CHAIN_FROM
+    PS_CHAIN_FROM=$(cut -d, -f1 .chain/info 2>/dev/null)
+fi
 
 if [ "${RUNTIME:-openfoam}" = container ]; then
     # the case runs in the study's container (docker exec) at the same place seen through the mount.
@@ -41,10 +50,10 @@ if [ "${RUNTIME:-openfoam}" = container ]; then
     [ -n "${CENV:-}" ] && CE=". '$CENV' >/dev/null 2>&1; "
     # the output goes to the file from inside the container: a stream through 'docker exec' (the engine of
     # the node copies every line) can throttle a solver that prints a lot
-    INNER="echo \$\$ > '$CPATH/inner.pid'; umask 000; export NP='$NP' OMP_NUM_THREADS='$OMP_NUM_THREADS' OPENBLAS_NUM_THREADS='$OPENBLAS_NUM_THREADS' MKL_NUM_THREADS='$MKL_NUM_THREADS'; ${OMPI_MCA_hwloc_base_binding_policy:+export OMPI_MCA_hwloc_base_binding_policy='$OMPI_MCA_hwloc_base_binding_policy' I_MPI_PIN=off;} cd '$CPATH/case' || exit 2; ${CE}exec bash ./$RUNNER > '$CPATH/case.log' 2>&1"
+    INNER="echo \$\$ > '$CPATH/inner.pid'; umask 000; export ${PS_CHAIN:+PS_CHAIN=1 PS_CHAIN_FROM='$PS_CHAIN_FROM'} NP='$NP' OMP_NUM_THREADS='$OMP_NUM_THREADS' OPENBLAS_NUM_THREADS='$OPENBLAS_NUM_THREADS' MKL_NUM_THREADS='$MKL_NUM_THREADS'; ${OMPI_MCA_hwloc_base_binding_policy:+export OMPI_MCA_hwloc_base_binding_policy='$OMPI_MCA_hwloc_base_binding_policy' I_MPI_PIN=off;} cd '$CPATH/case' || exit 2; ${CE}${SEED}exec bash ./$RUNNER > '$CPATH/case.log' 2>&1"
     setsid docker exec "$CONTAINER" setsid -w bash -c "$INNER" > "$JOB/docker.out" 2>&1 &
 else
-    setsid bash "./$RUNNER" > "$JOB/case.log" 2>&1 &
+    setsid bash -c "${SEED}exec bash ./$RUNNER" > "$JOB/case.log" 2>&1 &
 fi
 CHILD=$!
 echo "$CHILD" > "$JOB/job.child"

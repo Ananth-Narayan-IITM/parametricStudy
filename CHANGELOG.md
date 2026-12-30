@@ -17,6 +17,14 @@
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
 * `testCase/openfoam` and `testCase/container` are plain studies again: `run.sh` and the READMEs were removed (the
   options are documented in the main README); `testCase/benchmark` was removed as no longer needed.
+* **continueFromPrevious fixed**: a step used to repeat the first one. The previous result was copied as `0` and `0.orig`,
+  but a written field holds only evaluated numbers, so macros such as `$enableEHD` (`#calc` from `calculationScript`)
+  were lost and the boundary conditions of the new T never applied. Now the node builds `0`/`0.orig` from the
+  internal fields of the previous result and the expanded boundary conditions of the base `0.orig` for the new values
+  (`node/chainseed.sh`; ascii and binary fields, container runtime too). `PS_CHAIN` / `PS_CHAIN_FROM` tell the case
+  script it continues (so it can skip `setExprFields` and the like); `-k` warns when it does not. A failed step
+  reports why and stops the chain; `-R` in the middle of a chain names the later cases that are now stale. Tested
+  with real OpenFOAM (cavity, U = 1, 2, 3, 2, ascii and binary) in `tests/test_chain_openfoam.py`.
 * `-c CASE` follows a RUNNING case live (like `tail -f` of its log on the node, ending with the case or Ctrl-C) when one
   case is named and a terminal is attached; `--no-follow` prints the last 20 lines as before.
 * The "exceeded its capacity" warning is printed only for a node where our cases are running, and only when the other

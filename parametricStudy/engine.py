@@ -39,7 +39,7 @@ from .context import UserError
 from .model import Model, Obs, params_string
 from .scheduler import Job, NodeView, choose, pick_policy
 from .store import Store
-from .transport import EXCLUDES, Transport, TransportError, make_transport
+from .transport import EXCLUDES, NODE_DIR, Transport, TransportError, make_transport
 from .ui import UI
 from .util import atomic_write, file_lock, fmt_duration, natural_key
 
@@ -592,11 +592,14 @@ class Engine:
     # ------------------------------------------------------------------
     @staticmethod
     def _seed_from_previous(dest: Path, seed: Path, case: str) -> None:
-        """@brief ``continueFromPrevious``: start from the last written time of the previous case.
+        """@brief ``continueFromPrevious``: hand the last written time of the previous case to the node.
 
-        The latest time folder of ``seed`` becomes ``0`` (without ``uniform``), also replaces ``0.orig`` so a
-        ``restore0Dir`` in the case script restores the previous solution, and the mesh of the previous case
-        is kept.
+        The fields are NOT copied into ``0`` here: a written field holds only evaluated numbers, so the boundary
+        conditions of the new step (``$enableEHD``, ``#calc``, ``#include "../calculationScript"``) would be lost
+        and the case would repeat the step before.  The last time goes to ``.chain/prev`` together with
+        ``chainseed.sh``; the worker runs it on the node before the case script.  It builds ``0`` and ``0.orig``
+        from the previous internal fields and the expanded boundary conditions of the base case, and removes
+        ``.chain``.  ``uniform/`` (the time information) is dropped, and the mesh of the previous case is kept.
 
         @param dest The new workspace.
         @param seed Archived folder of the previous case.
@@ -611,14 +614,18 @@ class Engine:
             except ValueError:
                 continue
         if not times:
-            raise EngineError(f"{case}: the previous result {seed.name} has no written time to continue from")
+            raise EngineError(
+                f"{case}: the previous result {seed.name} has no written time to continue from "
+                "(a decomposed case needs reconstructPar in its script)"
+            )
         latest = max(times)[1]
-        shutil.rmtree(dest / "0", ignore_errors=True)
-        shutil.copytree(latest, dest / "0", symlinks=True)
-        shutil.rmtree(dest / "0" / "uniform", ignore_errors=True)
-        if (dest / "0.orig").exists():
-            shutil.rmtree(dest / "0.orig", ignore_errors=True)
-        shutil.copytree(dest / "0", dest / "0.orig", symlinks=True)
+        chain = dest / ".chain"
+        shutil.rmtree(chain, ignore_errors=True)
+        chain.mkdir(parents=True)
+        shutil.copytree(latest, chain / "prev", symlinks=True)
+        shutil.rmtree(chain / "prev" / "uniform", ignore_errors=True)
+        (chain / "info").write_text(f"{seed.name}, time {latest.name}\n")
+        shutil.copy(NODE_DIR / "chainseed.sh", chain / "seed.sh")
         poly = seed / "constant" / "polyMesh"
         if poly.is_dir():
             shutil.rmtree(dest / "constant" / "polyMesh", ignore_errors=True)

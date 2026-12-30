@@ -581,6 +581,19 @@ def cmd_rerun(ctx: Ctx) -> int:
         return 0
     import shutil
 
+    if ctx.study.settings.continue_from_previous:  # a chain: what follows was computed from the old result
+        for t, cs in sel.items():
+            order = Store(ctx.study, ctx.study.tag(t)).matrix_names()
+            first = min((order.index(c) for c in cs if c in order), default=len(order))
+            later = [c for c in order[first + 1 :] if c not in cs]
+            if later:
+                ctx.ui.warn(
+                    f"continueFromPrevious: {', '.join(later[:6])}{' ...' if len(later) > 6 else ''} started from the "
+                    f"old result of {order[first]}; they are not run again by this command "
+                    f"(to follow the new result run them too:  -R {' '.join([*cs, *later[:3]])}"
+                    f"{' ...' if len(later) > 3 else ''})"
+                )
+
     for t, cs in sel.items():
         st = Store(ctx.study, ctx.study.tag(t))
         for c in cs:

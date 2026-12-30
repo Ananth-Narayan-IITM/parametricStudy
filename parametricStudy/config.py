@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import itertools
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -816,6 +817,31 @@ class Study:
                     run_text = (t.root / t.run_script).read_text(errors="replace")
                 except OSError:
                     run_text = ""
+                if st.continue_from_previous:
+                    ic = re.findall(
+                        r"\b(setFields|setExprFields|funkySetFields|potentialFoam|mapFields)\b",
+                        "".join(
+                            f.read_text(errors="replace")
+                            for f in (
+                                t.root / "AllrunSimple",
+                                t.root / t.run_script,
+                                t.root / "preProcessing",
+                            )
+                            if f.is_file()
+                        ),
+                    )
+                    if ic and "PS_CHAIN" not in run_text:
+                        issues.append(
+                            Issue(
+                                "warn",
+                                f"tag '{t.name}': continueFromPrevious, and the case script runs {ic[0]}: it would "
+                                "reset the solution the chain hands over",
+                                'skip it in a continuation:  [ -n "$PS_CHAIN" ] || '
+                                + ic[0]
+                                + "   (PS_CHAIN=1, "
+                                "PS_CHAIN_FROM=<previous case> are set from the second case on)",
+                            )
+                        )
                 if "runDetails.sh" in run_text or "run_detailed_case" in run_text:
                     issues.append(
                         Issue(

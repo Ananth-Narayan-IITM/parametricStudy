@@ -526,3 +526,63 @@ def test_bench_seconds_needs_calibration(run, tmp_path):
     root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
     rc, out = run(root, "--bench-seconds", "5", "-l")
     assert rc == 2 and "--bench-seconds" in out
+
+
+# ---------------------------------------- chain: what the case script is told, and the container runtime
+ENV_SOLVER = (
+    CHAIN_SOLVER
+    + 'echo "chain=${PS_CHAIN:-0} from=${PS_CHAIN_FROM:-none}" >> chain.env\n'
+    + "if [ -d .chain ]; then echo chain-folder-left >> chain.env; fi\n"
+)
+
+
+def test_the_case_script_is_told_that_it_continues_and_from_which_case(run, tmp_path):
+    root = make_plain(tmp_path, [1, 2, 3])
+    write_allrun(root, ENV_SOLVER)
+    rc, out = run(root, "-y")
+    assert rc == 0, out
+    got = [(root / f"parametricStudy/c{i}/chain.env").read_text().strip() for i in (1, 2, 3)]
+    assert got == ["chain=0 from=none", "chain=1 from=c1", "chain=1 from=c2"], got
+
+
+def test_the_chain_works_in_the_container_runtime(run, tmp_path, monkeypatch):
+    from test_containers import Env
+
+    e = Env(tmp_path, monkeypatch)
+    extra = (
+        f"continueFromPrevious true;\nworkerRuntime container;\ncontainerImage x:1;\ncontainerSource {e.src};\n"
+        f"containerMount {e.src};\ncontainerAllmake never;\n"
+    )
+    root = make_plain(tmp_path, [1, 2, 3], extra_main=extra)
+    pd = root / "system" / "paramDict"
+    pd.write_text(pd.read_text().replace("distributed false;", "distributed true;"))
+    (root / "system" / "nodes.conf").write_text(f"n1 local 1 4 {e.src}/.wchain\n")
+    write_allrun(root, ENV_SOLVER)
+    rc, out = run(root, "-y")
+    assert rc == 0, out
+    assert states(root) == {"c1": "DONE", "c2": "DONE", "c3": "DONE"}
+    got = [(root / f"parametricStudy/c{i}/chain.env").read_text().strip() for i in (1, 2, 3)]
+    assert got == ["chain=0 from=none", "chain=1 from=c1", "chain=1 from=c2"], got
+    assert [(root / f"parametricStudy/c{i}/10/count").read_text().strip() for i in (1, 2, 3)] == [
+        "1",
+        "2",
+        "3",
+    ]
+
+
+def test_check_warns_when_a_chain_script_resets_the_initial_condition(run, tmp_path):
+    root = make_plain(tmp_path, [1, 2])
+    (root / "AllrunSimple").write_text("#!/bin/bash\nsetExprFields\n")
+    rc, out = run(root, "-k")
+    assert "setExprFields" in out and "PS_CHAIN" in out, out
+    (root / "AllrunSimple").write_text('#!/bin/bash\n[ -n "$PS_CHAIN" ] || setExprFields\n')
+    (root / "Allrun").write_text('#!/bin/bash\n# uses PS_CHAIN\ncd "$(dirname "$0")"; ./AllrunSimple\n')
+    rc, out = run(root, "-k")
+    assert "reset the solution" not in out, out
+
+
+def test_rerunning_a_case_in_the_middle_of_a_chain_says_what_is_stale(run, tmp_path):
+    root = make_plain(tmp_path, [1, 2, 3, 4])
+    assert run(root, "-y")[0] == 0
+    rc, out = run(root, "-R", "c2", "-y")
+    assert rc == 0 and "started from the old result of c2" in out and "c3, c4" in out, out

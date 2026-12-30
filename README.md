@@ -88,6 +88,41 @@ the template `calculationScript` or the mesh file, which is how an important one
   parameter, and shown in the tables, the history and the notes after the varied ones.  A required name with two or more
   values that is not in `parameters` is an error (put it in `parameters`, or give it one value).
 
+## Chains: `continueFromPrevious` (ramps and hysteresis loops)
+
+For a parameter that is raised step by step (`T` from 0 to 500, then back), each case starts from the result of the one
+before.  `continueFromPrevious true;` in paramDict runs the cases of a plain study (no tags, no `geoParameters`, no
+`coreScreening`) strictly one after the other, in the order of the numbers; values may repeat.
+
+**What the next case gets.**  For every field of the base `0.orig`:
+
+* the **internal field** of the last written time of the previous case (the solution continues, `uniform/` and the other
+  time information are dropped, the mesh is kept), and
+* the **boundary conditions of the base `0.orig`, evaluated for the values of the new case** (`$enableEHD`,
+  `#calc "($T == 0 ? 0.0 : 1.0)"`, `#include "../calculationScript"`, regex patch names ...).
+
+A written time folder only holds evaluated numbers, so copying it as `0` alone would keep the boundary condition of the
+step before (`potentialDifference` and `chargeDensity` stay 0 when the first step had `T 0`) and every step would repeat
+the first.  The merge runs on the node, before the case script, by `parametricStudy/node/chainseed.sh`: OpenFOAM expands
+the base boundary conditions (`foamDictionary -expand`), the previous field file is cut at its `boundaryField` with
+`head -c`, so ascii and binary fields both work; `0` and `0.orig` then hold the merged fields, a file that is no field
+comes from the previous result, a field only the base has is taken from the base.  The first case starts from the base
+case as it is.  Needs `foamDictionary` on the node (the OpenFOAM environment is loaded: `envScript`, or the image).
+A step that cannot be prepared **fails with the reason** in its log and the chain stops (the rest is `SKIPPED`; `-r`
+continues from the failed case).
+
+**Your case script must not reset the solution.**  The worker sets `PS_CHAIN=1` and `PS_CHAIN_FROM=<previous case>` from
+the second case on.  Commands that make an initial condition (`setFields`, `setExprFields`, `funkySetFields`,
+`potentialFoam`, `mapFields`) have to be skipped then:
+
+```bash
+cp -r 0.orig 0                              # 0.orig already is the merged start of this step
+[ -n "$PS_CHAIN" ] || setExprFields         # seed only the first case
+```
+
+`-k` warns when a chain script runs one of them without mentioning `PS_CHAIN`.  The mesh commands may stay (the same mesh
+comes out).  `-R` of a case in the middle of a chain says which later cases were computed from its old result.
+
 ## Scheduling
 
 `--schedule` (or `scheduling` in paramDict): `fifo`, `longestFirst`, `shortestFirst`, `area`, `bestFit`, `auto`.
@@ -429,8 +464,7 @@ workbook that is open in a viewer is never half-written.
 ## Differences from the bash engine
 
 Ported: `coreScreening` / `--core-screening` (base case timed with each `coreList` rank count on one node, also in the
-container runtime; `--node N`), `continueFromPrevious` (one case at a time, each starts from the previous result;
-not with tags, `geoParameters` or `coreScreening`; a failure stops the chain, the rest is `SKIPPED`) and `storeAllTime`
+container runtime; `--node N`), `continueFromPrevious` (see *Chains* above: internal fields of the previous result, boundary conditions of the new case) and `storeAllTime`
 (`reconstructPar -time '0:' -noZero -newTimes` on the node).  Not ported: `containerAllmakeLocal` (ignored).
 
 ## Container runtime (DAFoam)
