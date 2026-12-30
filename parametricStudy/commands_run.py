@@ -915,13 +915,16 @@ def cmd_history(ctx: Ctx) -> int:
 
 def cmd_case(ctx: Ctx) -> int:
     """@brief ``-c CASE...``: show cases; the log tail also of a running case."""
-    for ref in ctx.args.case:
-        show_case(ctx, ref)
+    refs = ctx.args.case
+    # a running case is followed live when exactly one case is asked for and a person is watching
+    follow = len(refs) == 1 and not ctx.args.no_follow and sys.stdout.isatty()
+    for ref in refs:
+        show_case(ctx, ref, follow)
     return 0
 
 
-def show_case(ctx: Ctx, ref: str) -> int:
-    """@brief Show one case with the tail of its log."""
+def show_case(ctx: Ctx, ref: str, follow: bool = False) -> int:
+    """@brief Show one case with its log: the tail, or (a running case, ``follow``) the log live until it ends or Ctrl-C."""
     t, c = parse_case_ref(ctx, ref)
     st = Store(ctx.study, t)
     s = st.status(c)
@@ -944,7 +947,17 @@ def show_case(ctx: Ctx, ref: str) -> int:
             if nd:
                 from .transport import make_transport
 
-                txt = make_transport(nd).read_file(f"{reg['job_dir']}/case.log", tail=20)
+                tp = make_transport(nd)
+                tp.resolve()
+                if follow:
+                    ctx.ui.title(f"live log on {nd.name} (Ctrl-C stops watching; the case goes on)")
+                    sys.stdout.flush()
+                    rc = tp.follow_file(f"{reg['job_dir']}/case.log", f"{reg['job_dir']}/job.pid")
+                    ctx.ui.info(
+                        "watching stopped" if rc == 130 else "the case has ended: -c shows its final state"
+                    )
+                    return 0
+                txt = tp.read_file(f"{reg['job_dir']}/case.log", tail=20)
                 ctx.ui.title("last log lines (on the node)")
                 ctx.ui.line(txt)
                 return 0

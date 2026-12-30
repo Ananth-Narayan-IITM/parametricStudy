@@ -171,7 +171,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--case",
         nargs="+",
         metavar="NAME",
-        help="show cases with the log tail (also of a running case); with --toggle: the cases to change",
+        help="show a case; a RUNNING case is followed live (its log, like tail -f, until it ends or Ctrl-C; "
+        "--no-follow shows only the last lines); with --toggle: the cases to change",
+    )
+    g.add_argument(
+        "--no-follow", action="store_true", help="with -c: print the last log lines, do not follow"
     )
     g.add_argument(
         "--toggle",

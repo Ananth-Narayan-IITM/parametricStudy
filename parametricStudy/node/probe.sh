@@ -14,8 +14,23 @@ if [ -r /sys/fs/cgroup/cpu.max ]; then
         q=$((quota / period)); [ "$q" -ge 1 ] && [ "$q" -lt "$phys" ] && phys=$q
     fi
 fi
-read -r i1 t1 < <(cpu); sleep "${PS_PROBE_SLEEP:-0.5}"; read -r i2 t2 < <(cpu)
+# Busy cores in PHYSICAL cores: the load of every logical cpu over the sample, summed per core and capped at 1 (two
+# busy hyperthreads of one core are one core, which is what the limit of safe ranks is counted in).  The sample is
+# PS_PROBE_SLEEP seconds (default 1.5: a burst of a fraction of a second, a short compile or a crash handler, no longer
+# reads as a loaded node).  Without per-cpu data the old aggregate over all logical cpus is used.
+cpus() { awk '/^cpu[0-9]+ /{print substr($1,4), $5+$6, $2+$3+$4+$5+$6+$7+$8}' /proc/stat; }
+map=$(lscpu -p=cpu,core,socket 2>/dev/null | grep -v '^#' | awk -F, '{print $1, $3":"$2}')
+s1=$(cpus); read -r i1 t1 < <(cpu); sleep "${PS_PROBE_SLEEP:-1.5}"; read -r i2 t2 < <(cpu); s2=$(cpus)
 busy=$(awk -v a="$i1" -v b="$t1" -v c="$i2" -v d="$t2" -v n="$logical" 'BEGIN{dt=d-b; if(dt<=0){print -1}else printf "%.2f", n*(dt-(c-a))/dt}')
+perc=$(awk -v map="$map" -v s1="$s1" -v s2="$s2" 'BEGIN{
+    m=split(map,L,"\n"); for(i=1;i<=m;i++){split(L[i],f," "); core[f[1]]=f[2]}
+    m=split(s1,L,"\n"); for(i=1;i<=m;i++){split(L[i],f," "); i1[f[1]]=f[2]; t1[f[1]]=f[3]}
+    m=split(s2,L,"\n"); ok=0
+    for(i=1;i<=m;i++){split(L[i],f," "); c=f[1]; if(!(c in t1)) continue; dt=f[3]-t1[c]; if(dt<=0) continue
+        fr=1-(f[2]-i1[c])/dt; if(fr<0) fr=0; k=(c in core)?core[c]:"cpu" c; sum[k]+=fr; ok=1}
+    if(!ok){print -1; exit}
+    for(k in sum) b+=(sum[k]>1?1:sum[k]); printf "%.2f", b}')
+case "$perc" in -1|"") ;; *) busy=$perc ;; esac
 echo "host=$(hostname -s 2>/dev/null)"
 # changes with every reboot: a job that was running before cannot be running now
 echo "boot=$(cat "${PS_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)"

@@ -54,7 +54,7 @@ better name exists the old one stays as an alias.
 | Run modes | `-b --backup` (default), `-d --delete`, `-a --append`, `-T --tag T...` |
 | Run control | `-r --resume`, `-R --rerun C...`, `-X --terminate C...`, `-W --reason`, `-n --dry-run`, `-y --yes` |
 | Observations | `-o [TEXT]` add a note (`--about X...`, `--from-file F`; cite `@tag1/c1..c10`, they follow renumbering), `--pdf [FILE]` (renders markdown and LaTeX), `--pdf-template F`, `--pdf-template-init` |
-| Inspect | `-l --status` (`-v`), `-m --metadata` (every tag folder of `tags/`, listed in tagCases or not, with comments, all cases and the gap check), `-c --case`, `-H --history [N]` (the last N blocks of `parametricHistory.txt`), `-k --check`, `-P --plan`, `--excel [FILE]` |
+| Inspect | `-l --status` (`-v`), `-m --metadata` (every tag folder of `tags/`, listed in tagCases or not, with comments, all cases and the gap check), `-c --case` (a running case is followed live like `tail -f` until it ends or Ctrl-C; `--no-follow` prints the last lines only), `-H --history [N]` (the last N blocks of `parametricHistory.txt`), `-k --check`, `-P --plan`, `--excel [FILE]` |
 | Tags and numbers | `-t --delete-tags` (`--unlist`, `--purge`), `-D --delete-cases`, `--renumber-tags T...` (`-S N`), **`--close-gaps`**, `-M --merge-tags`, `--append-from DIR` (`--on-duplicate`, `--prefer-model`) |
 | Nodes | `--stop-node N...` (`--kill-running`), `--start-node N...`, `--clean-nodes`, `--clean-containers` |
 | Scheduling and model | `--schedule MODE`, `-C --calibrate [C...]` (`--node`, `--repeat`, `--default`), `--show-timings` (`--model-show`), `--forget-timings` (`--model-forget`) |
@@ -132,7 +132,9 @@ estimates of the waiting cases; `-C` measures node speed and the slowdown under 
 ## When somebody else uses your node
 
 Every probe reports the busy cores of a node.  Our own ranks are subtracted; the rest is *foreign* load.  When the node
-is over its capacity the engine prints **one warning per episode**, for example
+is over its capacity **and our cases are running there**, the engine prints **one warning per episode** (the load must
+be over the limit in the last three readings, so one burst is no episode; a node without a case of ours is not
+reported, the scheduler still keeps new cases away from it), for example
 
 ```text
 [WARN] node pascal exceeded its capacity: 21.8 cores busy (limit 21 of 24); ours 3, others 18.8 - somebody
@@ -349,13 +351,15 @@ Rules that make it robust:
 ### Load monitoring
 
 The load is **monitored all the time**, not only at start: every node is probed every `pollInterval` seconds while it
-has our cases and every `nodeLoadInterval` seconds (default 5) otherwise; a probe samples the CPU for about half a
-second and reports busy cores, load average, memory, free disk and the states of our jobs.  A node that does not answer
+has our cases and every `nodeLoadInterval` seconds (default 5) otherwise; a probe samples the CPU for 1.5 seconds
+(`PS_PROBE_SLEEP`) and reports busy cores **in physical cores** (two busy hyperthreads of one core are one core, the unit
+of the limit), load average, memory, free disk and the states of our jobs.  A node that does not answer
 is re-tried every 10 s.  Every probe feeds the guard and the foreign-load warning; `parametricSuite/load.csv` records
 `time,node,state,busy,ours,foreign,free,running_cases` (at most every 30 s per node).  Known limits: *others* is
 `busy - our ranks` per reading, so while one of our cases is in a serial phase (meshing, `decomposePar`) it uses fewer
-cores than ranks and a little foreign load is hidden; a half-second sample can miss a short spike (the window
-softens that, it does not remove it).
+cores than ranks and a little foreign load is hidden; a short burst (a crash handler, a short compile) is still seen
+by one reading, so the planning softens it with the 30 s window, and the **warning** needs three readings in a row.
+`load.csv` has the readings to judge a node afterwards.
 
 ## History and what is generated (and how to delete it)
 

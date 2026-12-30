@@ -260,6 +260,18 @@ class Transport:
         r = self.run(cmd + " 2>/dev/null")
         return r.out if r.ok else ""
 
+    def follow_command(self, path: str, pidfile: str, lines: int = 20) -> str:
+        """@brief Shell command that prints the last ``lines`` of a file and then every new line, until the job ends.
+
+        ``tail -f`` stops with the process named in ``pidfile`` (the worker), so a finished case ends the stream.
+        """
+        q = shlex.quote
+        return f"p=$(cat {q(pidfile)} 2>/dev/null); exec tail -n {int(lines)} ${{p:+--pid=$p}} -f {q(path)}"
+
+    def follow_file(self, path: str, pidfile: str, lines: int = 20) -> int:
+        """@brief Stream a growing file of the node to this terminal; returns the exit code (130 after Ctrl-C)."""
+        raise NotImplementedError
+
 
 class LocalTransport(Transport):
     """@brief The node is this PC."""
@@ -279,6 +291,13 @@ class LocalTransport(Transport):
             return Result(p.returncode, p.stdout, p.stderr)
         except subprocess.TimeoutExpired:
             return Result(124, "", "timeout")
+
+    def follow_file(self, path: str, pidfile: str, lines: int = 20) -> int:
+        """@brief ``tail -f`` of a file of this PC to this terminal."""
+        try:
+            return subprocess.call(["bash", "-c", self.follow_command(path, pidfile, lines)])
+        except KeyboardInterrupt:
+            return 130
 
     def push_dir(self, local: Path, remote: str, excludes: list[str] | None = None) -> Result:
         """@brief ``rsync -a`` between two local folders."""
@@ -344,6 +363,15 @@ class SshTransport(Transport):
             return Result(p.returncode, p.stdout, p.stderr)
         except subprocess.TimeoutExpired:
             return Result(124, "", "ssh timeout")
+
+    def follow_file(self, path: str, pidfile: str, lines: int = 20) -> int:
+        """@brief ``ssh node tail -f`` to this terminal (the remote tail ends with the worker or when ssh closes)."""
+        try:
+            return subprocess.call(
+                [*self.ssh_cmd(), self.node.name, self.follow_command(path, pidfile, lines)]
+            )
+        except KeyboardInterrupt:
+            return 130
 
     def _tar_push(self, local: Path, remote: str, excludes: list[str] | None) -> Result:
         """@brief ``tar | ssh node tar``: the fallback without rsync (same result: the contents of ``local`` in ``remote``)."""

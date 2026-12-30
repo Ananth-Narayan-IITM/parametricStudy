@@ -17,6 +17,13 @@
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
 * `testCase/openfoam` and `testCase/container` are plain studies again: `run.sh` and the READMEs were removed (the
   options are documented in the main README); `testCase/benchmark` was removed as no longer needed.
+* `-c CASE` follows a RUNNING case live (like `tail -f` of its log on the node, ending with the case or Ctrl-C) when one
+  case is named and a terminal is attached; `--no-follow` prints the last 20 lines as before.
+* The "exceeded its capacity" warning is printed only for a node where our cases are running, and only when the other
+  load stays over the limit in three readings in a row (one burst is not an episode).
+* The probe samples 1.5 s instead of 0.5 s and counts busy time in physical cores (the per-cpu load of the hyperthreads
+  of a core is summed and capped at one core), the unit the limit of safe ranks is in; before, a half-second burst on
+  all 28 threads of a 14-core node read as 27.5 busy cores and 4.4 busy threads of a 4-core node as "over the limit".
 * `-k` refuses a tag script that sources `core/runDetails.sh` (written for the old bash engine; the nodes have no `core/`)
   and says what to write instead.
 * A permission error on any file names the folder, its owner and mode, the user's ids and the fix.

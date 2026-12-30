@@ -78,6 +78,15 @@ class LoadWindow:
         """@brief Number of readings in the window."""
         return len(self.samples)
 
+    def sustained(self, k: int = 3) -> float:
+        """@brief The smallest of the last ``k`` readings (0 while fewer than ``k`` exist).
+
+        A load that is above a limit in *every* one of the last readings is not a burst.
+        """
+        if len(self.samples) < k:
+            return 0.0
+        return min(v for _, v in self.samples[-k:])
+
     def effective(self) -> float:
         """@brief Other people's cores for planning: the larger of the latest reading and the window mean.
 

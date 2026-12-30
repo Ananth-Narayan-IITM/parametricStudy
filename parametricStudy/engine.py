@@ -430,10 +430,12 @@ class Engine:
             pass  # a full disk must not stop a run
 
     def check_foreign_load(self, n: NodeRT) -> str | None:
-        """@brief Warn (once per episode) when a node is over capacity.
+        """@brief Warn (once per episode) when somebody else overloads a node where OUR cases are running.
 
-        Nothing is stopped or moved: this only reports.  The condition re-arms
-        when the load falls below 90 % of the limit.
+        Nothing is stopped or moved: this only reports.  A node without a running case of ours is not reported (the
+        scheduler still keeps new cases away from it, and ``load.csv`` has the readings).  The load must be over the
+        limit in the last three readings in a row, so one short burst is not an episode.  The condition re-arms when
+        the load falls below 90 % of the limit.
 
         @param n Node state after a probe.
         @return The warning text when one was printed.
@@ -441,15 +443,22 @@ class Engine:
         if not n.online or n.phys <= 0:
             return None
         limit = float(n.safe_ranks)
-        total = n.foreign() + n.our_ranks()  # smoothed: one quiet reading does not end an episode
-        over = total > limit + 0.5
+        if not n.active:  # no case of ours here: nothing to warn about
+            n.over_warned = False
+            return None
         n.peak_foreign = max(n.peak_foreign, n.foreign())
-        if over and not n.over_warned and n.foreign() >= 1.0:
+        steady = (
+            n.window.sustained(3) + n.our_ranks()
+        )  # the least of the last readings: a burst does not count
+        over = steady > limit + 0.5
+        total = n.foreign() + n.our_ranks()
+        if over and not n.over_warned and n.window.sustained(3) >= 1.0:
             n.over_warned = True
             msg = (
-                f"node {n.name} exceeded its capacity: {total:.1f} cores busy (limit {limit:.0f} of {n.phys}); "
-                f"ours {n.our_ranks()}, others {n.foreign():.1f} - somebody else started work there. "
-                f"Running cases are left alone; no new case goes to {n.name} until it has room"
+                f"node {n.name} exceeded its capacity: {steady:.1f} cores busy for at least the last 3 readings "
+                f"(limit {limit:.0f} of {n.phys}); ours {n.our_ranks()}, others {n.window.sustained(3):.1f} - "
+                f"somebody else started work there. Running cases are left alone; no new case goes to {n.name} "
+                "until it has room"
             )
             self.ui.warn(msg)
             n.episodes += 1

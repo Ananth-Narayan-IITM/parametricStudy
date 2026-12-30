@@ -17,6 +17,7 @@ from helpers import states, status
 from parametricStudy import engine as engine_mod
 from parametricStudy.config import Study
 from parametricStudy.engine import Engine, NodeRT
+from parametricStudy.guard import LoadWindow
 from parametricStudy.model import Model
 from parametricStudy.store import Store
 from parametricStudy.transport import (
@@ -134,34 +135,55 @@ def foreign_node(busy, ours=0, phys=12, safe=10):
     spec = type("S", (), {"name": "n", "cores": "auto"})()
     n = NodeRT.__new__(NodeRT)
     n.spec, n.online, n.phys, n.safe_ranks, n.busy = spec, True, phys, safe, busy
-    n.active, n.over_warned, n.peak_foreign = {}, False, 0.0
+    n.active, n.over_warned, n.peak_foreign, n.episodes = {}, False, 0.0, 0
+    n.window, n.clock = LoadWindow(), 0.0
     if ours:
         n.active = {"t/c": type("A", (), {"ranks": ours})()}
     return n
+
+
+def read(n, busy, times=1):
+    """Probe readings of the node: ``times`` readings of ``busy`` cores, 5 s apart."""
+    for _ in range(times):
+        n.clock += 5.0
+        n.busy = busy
+        n.window.add(n.clock, busy, n.our_ranks())
 
 
 def test_foreign_load_warns_once_per_episode_and_does_nothing(tmp_path, capsys):
     s = Study(make_suite(tmp_path / "s", tags=("a",)))
     eng = Engine(s, UI(color=False), Model(tmp_path / "m"))
     n = foreign_node(busy=8.0, ours=4)
+    read(n, 8.0, 3)
     assert eng.check_foreign_load(n) is None  # 8 < 10: fine
-    n.busy = 18.0  # the owner started 14 more busy cores
+    read(n, 18.0, 1)  # the owner started 14 more busy cores ... one reading is a burst, not an episode
+    assert eng.check_foreign_load(n) is None
+    read(n, 18.0, 2)  # still there after three readings in a row
     msg = eng.check_foreign_load(n)
     assert msg and "exceeded its capacity" in msg and "Running cases are left alone" in msg
     assert "ours 4" in msg and "others 14.0" in msg
     assert eng.check_foreign_load(n) is None  # same episode: silent
-    n.busy = 8.0
-    eng.check_foreign_load(n)  # below 90 % of the limit: re-armed
-    n.busy = 20.0
+    read(n, 8.0, 8)  # below 90 % of the limit: re-armed
+    eng.check_foreign_load(n)
+    read(n, 20.0, 8)
     assert eng.check_foreign_load(n) is not None
     assert n.episodes == 2
     assert n.active, "running cases were not touched"
+
+
+def test_a_node_without_a_case_of_ours_is_not_reported(tmp_path):
+    s = Study(make_suite(tmp_path / "s", tags=("a",)))
+    eng = Engine(s, UI(color=False), Model(tmp_path / "m"))
+    n = foreign_node(busy=27.5, ours=0, phys=14, safe=12)
+    read(n, 27.5, 6)  # somebody else's load on a node where nothing of ours runs
+    assert eng.check_foreign_load(n) is None and n.episodes == 0 and not n.over_warned
 
 
 def test_our_own_ranks_are_not_foreign_load(tmp_path):
     s = Study(make_suite(tmp_path / "s", tags=("a",)))
     eng = Engine(s, UI(color=False), Model(tmp_path / "m"))
     n = foreign_node(busy=10.5, ours=10, safe=10)
+    read(n, 10.5, 4)
     assert n.foreign() == pytest.approx(0.5)
     assert eng.check_foreign_load(n) is None
 
