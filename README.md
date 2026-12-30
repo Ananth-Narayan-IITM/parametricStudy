@@ -27,7 +27,7 @@ bin/allParametric -h  # or:  make check   (lint + tests + docs)
 bin/allParametric -e  # optional: add to PATH and enable tab completion
 ```
 
-Requirements: Python >= 3.10, `rsync` and `ssh` on the master; `bash`, `rsync` on a node (no Python).
+Requirements: Python >= 3.10, `ssh` and `rsync` on the master (without rsync, e.g. in a container, `tar` over ssh is used); `bash`, `rsync` on a node (no Python).
 `requirements.txt` and `pyproject.toml` list the Python packages.
 
 ## Quick start
@@ -360,7 +360,7 @@ case that will be deleted**: tag, case, state, parameters and the comment of the
 `runTag`, `authorNote`).  The table is printed with `-n` and with `-y` too.
 
 They (and `--forget-timings`) cannot be undone, so without `-y`, on a terminal, a random 5-character code is shown in
-bold, in its own colour (theme role `captcha`), with a bar and a space between the characters, for example
+bold, in its own colour (theme role `captcha`, default white on red as explicit RGB, so a terminal profile cannot remap it; change it in the theme file), with a bar and a space between the characters, for example
 `K | 7 | m | 2 | x`.  It is mixed case (upper and lower), never contains the look-alikes `i I l L o O 0 1`, cannot be copied and pasted, and is case sensitive: read it and type `K7m2x`.  Anything else cancels and nothing is
 deleted.  With `-y` there is no question (scripts, cron); without a terminal and without `-y` the answer is no.
 Backups (`[backupN]`, the default when starting a run) are not deleted and need no code.

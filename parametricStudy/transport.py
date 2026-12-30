@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import time
 from collections.abc import Callable
@@ -344,15 +345,44 @@ class SshTransport(Transport):
         except subprocess.TimeoutExpired:
             return Result(124, "", "ssh timeout")
 
+    def _tar_push(self, local: Path, remote: str, excludes: list[str] | None) -> Result:
+        """@brief ``tar | ssh node tar``: the fallback without rsync (same result: the contents of ``local`` in ``remote``)."""
+        mk = f"mkdir -p {shlex.quote(remote)} && tar -C {shlex.quote(remote)} -xf -"
+        return _pipe(
+            ["tar", "-C", str(local), "-cf", "-", *_tar_ex(excludes), "."],
+            [*self.ssh_cmd(), self.node.name, mk],
+            self.timeout * 10,
+        )
+
+    def _tar_pull(self, remote: str, local: Path, excludes: list[str] | None) -> Result:
+        """@brief ``ssh node tar | tar``: the fallback without rsync (the target is emptied first, like ``--delete``)."""
+        for child in local.iterdir():
+            shutil.rmtree(
+                child, ignore_errors=True
+            ) if child.is_dir() and not child.is_symlink() else child.unlink()
+        cmd = f"tar -C {shlex.quote(remote)} -cf - {' '.join(shlex.quote(a) for a in _tar_ex(excludes))} ."
+        return _pipe(
+            [*self.ssh_cmd(), self.node.name, cmd], ["tar", "-C", str(local), "-xf", "-"], self.timeout * 10
+        )
+
+    @classmethod
+    def rsync_missing(cls) -> bool:
+        """@brief ``True`` when the rsync program is not installed on THIS machine (for example in a container)."""
+        return shutil.which(cls.rsync_cmd()[0]) is None
+
     def push_dir(self, local: Path, remote: str, excludes: list[str] | None = None) -> Result:
-        """@brief rsync a folder to the node."""
+        """@brief rsync a folder to the node (tar over ssh when rsync is not installed here)."""
+        if self.rsync_missing():
+            return self._tar_push(local, remote, excludes)
         return _rsync(
             [*self.rsync_cmd(), *_ex(excludes), f"{local}/", f"{self.node.name}:{remote}/"], self.timeout * 10
         )
 
     def pull_dir(self, remote: str, local: Path, excludes: list[str] | None = None) -> Result:
-        """@brief rsync a folder from the node."""
+        """@brief rsync a folder from the node (tar over ssh when rsync is not installed here)."""
         local.mkdir(parents=True, exist_ok=True)
+        if self.rsync_missing():
+            return self._tar_pull(remote, local, excludes)
         return _rsync(
             [
                 *self.rsync_cmd(),
@@ -364,6 +394,37 @@ class SshTransport(Transport):
             ],
             self.timeout * 10,
         )
+
+
+def _tar_ex(excludes: list[str] | None) -> list[str]:
+    """@brief tar ``--exclude`` arguments from rsync patterns (``processor*/`` becomes ``processor*``)."""
+    return [f"--exclude={e.rstrip('/')}" for e in (excludes or [])]
+
+
+def _pipe(producer: list[str], consumer: list[str], timeout: float) -> Result:
+    """@brief Run ``producer | consumer`` and report the first failure."""
+    try:
+        a = subprocess.Popen(
+            producer, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL
+        )
+        b = subprocess.Popen(consumer, stdin=a.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        assert a.stdout is not None
+        a.stdout.close()
+        _, berr = b.communicate(timeout=timeout)
+        aerr = a.stderr.read() if a.stderr else b""
+        arc = a.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        for p in (a, b):
+            p.kill()
+        return Result(124, "", "tar timeout")
+    except FileNotFoundError as exc:
+        return Result(127, "", f"{exc.filename} is not installed")
+    # tar returns 1 when a file changed while it was read: the copy is complete enough, not an error
+    if b.returncode != 0:
+        return Result(b.returncode, "", berr.decode(errors="replace"))
+    if arc > 1:
+        return Result(arc, "", aerr.decode(errors="replace"))
+    return Result(0, "", "")
 
 
 def make_transport(node: NodeSpec, timeout: float = 60.0) -> Transport:

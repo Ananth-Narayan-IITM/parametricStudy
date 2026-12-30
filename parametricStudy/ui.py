@@ -61,7 +61,7 @@ DEFAULT_THEME: dict[str, str] = {
     "node": "bold blue",
     "tag": "bold magenta",
     "border": "blue",
-    "captcha": "bold black on bright_yellow",
+    "captcha": "bold #ffffff on #b3261e",
 }
 
 #: Folder of the shipped themes.

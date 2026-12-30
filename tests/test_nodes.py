@@ -512,3 +512,23 @@ def test_calibration_capacity_ignores_the_utilization_factor():
 
     n = SimpleNamespace(cores=12, phys=12, busy=1.2)
     assert calibration_free(n) == 11, "all cores minus the busy ones, whatever utilizationTarget says"
+
+
+def test_without_rsync_files_move_with_tar_over_ssh(run, tmp_path, monkeypatch):
+    """The master may run in a container without rsync: push and pull use tar through ssh."""
+    monkeypatch.setenv("PARAMETRICSTUDY_RSYNC", str(tmp_path / "no-such-rsync"))
+    root = make_suite(
+        tmp_path / "s",
+        tags=("a",),
+        m="1 2",
+        t="1",
+        nodes=f"nodeA ssh 2 auto {tmp_path}/wA\n",
+        distributed=True,
+    )
+    rc, out = run(root, "-y")
+    assert rc == 0 and "rsync is not installed" not in out, out
+    assert set(states(root).values()) == {"DONE"}
+    assert (root / "tags" / "a" / "parametricStudy" / "c1" / "1" / "result").is_file(), (
+        "the results came back"
+    )
+    assert not list((tmp_path / "wA").glob("jobs/*/*/*")), "the job folders were removed"

@@ -15,6 +15,11 @@
   cards for the notes. Template placeholders: `{study} {tags} {ncases} {done} {nobs} ...` and `{TAGNAME.comment}`,
   `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`, `.done`; `intro` and `tagBlock` are markdown texts.
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
+* Without `rsync` on the machine that runs allParametric (for example inside a container) files are moved with `tar`
+  over ssh, automatically; before every case failed with "rsync is not installed". The node side is unchanged: the job
+  folder lies on the node host, the results are copied from the host, not from inside the container.
+* The captcha colour is now an explicit RGB (white on red; blue in the colorblind theme) instead of `bright_yellow`,
+  which terminal profiles remap; change it with the theme role `captcha` (`--theme`, `~/.config/parametricStudy/theme.json`).
 * A study folder this user cannot write to (typical: a host folder mounted into a container, owned by another uid) is
   reported at once with owner, mode, the user's uid/groups and what to do, instead of a traceback.
 * `testCase/container` is now a generic container example (lid-driven cavity, `icoFoam`, 2 tags, 8 cases, runs in any
