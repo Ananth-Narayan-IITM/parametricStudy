@@ -811,6 +811,21 @@ class Study:
                         "create it or set runScript",
                     )
                 )
+            else:
+                try:
+                    run_text = (t.root / t.run_script).read_text(errors="replace")
+                except OSError:
+                    run_text = ""
+                if "runDetails.sh" in run_text or "run_detailed_case" in run_text:
+                    issues.append(
+                        Issue(
+                            "error",
+                            f"tag '{t.name}': {t.run_script} is written for the old bash engine "
+                            "(it sources core/runDetails.sh, which the nodes do not have)",
+                            "the worker records time, log and exit code itself: make it just  "
+                            'cd "$(dirname "$0")" || exit 1; exec ./AllrunSimple',
+                        )
+                    )
         order = {"error": 0, "warn": 1, "info": 2}
         return sorted(issues, key=lambda i: order.get(i.level, 3))
 

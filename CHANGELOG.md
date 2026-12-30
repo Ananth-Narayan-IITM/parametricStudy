@@ -17,6 +17,8 @@
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
 * `testCase/openfoam` and `testCase/container` are plain studies again: `run.sh` and the READMEs were removed (the
   options are documented in the main README); `testCase/benchmark` was removed as no longer needed.
+* `-k` refuses a tag script that sources `core/runDetails.sh` (written for the old bash engine; the nodes have no `core/`)
+  and says what to write instead.
 * A permission error on any file names the folder, its owner and mode, the user's ids and the fix.
 * Notes can cite tags and cases: `@tag1`, `@tag1/c3`, `@tag1/c1..c10`. The cited cases are pinned to their parameter
   values when the note is saved; the PDF prints the names the cases have after a renumbering (`was c1..c10`) or says

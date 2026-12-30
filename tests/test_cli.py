@@ -367,3 +367,15 @@ def test_a_required_constant_is_added_to_every_case_and_every_sets_row(tmp_path)
     )
     out = cli(bad, "-k")
     assert out.returncode != 0 and "requiredParameters Pr" in out.stdout + out.stderr
+
+
+def test_check_refuses_an_allrun_written_for_the_old_bash_engine(tmp_path):
+    from conftest import make_suite
+    from helpers import cli
+
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    (root / "tags" / "a" / "Allrun").write_text(
+        '#!/bin/bash\nsource "$SCRIPT_DIR/../core/runDetails.sh"\nrun_detailed_case\n'
+    )
+    r = cli(root, "-k")
+    assert r.returncode != 0 and "old bash engine" in r.stdout + r.stderr, r.stdout + r.stderr
