@@ -322,6 +322,18 @@ def test_check_wants_temp_inside_source_and_a_valid_mode(run, tmp_path, monkeypa
     )
     rc, out = run(root, "-k")
     assert rc == 1 and "must be inside containerSource" in out
+    home = tmp_path / "home"
+    (home / "src").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    root3 = make_suite(
+        tmp_path / "homeform",
+        tags=("a",),
+        nodes="n1 local 0 2 $HOME/src/.work\n",
+        distributed=True,
+        extra_main=f"workerRuntime container;\ncontainerImage x:1;\ncontainerSource {home}/src;\n",
+    )
+    rc, out = run(root3, "-k")
+    assert "must be inside containerSource" not in out, "$HOME/... in tempRoot lies inside containerSource"
     root2 = e.study("modes", allmake="sometimes")
     rc, out = run(root2, "-k")
     assert rc == 1 and "containerAllmake 'sometimes'" in out
