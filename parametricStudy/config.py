@@ -149,6 +149,7 @@ class TagSpec:
     chain: bool = (
         False  # continueFromPrevious for this tag: its cases run one after the other, each from the last
     )
+    fan: bool = False  # continueFromPrevious first: the first case is the parent, all others start from it in parallel
 
     @property
     def study_dir(self) -> Path:
@@ -346,7 +347,20 @@ class Settings:
     @property
     def continue_from_previous(self) -> bool:
         """@brief Chain cases serially, each starting from the previous result."""
-        return foamdict.as_bool(self.e.get("continueFromPrevious"), False)
+        return chain_mode(self.e.get("continueFromPrevious")) != ""
+
+
+def chain_mode(value: Any) -> str:
+    """@brief The ``continueFromPrevious`` entry as a mode.
+
+    @param value The entry (``true``/``chain``: one case after the other, each from the previous result;
+        ``first``: the first case is the parent, every other case starts from it and they run in parallel).
+    @return ``"chain"``, ``"first"`` or ``""`` (off).
+    """
+    word = str(value).strip().lower() if value is not None else ""
+    if word in ("first", "fan", "parent"):
+        return "first"
+    return "chain" if foamdict.as_bool(value, False) or word == "chain" else ""
 
 
 def physical_cores_local() -> int:
@@ -586,9 +600,8 @@ class Study:
             for r in foamdict.as_list(e.get("requiredParameters"))
             if r not in names and len(foamdict.as_list(e.get(r))) == 1
         }
-        chain = foamdict.as_bool(
-            e.get("continueFromPrevious"), False
-        )  # in the tag's paramDict, or the main one for all
+        mode = chain_mode(e.get("continueFromPrevious"))  # in the tag's paramDict, or the main one for all
+        chain = mode != ""
         combos, dups = self._combos(name, e, names, keep_duplicates=chain, fixed=list(fixed.values()))
         names = [*names, *fixed]
         return TagSpec(
@@ -609,6 +622,7 @@ class Study:
             note=str(e.get("authorNote", "")),
             duplicates=dups,
             chain=chain,
+            fan=mode == "first",
         )
 
     @staticmethod
@@ -737,6 +751,28 @@ class Study:
                         "use one of them",
                     )
                 )
+        word = str(self.main.get("continueFromPrevious", "")).strip().lower()
+        if word and word not in (
+            "true",
+            "false",
+            "yes",
+            "no",
+            "on",
+            "off",
+            "chain",
+            "first",
+            "fan",
+            "parent",
+            "0",
+            "1",
+        ):
+            issues.append(
+                Issue(
+                    "error",
+                    f"continueFromPrevious {word}: unknown value",
+                    "use  true  (one case after the other),  first  (all cases start from the first) or  false",
+                )
+            )
         for t in self.tags:
             if not t.chain:
                 continue

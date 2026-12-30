@@ -637,18 +637,22 @@ class Engine:
 
         @param tag The tag.
         @param case The case about to start.
-        @return The folder, or ``None`` for the first case of the chain (it starts from the base case).
+        @return The folder (the previous case; with ``continueFromPrevious first`` always the first case), or ``None``
+            for the first case (it starts from the base case).
         @throws EngineError when the previous case is not DONE (the chain cannot go on).
         """
         names = sorted((c for c, _ in self.stores[tag.name].matrix()), key=natural_key)
         i = names.index(case) if case in names else 0
         if i == 0:
             return None
-        prev = names[i - 1]
+        prev = (
+            names[0] if tag.fan else names[i - 1]
+        )  # fan-out: every case starts from the parent (the first case)
         state = self.stores[tag.name].status(prev)["state"]
         if state != "DONE":
             raise EngineError(
-                f"{case}: the previous case {prev} is {state}, not DONE: the chain cannot go on"
+                f"{case}: the {'parent' if tag.fan else 'previous'} case {prev} is {state}, not DONE: "
+                f"{'the cases cannot start' if tag.fan else 'the chain cannot go on'}"
             )
         return tag.study_dir / prev
 
@@ -1118,17 +1122,25 @@ class Engine:
     def _loop(self, pending: list[Job], policy: str, t0: float) -> None:
         """@brief Main loop: poll, collect, launch."""
         chain_tags = {t.name for t in self.study.tags if t.chain and any(j.tag == t.name for j in pending)}
+        serial = {t for t in chain_tags if not self.study.tag(t).fan}
+        fans = chain_tags - serial
+        if serial and serial == {j.tag for j in pending}:
+            policy = "fifo"  # only serial chains: each has one order
         if chain_tags:
-            if chain_tags == {j.tag for j in pending}:
-                policy = "fifo"  # only chains: each has one order
             where = (
                 ""
                 if not self.study.tagged
                 else f" (tag {', '.join(sorted(chain_tags))}; the other tags run as usual)"
             )
-            self.ui.info(
-                f"continueFromPrevious: one case at a time, each starts from the previous result{where}"
-            )
+            if fans:
+                self.ui.info(
+                    "continueFromPrevious first: the first case runs alone, then all others start from its "
+                    f"result in parallel{where}"
+                )
+            if serial:
+                self.ui.info(
+                    f"continueFromPrevious: one case at a time, each starts from the previous result{where}"
+                )
         resolved, spans, why = self._resolve_policy(pending, policy)
         self._plan_sig = self._signature()
         self.summary.policy = resolved
@@ -1166,7 +1178,8 @@ class Engine:
                     for j in mine:
                         pending.remove(j)
                     self.ui.error(
-                        f"the chain{f' of {tg}' if self.study.tagged else ''} stops here: the rest of its cases are SKIPPED "
+                        f"the {'fan-out' if self.study.tag(tg).fan else 'chain'}{f' of {tg}' if self.study.tagged else ''} "
+                        f"stops here: the rest of its cases are SKIPPED "
                         f"({broken})",
                         "fix the cause, then allParametric -r continues from the first case that is not DONE",
                     )
@@ -1317,26 +1330,43 @@ class Engine:
     def _chain_ready(self, j: Job, pending: list[Job]) -> bool:
         """@brief May this job start with respect to its chain? (``True`` for a tag that is not a chain.)
 
-        A chain tag starts its first waiting case only, and only while no case of that tag runs.
+        A chain tag starts its first waiting case only, and only while no case of that tag runs.  With
+        ``continueFromPrevious first`` the first case (the parent) starts alone, the others wait until it is DONE
+        and then start together.
         """
-        if not self.study.tag(j.tag).chain:
+        tag = self.study.tag(j.tag)
+        if not tag.chain:
             return True
+        if tag.fan:
+            names = sorted((c for c, _ in self.stores[j.tag].matrix()), key=natural_key)
+            if not names or j.case == names[0]:
+                return True
+            return self.stores[j.tag].status(names[0])["state"] == "DONE"
         if any(k.startswith(f"{j.tag}/") for n in self.rt.values() for k in n.active):
             return False
         first = min((p for p in pending if p.tag == j.tag), key=lambda p: natural_key(p.case))
         return j is first
 
     def _chain_broken(self, tag: str, mine: list[Job]) -> str:
-        """@brief Why the chain of ``tag`` cannot go on (``""`` when it can): the case before the next one did not end DONE."""
+        """@brief Why the chain of ``tag`` cannot go on (``""`` when it can).
+
+        Serial chain: the case before the next one did not end DONE.  Fan-out: the parent (first case) did not.
+        """
         if not mine:
             return ""
-        first = min(mine, key=lambda p: natural_key(p.case))
         names = sorted((c for c, _ in self.stores[tag].matrix()), key=natural_key)
+        bad = ("FAILED", "TERMINATED", "SKIPPED")
+        if self.study.tag(tag).fan:
+            state = self.stores[tag].status(names[0])["state"]
+            if state in bad and any(j.case != names[0] for j in mine):
+                return f"the parent {names[0]} is {state}"
+            return ""
+        first = min(mine, key=lambda p: natural_key(p.case))
         i = names.index(first.case) if first.case in names else 0
         if i == 0:
             return ""
         state = self.stores[tag].status(names[i - 1])["state"]
-        return f"{names[i - 1]} is {state}" if state in ("FAILED", "TERMINATED", "SKIPPED") else ""
+        return f"{names[i - 1]} is {state}" if state in bad else ""
 
     def _launch_ready(self, pending: list[Job], policy: str, now: float) -> None:
         """@brief Start as many jobs as the scheduler allows."""

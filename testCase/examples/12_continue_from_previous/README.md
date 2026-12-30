@@ -15,3 +15,8 @@ What it runs:
 - run: five cases in order; `10/step` of the last one is 5
 - the second run makes case 3 fail: the chain stops, c4 and c5 are SKIPPED
 - repair, `-r` finishes the chain
+
+## Fan-out
+
+`continueFromPrevious first;` instead of `true;` makes the first case the parent: it runs alone, then all the other cases
+start from its result (with the boundary conditions of their own parameters) and run in parallel.

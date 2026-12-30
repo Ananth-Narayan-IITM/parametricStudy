@@ -642,3 +642,72 @@ def test_a_failed_step_skips_only_the_rest_of_its_own_chain(run, tmp_path):
     assert st["c1"] == "DONE" and st["c2"] == "FAILED" and st["c3"] == "SKIPPED", st
     assert {st["c4"], st["c5"], st["c6"]} == {"DONE"}, "tag b is not a chain and ran on"
     assert "the chain of a stops here" in out
+
+
+# ------------------------------------------------ continueFromPrevious first: one parent, the others in parallel
+FAN = "continueFromPrevious first;"
+FAN_SOLVER = (
+    CHAIN_SOLVER
+    + (
+        'echo "from=${PS_CHAIN_FROM:-none}" > 10/from\nif [ -n "${PS_CHAIN:-}" ]; then sleep 2; fi\n'  # children overlap in time
+    )
+)
+
+
+def line_no(out: str, start: str) -> int:
+    return next(i for i, ln in enumerate(out.splitlines()) if ln.strip().startswith(start))
+
+
+def test_fan_out_every_case_starts_from_the_first_and_they_run_in_parallel(run, tmp_path):
+    root = make_plain(tmp_path, [1, 2, 3, 4], extra_main=FAN)
+    write_allrun(root, FAN_SOLVER)
+    rc, out = run(root, "-y")
+    assert rc == 0, out
+    assert states(root) == {f"c{i}": "DONE" for i in range(1, 5)}
+    arch = root / "parametricStudy"
+    assert [(arch / f"c{i}/10/from").read_text().strip() for i in (1, 2, 3, 4)] == ["from=none"] + [
+        "from=c1"
+    ] * 3
+    # a chain would give 1, 2, 3, 4: here every child continues the parent (count 1), so 2
+    assert [(arch / f"c{i}/10/count").read_text().strip() for i in (1, 2, 3, 4)] == ["1", "2", "2", "2"]
+    assert line_no(out, "DONE   main/c1") < min(line_no(out, f"START  main/c{i}") for i in (2, 3, 4)), (
+        "the parent goes first"
+    )
+    assert max(line_no(out, f"START  main/c{i}") for i in (2, 3, 4)) < min(
+        line_no(out, f"DONE   main/c{i}") for i in (2, 3, 4)
+    ), "the children run at the same time"
+    assert "continueFromPrevious first" in out
+    for i in (2, 3, 4):
+        assert (arch / f"c{i}/mesh.log").read_text().strip() == "mesh-kept", "the mesh of the parent is used"
+
+
+def test_fan_out_a_failed_parent_skips_all_the_children(run, tmp_path):
+    root = make_plain(tmp_path, [99, 2, 3], extra_main=FAN)
+    write_allrun(root, FAN_SOLVER)
+    rc, out = run(root, "-y")
+    assert states(root) == {"c1": "FAILED", "c2": "SKIPPED", "c3": "SKIPPED"}, out
+    assert "fan-out" in out and "the parent c1 is FAILED" in out
+
+
+def test_fan_out_a_failed_child_does_not_stop_the_others(run, tmp_path):
+    root = make_plain(tmp_path, [1, 99, 3], extra_main=FAN)
+    write_allrun(root, FAN_SOLVER)
+    run(root, "-y")
+    assert states(root) == {"c1": "DONE", "c2": "FAILED", "c3": "DONE"}
+
+
+def test_fan_out_rerun_of_a_child_follows_the_parent_and_rerun_of_the_parent_warns(run, tmp_path):
+    root = make_plain(tmp_path, [1, 2, 3], extra_main=FAN)
+    write_allrun(root, FAN_SOLVER)
+    assert run(root, "-y")[0] == 0
+    rc, out = run(root, "-R", "c2", "-y")
+    assert rc == 0 and "started from the old result" not in out, out
+    assert (root / "parametricStudy/c2/10/from").read_text().strip() == "from=c1"
+    rc, out = run(root, "-R", "c1", "-y")
+    assert "c2, c3 started from the old result of c1" in out, out
+
+
+def test_continue_from_previous_rejects_an_unknown_word(run, tmp_path):
+    root = make_plain(tmp_path, [1, 2], extra_main="continueFromPrevious sideways;")
+    rc, out = run(root, "-k")
+    assert rc == 1 and "unknown value" in out, out

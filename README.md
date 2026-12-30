@@ -96,6 +96,16 @@ numbers; values may repeat.  Put it in the paramDict of one tag to make only tha
 parallel as usual), or in the main paramDict for all.  A `geoParameter` may be in a chain only with one value (the mesh
 must stay the same); `coreScreening` cannot be combined.  If a step fails, the rest of **that** chain is `SKIPPED`.
 
+**Fan-out: `continueFromPrevious first;`.**  When the steps do not have to follow each other (`T` = 0, 100, 200, 300, 400,
+all started from the converged `T` = 0), the first case is the **parent**: it runs alone from the base case.  When it
+is `DONE`, every other case starts from the parent's result, with its own boundary conditions (the same merge as below,
+so `$enableEHD` and `#calc` follow the case's own `T`), and the scheduler runs them **in parallel** like any other
+cases (nodes, cores, policy).  `PS_CHAIN_FROM` is the parent for all of them.  If the parent fails or is terminated, all
+the children are `SKIPPED`; a failed child does not stop the others.  `-R` of a child runs it again from the parent;
+`-R` of the parent warns which children started from its old result.  The values of a fan-out may repeat, the mesh and
+the `geoParameters` rules are those of a chain.  Mind the physics: `T` = 400 started from `T` = 0 is not the run reached
+through 100, 200 and 300 (hysteresis!), and a big jump may converge slowly.  `continueFromPrevious true;` is the serial chain.
+
 **What the next case gets.**  For every field of the base `0.orig`:
 
 * the **internal field** of the last written time of the previous case (the solution continues, `uniform/` and the other
@@ -471,7 +481,7 @@ workbook that is open in a viewer is never half-written.
 ## Differences from the bash engine
 
 Ported: `coreScreening` / `--core-screening` (base case timed with each `coreList` rank count on one node, also in the
-container runtime; `--node N`), `continueFromPrevious` (see *Chains* above: internal fields of the previous result, boundary conditions of the new case) and `storeAllTime`
+container runtime; `--node N`), `continueFromPrevious` (`true` chain or `first` fan-out, see *Chains* above: internal fields of the previous result, boundary conditions of the new case) and `storeAllTime`
 (`reconstructPar -time '0:' -noZero -newTimes` on the node).  Not ported: `containerAllmakeLocal` (ignored).
 
 ## Container runtime (DAFoam)

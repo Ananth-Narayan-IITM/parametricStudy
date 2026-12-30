@@ -584,8 +584,12 @@ def cmd_rerun(ctx: Ctx) -> int:
     for t, cs in sel.items():  # a chain: what follows was computed from the old result
         if ctx.study.tag(t).chain:
             order = Store(ctx.study, ctx.study.tag(t)).matrix_names()
-            first = min((order.index(c) for c in cs if c in order), default=len(order))
-            later = [c for c in order[first + 1 :] if c not in cs]
+            if ctx.study.tag(t).fan:  # only the parent has dependants
+                later = [c for c in order[1:] if c not in cs] if order and order[0] in cs else []
+                first = 0
+            else:
+                first = min((order.index(c) for c in cs if c in order), default=len(order))
+                later = [c for c in order[first + 1 :] if c not in cs]
             if later:
                 ctx.ui.warn(
                     f"continueFromPrevious: {', '.join(later[:6])}{' ...' if len(later) > 6 else ''} started from the "

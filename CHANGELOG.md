@@ -30,6 +30,11 @@
   was read only in the main paramDict and refused with tags (a tag-level entry was silently ignored). A geoParameter
   with one value is allowed in a chain. The fields of a previous result belong to the cell order of its mesh, so the
   continuation keeps its `constant/polyMesh`; `-k` warns when a chain script meshes or renumbers without `PS_CHAIN`.
+* `continueFromPrevious first;` (fan-out): the first case is the parent and runs alone; the others then start from ITS
+  result (internal fields of the parent, boundary conditions of their own values, mesh of the parent) and run in
+  parallel under the normal scheduler. A failed parent skips all children, a failed child only itself; `-R` of the
+  parent warns about the children. `true` stays the serial chain; an unknown word is an error in `-k`. Tested with real
+  OpenFOAM (cavity, binary) and with the fake solver (parallel start, failures, `-R`).
 * `-c CASE` follows a RUNNING case live (like `tail -f` of its log on the node, ending with the case or Ctrl-C) when one
   case is named and a terminal is attached; `--no-follow` prints the last 20 lines as before.
 * The "exceeded its capacity" warning is printed only for a node where our cases are running, and only when the other

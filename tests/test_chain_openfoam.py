@@ -156,3 +156,26 @@ def test_a_step_that_cannot_apply_its_boundary_conditions_fails_with_the_reason_
     assert st["cav1"] == "DONE" and st["cav2"] == "FAILED" and st["cav3"] == "SKIPPED", st
     text = r.stdout + r.stderr + "".join(f.read_text(errors="replace") for f in root.rglob("cav2.log"))
     assert "cannot expand the boundary conditions" in text and "boom" in text, text[-1500:]
+
+
+def test_fan_out_children_start_from_the_first_case_with_their_own_boundary_conditions(tmp_path):
+    """Lid speed 1 is the parent; 2, 3 and 4 all start from ITS result (not from each other) and run together."""
+    root = chain_study(tmp_path, "binary", speeds=[1, 2, 3, 4], name="fan")
+    pd = root / "system" / "paramDict"
+    pd.write_text(pd.read_text().replace("continueFromPrevious true;", "continueFromPrevious first;"))
+    r = cli(root, "-y", timeout=600)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-1500:]
+    assert states(root) == {f"cav{i}": "DONE" for i in range(1, 5)}
+    arch = root / "parametricStudy"
+    parent = last_time(arch / "cav1") / "U"
+    n = boundary_offset(parent)
+    for i, speed in ((2, 2), (3, 3), (4, 4)):
+        case = arch / f"cav{i}"
+        start = case / "0" / "U"
+        assert start.read_bytes()[:n] == parent.read_bytes()[:n], f"cav{i}: not the result of the parent"
+        assert lid_value(start) == str(speed), "the boundary condition of this case, not the parent's"
+        assert lid_value(last_time(case) / "U") == str(speed)
+        assert not (case / ".chain").exists()
+    lines = r.stdout.splitlines()
+    pos = lambda s: next(i for i, ln in enumerate(lines) if ln.strip().startswith(s))  # noqa: E731
+    assert pos("DONE   main/cav1") < min(pos(f"START  main/cav{i}") for i in (2, 3, 4))
