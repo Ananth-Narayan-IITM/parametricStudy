@@ -1,3 +1,0 @@
-#!/bin/bash
-# placeholder: -C runs the built-in benchmark (benchmark/bench in the repo), not this script
-exit 0

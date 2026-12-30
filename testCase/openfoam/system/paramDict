@@ -35,7 +35,7 @@ tagCases    (tag1 tag2);        // the tags, in the order they are numbered and 
 tagMerge    false;              // true: copy the finished tags into one parametricStudy/ folder
 
 // ---- where the cases run ---------------------------------------------------
-distributed         false;      // false: this PC only; true: also the ssh nodes of nodes.conf
+distributed         true;      // false: this PC only; true: also the ssh nodes of nodes.conf
 nodesFile           system/nodes.conf;
 tagAffinityFallback true;       // a tag may use other nodes when its own are busy
 

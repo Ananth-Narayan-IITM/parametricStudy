@@ -33,7 +33,7 @@ def copy(tmp_path, local=True):
 
 def test_the_example_is_generic_and_has_no_generated_files():
     files = tracked()
-    assert "run.sh" in files and "README.md" in files and "system/observationTemplate.json" in files
+    assert "system/observationTemplate.json" in files and "run.sh" not in files
     assert not [f for f in files if f.startswith("parametric") or "/log." in f or "polyMesh" in f]
     text = (CASE / "system" / "paramDict").read_text()
     assert "icoFoam" in text and "DAFoam/" not in text.split("containerSource")[0]

@@ -15,6 +15,8 @@
   cards for the notes. Template placeholders: `{study} {tags} {ncases} {done} {nobs} ...` and `{TAGNAME.comment}`,
   `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`, `.done`; `intro` and `tagBlock` are markdown texts.
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
+* `testCase/openfoam` and `testCase/container` are plain studies again: `run.sh` and the READMEs were removed (the
+  options are documented in the main README); `testCase/benchmark` was removed as no longer needed.
 * A node that answers but has too little free disk (`minFreeDiskGB`, default 2) or a temp folder it cannot write is now
   shown as `UNUSABLE` with the reason, no longer as `OFFLINE` (which means: no answer). The stop message when no node
   can take a case says so instead of "no node answers".

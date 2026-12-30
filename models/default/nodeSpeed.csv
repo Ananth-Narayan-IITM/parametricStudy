@@ -1,3 +1,15 @@
 node,speed,host,wall,benchmark,source,updated,samples
-local,0.8310,poisson,5.3,bench/ex1,learned,1797688575,4
-pascal,1.0000,,4.4,bench/ex1,calibrated,1797671959,
+local,0.4332,poisson,96.6,builtin benchmark,learned,1797923574,12
+pascal,0.9763,,11.5,"tag1/step8,tag2/step12,tag2/step9,tag1/step2",calibrated,1798600044,
+karman,0.4534,,24.8,"tag1/step8,tag2/step12,tag2/step9,tag1/step2",calibrated,1798600044,
+marie,0.4373,,25.7,"tag1/step8,tag2/step12,tag2/step9,tag1/step2",calibrated,1798600044,
+node5,0.4156,,27.0,"tag1/step8,tag2/step12,tag2/step9,tag1/step2",calibrated,1798600044,
+bernoulli,0.2633,,158.9,builtin benchmark,calibrated,1797753224,
+stokes,0.4190,,99.8,builtin benchmark,calibrated,1797753224,
+taylor,1.0000,,11.2,"tag1/step8,tag2/step12,tag2/step9,tag1/step2",calibrated,1798600044,
+node1,0.4224,,26.6,"tag1/step8,tag2/step12,tag2/step9,tag1/step2",calibrated,1798600044,
+reynolds,0.4718,,23.8,"tag1/step8,tag2/step12,tag2/step9,tag1/step2",calibrated,1798600044,
+node3,0.3251,,128.7,builtin benchmark,calibrated,1797753224,
+node4,0.2970,,37.8,"tag1/step8,tag2/step12,tag2/step9,tag1/step2",calibrated,1798600044,
+navier,0.3126,,133.8,builtin benchmark,calibrated,1797753224,
+cavitation,0.3711,,30.2,"tag1/step8,tag2/step12,tag2/step9,tag1/step2",calibrated,1798600044,

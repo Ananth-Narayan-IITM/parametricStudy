@@ -60,7 +60,7 @@ def tracked_files() -> list[Path]:
 
 def test_the_study_has_nothing_generated_and_nothing_unwanted():
     names = {p.name for p in CASE.iterdir() if not any(p.match(g) for g in GENERATED)}
-    assert names == {"system", "tags", "run.sh", "README.md"}, names
+    assert names == {"system", "tags"}, names
     files = [str(f) for f in tracked_files()]
     assert not [f for f in files if "/log." in f or "polyMesh/" in f], "no log or mesh is delivered"
     for tag in ("tag1", "tag2"):
@@ -154,13 +154,3 @@ def test_a_case_stopped_by_abort_is_terminated_not_done(tmp_path):
             except (ValueError, OSError):
                 pass
     assert states(root) == {"step1": "TERMINATED"}
-
-
-@needs_foam
-def test_the_run_script_in_quick_mode_finishes(tmp_path):
-    env = {**__import__("os").environ, "WORK": str(tmp_path / "work"), "NO_COLOR": "1"}
-    r = subprocess.run(
-        ["bash", str(CASE / "run.sh"), "quick"], env=env, capture_output=True, text=True, timeout=600
-    )
-    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
-    assert "Quick run finished" in r.stdout and "12" in r.stdout

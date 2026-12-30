@@ -3,7 +3,7 @@
 ```text
 testCase/
 ├── examples/    # self-contained scenarios, no OpenFOAM needed: start here
-├── openfoam/    # the real EHD OpenFOAM case (tags coarse and fine)
+├── openfoam/    # the real OpenFOAM case (backward-facing step: tags tag1 and tag2)
 └── container/   # generic cavity study for the container runtime; also the example of notes and PDF
 ```
 
@@ -16,7 +16,7 @@ a case, calibration).  See [examples/README.md](examples/README.md).  `make exam
 
 ## openfoam/
 
-The original EHD case with the tags `coarse` (4 ranks) and `fine` (8 ranks).  `Allrun` just calls
+The backward-facing step with the tags `tag1` (gmsh) and `tag2` (blockMesh).  `Allrun` just calls
 `AllrunSimple`; the worker records time, exit code, memory and the log.
 
 ```bash
@@ -25,13 +25,12 @@ bin/allParametric testCase/openfoam -P -d    # plan
 bin/allParametric testCase/openfoam -d -y    # run
 ```
 
-`system/nodes.conf` lists `local` and the ssh nodes `taylor` and `pascal`; set `distributed false` in
+`system/nodes.conf` lists the nodes; set `distributed false` in
 `system/paramDict` to stay on this PC.  Tested here with `ehdFoam_b2R4` on the local node (two coarse
 cases in about one minute) and with the fake-solver suite on `pascal`.
 
 ## container/
 
 A generic lid-driven cavity (`icoFoam`, blockMesh; tags `coarse` and `fine`, 8 cases) for `workerRuntime container`: one
-container per node, any OpenFOAM image, `tempRoot` inside `containerSource` written with `$HOME`.  `run.sh` (default
-`local`, no docker; `run.sh container` for the real runtime) tries nearly every option, including the notes and the
-PDF.  See [container/README.md](container/README.md).
+container per node, any OpenFOAM image, `tempRoot` inside `containerSource` written with `$HOME`.  Edit `system/nodes.conf` and the `container*` entries of
+`system/paramDict`, then `allParametric -k` and `allParametric`.
