@@ -590,8 +590,36 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         ui.warn("interrupted")
         return 130
+    except PermissionError as exc:
+        ui.error(
+            f"permission denied: {exc.filename or exc}",
+            "the user running allParametric cannot write there (see -h)",
+        )
+        return 2
     except BrokenPipeError:
         return 0
+
+
+def check_writable(root: Path) -> None:
+    """@brief Stop with an explanation when this user cannot write in the study folder (typical in a container mount).
+
+    @param root Study folder.
+    @throws UserError naming the owner, the mode and what to do.
+    """
+    suite = root / "parametricSuite"
+    for d in (root, suite) if suite.exists() else (root,):
+        if os.access(d, os.W_OK | os.X_OK):
+            continue
+        try:
+            st = d.stat()
+            who = f"owner uid {st.st_uid}, group gid {st.st_gid}, mode {st.st_mode & 0o7777:o}"
+        except OSError:
+            who = "unknown owner"
+        raise UserError(
+            f"no write permission in {d} ({who}); this user is uid {os.getuid()}, groups {sorted(os.getgroups())}",
+            "give this user (or a group it belongs to) write access, e.g. on the host:  chgrp -R <group> <study> && "
+            "chmod -R g+rwX <study> && chmod g+s <study>;  or work in a copy of the study that this user owns",
+        )
 
 
 def dispatch(ctx: Ctx) -> int:
@@ -603,6 +631,7 @@ def dispatch(ctx: Ctx) -> int:
     fn, mutating = select_command(ctx)
     if not mutating or ctx.dry:
         return fn(ctx)
+    check_writable(ctx.root)
     with ctx.exclusive():
         return fn(ctx)
 

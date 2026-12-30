@@ -77,4 +77,5 @@ def test_a_coarse_case_really_runs(tmp_path):
     root = copy(tmp_path)
     r = cli(root, "-T", "coarse", "-y", timeout=300)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert set(states(root).values()) == {"DONE"} and len(states(root)) == 4
+    done = [c for c, v in states(root).items() if v == "DONE"]
+    assert len(done) == 4, states(root)  # the four coarse cases; the fine tag was not asked for

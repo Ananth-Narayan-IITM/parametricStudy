@@ -15,6 +15,8 @@
   cards for the notes. Template placeholders: `{study} {tags} {ncases} {done} {nobs} ...` and `{TAGNAME.comment}`,
   `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`, `.done`; `intro` and `tagBlock` are markdown texts.
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
+* A study folder this user cannot write to (typical: a host folder mounted into a container, owned by another uid) is
+  reported at once with owner, mode, the user's uid/groups and what to do, instead of a traceback.
 * `testCase/container` is now a generic container example (lid-driven cavity, `icoFoam`, 2 tags, 8 cases, runs in any
   OpenFOAM image) with `run.sh` (local without docker, or container) that tries nearly every option incl. notes and PDF;
   the DAFoam/EHD files were removed. Fixed: LaTeX braces such as `\mathrm{m}` in template texts were taken as placeholders.

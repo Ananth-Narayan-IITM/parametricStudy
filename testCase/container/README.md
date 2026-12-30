@@ -45,6 +45,14 @@ append with repeated values (`-a`), notes (`-o`) with markdown and LaTeX, the PD
    (reads `NP`), `calculationScript` holds the parameters, `system/paramDict` of the tag lists `parameters`, values,
    `runComment`/`runTag`/`authorNote`.  The controlDict needs the `abort` function object for `-X`.
 
+## Running inside a container (permissions)
+
+If you start `allParametric` inside a container with the study mounted from the host, the container user (for example
+`dafoamuser`) must be able to **write** in the study folder (it creates `parametricSuite/`, the history, the results).
+`-k` only reads, so it passes even then; a run stops with "no write permission ... (owner uid, mode)".  On the host:
+`chgrp -R daFoamReadWrite <study> && chmod -R g+rwX <study> && chmod g+s <study>` (use the group the container user is in),
+or work in a copy of the study that the container user owns.
+
 ## Notes and the PDF
 
 ```

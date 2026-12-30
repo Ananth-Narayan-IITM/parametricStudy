@@ -5,7 +5,7 @@ import json
 
 import pytest
 from conftest import make_suite
-from helpers import matrix_names, states
+from helpers import cli, matrix_names, states
 
 from parametricStudy import __version__
 from parametricStudy.cli import build_parser, completion_script
@@ -239,3 +239,22 @@ def test_export_setup_is_idempotent(run, tmp_path):
     rc, out = run(tmp_path, "-e", "-y")
     assert "already set up" in out
     assert "# allParametric" in (tmp_path / "home" / ".bashrc").read_text()
+
+
+def test_a_study_folder_without_write_permission_is_explained_not_a_traceback(tmp_path):
+    import os
+    import stat
+
+    from conftest import make_suite
+
+    root = make_suite(tmp_path / "s", tags=("a",), m="1", t="1")
+    root.chmod(root.stat().st_mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+    try:
+        if os.access(root, os.W_OK):
+            return  # running as root: permissions do not apply
+        r = cli(root, "-y")
+        assert r.returncode == 2 and "no write permission" in r.stdout + r.stderr, r.stdout + r.stderr
+        assert "Traceback" not in r.stdout + r.stderr
+        assert cli(root, "-m").returncode == 0, "read-only commands still work"
+    finally:
+        root.chmod(0o755)
