@@ -28,17 +28,18 @@ import socket
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from . import __version__, latex
+from . import __version__, latex, noterefs
 from .util import atomic_write, fmt_time, now_epoch
 
 FILE = "parametricObservations.md"
 _HEAD = re.compile(r"^## Observation (\d+) · (.+?) · (.+?) · (.*)$")
 HELP_TEXT = (
     "<!-- Markdown and LaTeX ($x^2$, $$...$$, align, tabular) are allowed.\n"
+    "     Cite tags and cases with @tag1, @tag1/c3, @tag1/c1..c10: they follow a renumbering.\n"
     "     Lines inside this comment are dropped.  An empty text is not saved. -->\n"
 )
 
@@ -122,7 +123,7 @@ def append(root: Path, tz: str, text: str, scope: str) -> Entry:
 
 
 VIM = "vim"  # the editor of the observations is always vim (tests replace it by a script)
-MARKER = "<!-- allParametric: new observation below this line: markdown and LaTeX ($x^2$, $$...$$, align, tabular); earlier notes can be edited too. -->"
+MARKER = "<!-- allParametric: new observation below this line: markdown and LaTeX ($x^2$, $$...$$, align, tabular); cite tags and cases as @tag1, @tag1/c3, @tag1/c1..c10 (they follow a renumbering); earlier notes can be edited too. -->"
 
 
 def interactive() -> bool:
@@ -278,6 +279,8 @@ def matches(e: Entry, about: list[str]) -> bool:
     if not about:
         return True
     words = set(re.split(r"[\s,]+", e.scope))
+    words |= {w.rstrip(".,;:") for w in re.findall(r"@([\w.\-]+)", e.body)}  # tags cited with @tag...
+    words |= {m.group(1) for m in re.finditer(r"@@ (\S+)", e.body)}  # pinned case names
     return any(a in words or a.split("/")[-1] in words or a.split("/")[0] in words for a in about)
 
 
@@ -809,6 +812,9 @@ def build_pdf(
     story: list = []
     # LaTeX: every formula of every text is compiled in one pdflatex run before the flowables are made
     tex = latex.Cache(str(tpl.get("latexPreamble", "")))
+    entries = [
+        replace(e, body=noterefs.render(e.body, study)) for e in entries
+    ]  # @tag/c1..c10 as the cases are named now
     texts = [e.body for e in entries]
     texts += [f(tpl["intro"])] if tpl["intro"] else []
     texts += [f(tpl["tagBlock"], n).strip() for n in infos] if tpl["tagBlock"] else []

@@ -17,6 +17,10 @@
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
 * `testCase/openfoam` and `testCase/container` are plain studies again: `run.sh` and the READMEs were removed (the
   options are documented in the main README); `testCase/benchmark` was removed as no longer needed.
+* Notes can cite tags and cases: `@tag1`, `@tag1/c3`, `@tag1/c1..c10`. The cited cases are pinned to their parameter
+  values when the note is saved; the PDF prints the names the cases have after a renumbering (`was c1..c10`) or says
+  they are gone. `--about tag1` finds notes that cite `@tag1`. New module `noterefs.py`.
+* README brought up to date (parameters section, node states, colours, container image values, master inside a container).
 * Constants: a name in `requiredParameters` that is not in `parameters` but has one value in paramDict (`Pr 1e4;`) is
   added to every case and to every row of `sets`, so `sets` only lists what varies and the check is satisfied.
 * A node that answers but has too little free disk (`minFreeDiskGB`, default 2) or a temp folder it cannot write is now

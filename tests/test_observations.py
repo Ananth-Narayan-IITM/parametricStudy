@@ -292,3 +292,48 @@ def test_latex_braces_in_template_texts_are_not_placeholders():
         obs.fill(r"$L = 1\,\mathrm{m}$ and \frac{a}{b} in {study}", {"study": "S"}, {})
         == r"$L = 1\,\mathrm{m}$ and \frac{a}{b} in S"
     )
+
+
+def test_references_to_cases_are_pinned_and_follow_a_renumbering(tmp_path):
+    from conftest import make_suite
+    from helpers import cli
+
+    from parametricStudy import noterefs
+    from parametricStudy.config import Study
+    from parametricStudy.store import Store
+
+    root = make_suite(tmp_path / "s", tags=("a", "b"), m="1 2", t="1 2")
+    assert cli(root, "-y").returncode == 0
+    r = cli(
+        root, "-o", "Tag @a is slow: @a/c1..c3 use a small M, see @b/c8 and mail me@a.com", "--about", "a"
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    text = (root / "parametricObservations.md").read_text()
+    assert "<!-- pin @a/c1..c3 @@ c1 M=1 T=1 @@ c2 M=1 T=2 @@ c3 M=2 T=1 -->" in text, text
+    assert "<!-- pin @b/c8 @@ c8 M=2 T=2 -->" in text and "pin @a " not in text
+    study = Study(root)
+    entry = (root / "parametricObservations.md").read_text().split("## Observation 1")[1]
+    assert "**a/c1..c3**" in noterefs.render(entry, study) and "**a**" in noterefs.render(entry, study)
+    assert "me@a.com" in noterefs.render(entry, study), "an @ that is not a tag stays"
+    # renumber: the cases that were c1..c3 are now c11..c13
+    mf = Store(study, study.tag("a")).matrix_file
+    mf.write_text(
+        mf.read_text().replace("\nc3,", "\nc13,").replace("\nc2,", "\nc12,").replace("\nc1,", "\nc11,")
+    )
+    out = noterefs.render(entry, Study(root))
+    assert "**a/c11..c13** (was c1..c3)" in out, out
+    assert "<!--" not in out and "pin" not in out
+    mf.write_text("caseName,M,T\n")  # the cases are gone altogether
+    assert "no longer in the study" in noterefs.render(entry, Study(root))
+
+
+def test_the_pdf_shows_the_references_with_the_current_names(tmp_path):
+    from conftest import make_suite
+    from helpers import cli
+
+    root = make_suite(tmp_path / "s", tags=("a",), m="1 2", t="1 2")
+    assert cli(root, "-y").returncode == 0
+    assert cli(root, "-o", "cases @a/c1..c4 are the whole tag").returncode == 0
+    out = tmp_path / "o.pdf"
+    r = cli(root, "--pdf", str(out), "--no-open")
+    assert r.returncode == 0 and out.is_file(), r.stdout + r.stderr

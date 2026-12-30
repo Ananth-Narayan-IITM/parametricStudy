@@ -6,6 +6,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from . import noterefs
 from . import observations as obs
 from .commands_run import case_names_planned
 from .context import Ctx, UserError
@@ -25,6 +26,17 @@ def _scope(ctx: Ctx) -> str:
         if w not in known and w.split("/")[-1] not in known:
             ctx.ui.warn(f"'{w}' is neither a tag nor a case (now or planned); written as typed")
     return " ".join(words)
+
+
+def _pin(ctx: Ctx) -> None:
+    """@brief Pin the tag and case references of the notes (see :mod:`noterefs`); say what could not be pinned."""
+    n, problems = noterefs.pin_file(ctx.root, ctx.study)
+    for p in problems:
+        ctx.ui.warn(p)
+    if n:
+        ctx.ui.info(
+            f"{n} note(s): references to cases pinned to their parameter values (they follow a renumbering)"
+        )
 
 
 def cmd_observe(ctx: Ctx) -> int:
@@ -48,6 +60,7 @@ def cmd_observe(ctx: Ctx) -> int:
         except RuntimeError as exc:
             raise UserError(str(exc)) from exc
         if added or changed:
+            _pin(ctx)
             ctx.log_history([f"observations: {added} added, {changed} changed ({scope or 'study'})"])
             ui.ok(f"{status}; {added} added, {changed} changed  (--pdf renders them as a PDF)")
         else:
@@ -62,6 +75,7 @@ def cmd_observe(ctx: Ctx) -> int:
         ui.info(f"would append to {obs.file_of(ctx.root).name}: {text.splitlines()[0][:70]}")
         return 0
     e = obs.append(ctx.root, ctx.study.settings.tz, text, scope)
+    _pin(ctx)
     ctx.log_history([f"observation {e.number} added ({e.scope})"])
     ui.ok(f"observation {e.number} appended to {obs.file_of(ctx.root).name}  (--pdf renders them as a PDF)")
     return 0

@@ -27,7 +27,7 @@ bin/allParametric -h  # or:  make check   (lint + tests + docs)
 bin/allParametric -e  # optional: PATH and tab completion (cached in ~/.cache/allParametric.completion: a new shell costs ~3 ms)
 ```
 
-Requirements: Python >= 3.10, `ssh` and `rsync` on the master (without rsync, e.g. in a container, `tar` over ssh is used); `bash`, `rsync` on a node (no Python).
+Requirements: Python >= 3.10, `ssh` and `rsync` on the master (without rsync, e.g. in a container, `tar` over ssh is used); `bash` and `tar` or `rsync` on a node (no Python).  Notes and the PDF need `vim`, `pdflatex` and `pdftocairo` (texlive, poppler-utils) for LaTeX.
 `requirements.txt` and `pyproject.toml` list the Python packages.
 
 ## Quick start
@@ -53,7 +53,7 @@ better name exists the old one stays as an alias.
 |---|---|
 | Run modes | `-b --backup` (default), `-d --delete`, `-a --append`, `-T --tag T...` |
 | Run control | `-r --resume`, `-R --rerun C...`, `-X --terminate C...`, `-W --reason`, `-n --dry-run`, `-y --yes` |
-| Observations | `-o [TEXT]` add a note (`--about X...`, `--from-file F`), `--pdf [FILE]` (renders markdown and LaTeX), `--pdf-template F`, `--pdf-template-init` |
+| Observations | `-o [TEXT]` add a note (`--about X...`, `--from-file F`; cite `@tag1/c1..c10`, they follow renumbering), `--pdf [FILE]` (renders markdown and LaTeX), `--pdf-template F`, `--pdf-template-init` |
 | Inspect | `-l --status` (`-v`), `-m --metadata` (every tag folder of `tags/`, listed in tagCases or not, with comments, all cases and the gap check), `-c --case`, `-H --history [N]` (the last N blocks of `parametricHistory.txt`), `-k --check`, `-P --plan`, `--excel [FILE]` |
 | Tags and numbers | `-t --delete-tags` (`--unlist`, `--purge`), `-D --delete-cases`, `--renumber-tags T...` (`-S N`), **`--close-gaps`**, `-M --merge-tags`, `--append-from DIR` (`--on-duplicate`, `--prefer-model`) |
 | Nodes | `--stop-node N...` (`--kill-running`), `--start-node N...`, `--clean-nodes`, `--clean-containers` |
@@ -63,6 +63,30 @@ better name exists the old one stays as an alias.
 
 `allParametric -h` prints everything with examples.  Senseless combinations are refused with a reason
 (`-x -m`, `-d -a`, `-S` without a numbering command ...).  A typo in a tag or case name suggests the right one.
+
+## Parameters: lists, sets, constants, and the guard against a forgotten one
+
+A tag names its varied parameters in its `paramDict` (or the main one): `parameters (Ra Nx L);` with a value list for each
+(`Ra (2000 2100);` ... all combinations), or explicit rows in `sets` (then `sets` rules and the lists are not used).
+`geoParameters (Nx L);` are the ones that change the mesh file.  A parameter that is **not** named is silently taken from
+the template `calculationScript` or the mesh file, which is how an important one is forgotten.  Two entries prevent that:
+
+* `requiredParameters (Ra Nx L Pr M);` - the check (`-k`, and so every run) fails, and no case starts, when a tag does not
+  have each of these.  Without the entry nothing is monitored.  It may be in the main `paramDict` or in one tag's.
+* **Constants.**  A required name that does not vary needs no place in every row of `sets`: give it one value and leave it
+  out of `parameters`:
+
+  ```
+  requiredParameters (Ra Nx L Pr M);
+  Pr 1e4;
+  M  10;
+  parameters (Ra Nx L);
+  sets ( (2000 115 2) (2100 115 2) (2200 115 2) );
+  ```
+
+  `Pr` and `M` are added to every case (also to every row of `sets`), written into the case's `calculationScript` like any
+  parameter, and shown in the tables, the history and the notes after the varied ones.  A required name with two or more
+  values that is not in `parameters` is an error (put it in `parameters`, or give it one value).
 
 ## Scheduling
 
@@ -102,13 +126,7 @@ includes the estimate that was made for each case), `model.csv`, `nodeSpeed.csv`
 **default model of this PC** in `models/default/` (stored in the repo, see its README) is changed by `-C --default`,
 or by every finished run if you set `updateDefaultModel true;` (default: false).
 
-To never forget a parameter (its value would silently come from `calculationScript` or the mesh file), list the
-important ones in paramDict: `requiredParameters (U nu);`. The check fails and no case starts when a tag does not
-name them in `parameters`. Without the entry nothing is monitored.
-
-A required name that does **not** vary is a constant: give it one value and leave it out of `parameters` and `sets`
-(`requiredParameters (Ra Pr M);  Pr 1e4;  M 10;`).  It is added to every case, also to every row of `sets`, written
-into the case like any parameter and shown in the tables, history and notes (after the varied ones).  `--show-timings` shows ranking, case costs, error of the predictions and the
+`--show-timings` shows ranking, case costs, error of the predictions and the
 estimates of the waiting cases; `-C` measures node speed and the slowdown under load (see below).
 
 ## When somebody else uses your node
@@ -163,6 +181,14 @@ allParametric --pdf --about tag1                           # only the notes abou
   Code (`` `...` `` and fences) and prices such as `$5 and $6` are left alone.  A formula with a LaTeX error is printed as
   source in red with the first error, the others are rendered; the PDF's identification table says how many.  Own macros
   and packages: template key `latexPreamble` (for example `"\\newcommand{\\Re}{\\mathrm{Re}}"`).
+* **Cite tags and cases so the note stays true after a renumbering**: write `@tag1` (the tag), `@tag1/c3` (a case) or
+  `@tag1/c1..c10` (the cases from `c1` to `c10` in the order of the tag) in the text, for example
+  `@tag1/c1..c10 use Pr=1e4 because the flow was laminar there`.  When the note is saved the cited cases are **pinned**:
+  their parameter values go into an invisible `<!-- pin ... -->` line at the end of that note.  The PDF looks the cases up
+  again *by those values* and prints the names they have today, e.g. `tag1/c11..c20 (was c1..c10)` after `--close-gaps` or
+  `--renumber-tags`, or says that the cases are no longer in the study.  Only names of existing tags are references (an
+  e-mail address or a formula is left alone); a case that does not exist when the note is saved is kept as typed and
+  reported.  `--about tag1` also finds the notes that cite `@tag1`.  Do not delete the pin comments.
 * The PDF uses the colours of the allParametric theme (`--theme`).
 * Template: `allParametric --pdf-template-init` writes `system/observationTemplate.json`: `title`, `subtitle`, `header`,
   `footer`, `logo`, `page` (A4/A3/LETTER), `orientation`, `font`, `fontSize`, `margin_mm`, `author`, `colors` (override
@@ -298,7 +324,8 @@ scheduler obeys it.  The state is in the node table of every run and of `-k`, an
 | `UNKNOWN` | no valid load reading yet | no |
 | `STOPPED` | taken away with `--stop-node` | no |
 | `BLOCKED` | a failure that will not go away (container build ...) | no |
-| `OFFLINE` | no answer, disk full, temp folder not writable | no |
+| `OFFLINE` | no answer from the node | no |
+| `UNUSABLE` | the node answers but has less free disk than `minFreeDiskGB` (default 2) in its temp folder, or cannot write there; the reason is in the problem column | no |
 
 Rules that make it robust:
 
@@ -376,9 +403,13 @@ Backups (`[backupN]`, the default when starting a run) are not deleted and need 
 ## Colours
 
 Colours come from a JSON profile mapping roles to `rich` styles (`ok warn error title header key value dim pending running
-done failed terminated node tag border info`).  Shipped: `themes/default.json`, `light`, `colorblind` (Okabe-Ito),
-`mono`.  Use `--theme NAME|FILE`, the variable `PARAMETRICSTUDY_THEME`, or `~/.config/parametricStudy/theme.json`.  Mistakes
-in a theme name the role.  `NO_COLOR=1` / `--no-color` switch colour off, `FORCE_COLOR=1` forces it into a pipe.
+done failed terminated node tag border info captcha`).  The default (`themes/default.json`) is a complete palette of explicit
+`#rrggbb` colours for a dark terminal, so a terminal profile cannot remap them: a bright green header bar with dark text,
+a white-on-pink captcha, soft green, cyan, amber and red states.  Shipped too: `light`, `colorblind` (Okabe-Ito), `mono`.
+Which one is used: `--theme NAME|FILE`, then the variable `PARAMETRICSTUDY_THEME`, then `~/.config/parametricStudy/theme.json`,
+then `themes/default.json` (edit this file and the change is used at once).  Only the roles you write need to be in a file;
+the others come from the default.  Mistakes in a theme name the role.  `NO_COLOR=1` / `--no-color` switch colour off,
+`FORCE_COLOR=1` forces it into a pipe.  The PDF of the notes uses the same colours.
 
 ## Output
 
@@ -433,10 +464,31 @@ not with tags, `geoParameters` or `coreScreening`; a failure stops the chain, th
   whether the first case will compile.  A failed compile (or timeout, `containerAllmakeTimeout`) blocks only that
   node, the cases go to the others, and the reason is in the log of the failed cases.
 
+* **Image values.**  The defaults are those of the DAFoam image: `containerUser dafoamuser`, `containerMount
+  /home/dafoamuser/mount`, `containerEnvScript /home/dafoamuser/dafoam/loadDAFoam.sh` (sourced before every case);
+  `containerGroup` is the group that may write the shared tree.  Any other OpenFOAM image works with its own values
+  (`testCase/container/system/paramDict` explains both).  `-k` checks that the env script exists in the image: a wrong
+  one would stop every case with "foamDictionary: command not found".  `containerAllmake never` is for a stock image
+  with nothing to compile; `-k` then says that a container is made at the first case and nothing is compiled.
+
 All cases get `OMP_NUM_THREADS=1` (`ompNumThreads`) and **MPI core binding off** (`mpiBinding none`; `keep` leaves
 the MPI default): Open MPI otherwise pins every job to cores 0,1,... so that concurrent cases share the same cores
 (measured on `node1`: two cases took 10:37 each instead of 3:20, eight ran at 12 % CPU each).
 Peak memory is not recorded in container mode.
+
+### The master inside a container
+
+`allParametric` may itself run in a container with the study mounted from the host:
+
+* The container user must be able to **write** in the study folder (it makes `parametricSuite/`, the history, the results).
+  Otherwise a command that changes the study stops at once with the folder, its owner and mode, your uid and groups and
+  what to do (`chgrp -R <group> study && chmod -R g+rwX study && chmod g+s study`), instead of a traceback.  Read-only
+  commands such as `-m` still work.
+* Without `rsync` in that container the files move with `tar` over `ssh` (both ways, automatically); the cases still run on
+  the node host or in the node's container and are copied back from the host.
+* The model shared by all studies (`models/default`) is only written with `-C --default` or `updateDefaultModel true;`; if
+  that folder is not writable the warning says so (use `PARAMETRIC_MODEL_DIR` for a folder the user can write).  A plain
+  run never touches it.
 
 ## Development
 
