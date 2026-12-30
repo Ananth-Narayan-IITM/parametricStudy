@@ -593,7 +593,7 @@ def main(argv: list[str] | None = None) -> int:
     except PermissionError as exc:
         ui.error(
             f"permission denied: {exc.filename or exc}",
-            "the user running allParametric cannot write there (see -h)",
+            _permission_hint(exc.filename),
         )
         return 2
     except BrokenPipeError:
@@ -620,6 +620,27 @@ def check_writable(root: Path) -> None:
             "give this user (or a group it belongs to) write access, e.g. on the host:  chgrp -R <group> <study> && "
             "chmod -R g+rwX <study> && chmod g+s <study>;  or work in a copy of the study that this user owns",
         )
+
+
+def _permission_hint(filename: object) -> str:
+    """@brief Owner, mode and the user's ids of the folder that refused the write, and what to do."""
+    d = Path(str(filename)).parent if filename else None
+    while d is not None and not d.exists() and d != d.parent:
+        d = d.parent
+    try:
+        st = d.stat() if d else None
+    except OSError:
+        st = None
+    who = (
+        f"{d}: owner uid {st.st_uid}, group gid {st.st_gid}, mode {st.st_mode & 0o7777:o}; "
+        if st and d
+        else ""
+    )
+    return (
+        f"{who}this user is uid {os.getuid()}, groups {sorted(os.getgroups())}.  Give the group write access "
+        "(the files of the host user are 'other' for a container user); with the DAFoam helper: "
+        "sudo bash fixPermissions/fix_dafoam_permissions.sh (it also covers the mounted study folder)"
+    )
 
 
 def dispatch(ctx: Ctx) -> int:
