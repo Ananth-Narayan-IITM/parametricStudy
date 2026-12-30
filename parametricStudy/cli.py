@@ -691,20 +691,46 @@ def select_command(ctx: Ctx):
     return run.cmd_run, True
 
 
+COMPLETION_CACHE = "~/.cache/allParametric.completion"
+
+
+def completion_lines(root: Path) -> str:
+    """@brief The ``~/.bashrc`` lines: PATH and a completion script that is generated once and then only sourced.
+
+    Starting Python for ``--completion`` costs about 0.3 s in every new shell; the cache file is rebuilt only when the
+    program is newer than it (after an update).
+    """
+    cache = COMPLETION_CACHE
+    return (
+        f'export PATH="{root}/bin:$PATH"  # allParametric\n'
+        f'[ {cache} -nt "{root}/parametricStudy/cli.py" ] || {{ mkdir -p ~/.cache; '
+        f"{PROG} --completion > {cache} 2>/dev/null; }}; "
+        f"source {cache}  # allParametric completion\n"
+    )
+
+
 def cmd_export(ctx: Ctx) -> int:
-    """@brief ``-e``: add the command and tab completion to ``~/.bashrc``."""
+    """@brief ``-e``: add the command and a cached tab completion to ``~/.bashrc`` (an older line is replaced)."""
     root = Path(__file__).resolve().parent.parent
-    line = f'export PATH="{root}/bin:$PATH"  # allParametric\nsource <({PROG} --completion)  # allParametric completion\n'
+    line = completion_lines(root)
     rc = Path("~/.bashrc").expanduser()
-    if rc.is_file() and "# allParametric" in rc.read_text():
+    text = rc.read_text() if rc.is_file() else ""
+    if line in text:
         ctx.ui.ok("already set up in ~/.bashrc")
         return 0
+    old = [ln for ln in text.splitlines() if "# allParametric" in ln]
     ctx.ui.line(line)
-    if ctx.dry or not ctx.ui.confirm("append these lines to ~/.bashrc?", ctx.yes):
+    if old:
+        ctx.ui.info(
+            f"an earlier setup ({len(old)} line(s) marked '# allParametric') is replaced by these lines"
+        )
+    if ctx.dry or not ctx.ui.confirm(
+        "replace them in ~/.bashrc?" if old else "append these lines to ~/.bashrc?", ctx.yes
+    ):
         return 0
-    with open(rc, "a") as fh:
-        fh.write("\n" + line)
-    ctx.ui.ok("added; open a new shell")
+    kept = "\n".join(ln for ln in text.splitlines() if "# allParametric" not in ln).rstrip("\n")
+    rc.write_text((kept + "\n\n" if kept else "") + line)
+    ctx.ui.ok("added; open a new shell (the completion is cached in " + COMPLETION_CACHE + ")")
     return 0
 
 

@@ -15,6 +15,10 @@
   cards for the notes. Template placeholders: `{study} {tags} {ncases} {done} {nobs} ...` and `{TAGNAME.comment}`,
   `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`, `.done`; `intro` and `tagBlock` are markdown texts.
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
+* Tab completion is cached: `allParametric -e` now writes lines that generate `~/.cache/allParametric.completion` once
+  (rebuilt when the program is newer) and only `source` it, so a new shell costs about 3 ms instead of 0.3 s. Running
+  `-e` again replaces an older setup line. The warning "default model not updated" says why (the folder of the shared
+  model is not writable for this user), that the study keeps the timings, and what to do.
 * `testCase/container`: the container values are those of the DAFoam image (user, mount, `loadDAFoam.sh`); stock-image
   values are in comments. `-k` checks that `containerEnvScript` exists in the image (a wrong one gave "foamDictionary:
   command not found" in every case). `run.sh container-local` runs the whole scenario in the real container on this PC.

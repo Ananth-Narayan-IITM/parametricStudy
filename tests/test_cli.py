@@ -2,6 +2,7 @@
 @brief Tests of the command line: help, option rules, themes, completion."""
 
 import json
+from pathlib import Path
 
 import pytest
 from conftest import make_suite
@@ -258,3 +259,55 @@ def test_a_study_folder_without_write_permission_is_explained_not_a_traceback(tm
         assert cli(root, "-m").returncode == 0, "read-only commands still work"
     finally:
         root.chmod(0o755)
+
+
+def test_export_writes_a_cached_completion_and_replaces_the_old_line(run, tmp_path):
+    bashrc = tmp_path / "home" / ".bashrc"
+    bashrc.parent.mkdir(parents=True, exist_ok=True)
+    bashrc.write_text(
+        'alias x=y\nexport PATH="/old/bin:$PATH"  # allParametric\nsource <(allParametric --completion)  # allParametric completion\n'
+    )
+    rc, out = run(tmp_path, "-e", "-y")
+    text = bashrc.read_text()
+    assert rc == 0 and "alias x=y" in text and "source <(" not in text and "/old/bin" not in text, text
+    assert ".cache/allParametric.completion" in text and text.count("# allParametric") == 2
+    assert run(tmp_path, "-e", "-y")[1].count("already set up") == 1
+
+
+def test_the_bashrc_lines_build_the_cache_once_and_source_it(tmp_path):
+    import subprocess
+
+    from parametricStudy.cli import completion_lines
+
+    home = tmp_path / "h"
+    home.mkdir()
+    repo = Path(__file__).resolve().parent.parent
+    script = f"export HOME={home}\n{completion_lines(repo)}\ncomplete -p allParametric"
+    for _ in range(2):
+        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        assert r.returncode == 0 and "_allParametric_complete" in r.stdout, r.stdout + r.stderr
+    cache = home / ".cache" / "allParametric.completion"
+    first = cache.stat().st_mtime_ns
+    subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert cache.stat().st_mtime_ns == first, "the second shell only sources the cache"
+
+
+def test_a_default_model_folder_that_cannot_be_written_is_explained(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    from conftest import make_suite
+    from helpers import cli
+
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    ro.chmod(stat.S_IRUSR | stat.S_IXUSR)
+    try:
+        if os.access(ro, os.W_OK):
+            return
+        root = make_suite(tmp_path / "s", tags=("a",), m="1 2 3", t="1")
+        r = cli(root, "-y", env={"PARAMETRIC_MODEL_DIR": str(ro / "default")})
+        out = r.stdout + r.stderr
+        assert r.returncode == 0 and "default model not updated" in out and "kept in the study" in out, out
+    finally:
+        ro.chmod(0o755)

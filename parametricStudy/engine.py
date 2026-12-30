@@ -1744,7 +1744,12 @@ class Engine:
             if self.s.update_default_model and self.summary.done:
                 self.model.sync_default()
         except OSError as exc:  # a read-only repo must not break a finished run
-            self.ui.warn(f"default model not updated: {exc}")
+            self.ui.warn(
+                f"default model not updated: {exc}.  The timings of this run are kept in the study (paramTimings) "
+                f"and the next plan uses them; only the model shared by every study on this PC ({self.model.default_dir}) "
+                "is not writable for this user.  Give this user write access there, or set PARAMETRIC_MODEL_DIR to a "
+                "folder it can write (updateDefaultModel false in paramDict switches the update off)"
+            )
 
     # ---- signals -----------------------------------------------------------
     def _install_signals(self) -> None:

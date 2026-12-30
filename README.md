@@ -24,7 +24,7 @@ allParametric -y   --ssh/rsync-->   <tempRoot>/jobs/<suite>/<tag>/<case>/
 ```bash
 make venv          # .venv with rich, openpyxl, numpy, reportlab, markdown-it-py, pytest, ruff
 bin/allParametric -h  # or:  make check   (lint + tests + docs)
-bin/allParametric -e  # optional: add to PATH and enable tab completion
+bin/allParametric -e  # optional: PATH and tab completion (cached in ~/.cache/allParametric.completion: a new shell costs ~3 ms)
 ```
 
 Requirements: Python >= 3.10, `ssh` and `rsync` on the master (without rsync, e.g. in a container, `tar` over ssh is used); `bash`, `rsync` on a node (no Python).
