@@ -15,6 +15,9 @@
   cards for the notes. Template placeholders: `{study} {tags} {ncases} {done} {nobs} ...` and `{TAGNAME.comment}`,
   `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`, `.done`; `intro` and `tagBlock` are markdown texts.
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
+* `themes/default.json` is now what a run uses when no theme is chosen (before, only `--theme default` read the file and
+  otherwise a copy inside the program was used, so edits had no effect). Order: `--theme`, `PARAMETRICSTUDY_THEME`,
+  `~/.config/parametricStudy/theme.json`, `themes/default.json`.
 * `updateDefaultModel` now defaults to **false**: a run never touches the model shared by every study on the PC; each
   study keeps its own timings (`paramTimings`) and plans from them. Only `-C --default` (or `updateDefaultModel true`)
   changes the shared default model.

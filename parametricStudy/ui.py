@@ -99,7 +99,7 @@ def find_theme_file(spec: str | None) -> Path | None:
     """@brief Resolve a theme name or path.
 
     Order: explicit ``spec`` (path or shipped name), ``PARAMETRICSTUDY_THEME``, the
-    user file ``~/.config/parametricStudy/theme.json``.
+    user file ``~/.config/parametricStudy/theme.json``, then ``themes/default.json``.
 
     @param spec Value of ``--theme`` or ``None``.
     @return Path to an existing file, or ``None`` for the default theme.
@@ -112,7 +112,12 @@ def find_theme_file(spec: str | None) -> Path | None:
                 return cand
         raise ThemeError(f"theme '{explicit}' not found (looked for a file and in {THEME_DIR})")
     user = Path("~/.config/parametricStudy/theme.json").expanduser()
-    return user if user.is_file() else None
+    if user.is_file():
+        return user
+    shipped = (
+        THEME_DIR / "default.json"
+    )  # the file you can edit; the dict in this module is only the fallback
+    return shipped if shipped.is_file() else None
 
 
 def load_theme(spec: str | None = None) -> dict[str, str]:

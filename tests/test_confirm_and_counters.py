@@ -1,6 +1,7 @@
 """@file test_confirm_and_counters.py
 @brief The code that confirms big deletions on a terminal, and the ``[running n, queued m]`` counters."""
 
+import json
 import re
 
 import pytest
@@ -133,3 +134,15 @@ def test_lines_show_running_and_queued_counts_and_no_periodic_progress(run, tmp_
     dones = [ln for ln in out.splitlines() if " DONE " in ln]
     assert all("[running" in ln for ln in dones) and "[running 0, queued 0]" in dones[-1]
     assert "progress:" not in out
+
+
+def test_without_any_choice_the_shipped_default_json_is_read(tmp_path, monkeypatch):
+    from parametricStudy import ui
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("PARAMETRICSTUDY_THEME", raising=False)
+    d = tmp_path / "themes"
+    d.mkdir()
+    (d / "default.json").write_text(json.dumps({"captcha": "bold #000000 on #00ff00"}))
+    monkeypatch.setattr(ui, "THEME_DIR", d)
+    assert ui.load_theme(None)["captcha"] == "bold #000000 on #00ff00"
