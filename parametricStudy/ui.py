@@ -254,6 +254,7 @@ class UI:
             "BUSY": "failed",
             "STALE": "failed",
             "OFFLINE": "failed",
+            "UNUSABLE": "failed",
             "BLOCKED": "failed",
             "UNKNOWN": "pending",
             "PREPARING": "pending",

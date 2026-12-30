@@ -11,7 +11,8 @@ One place decides, from the same numbers, whether a node may take a new case:
 * ``PREPARING``  container runtime: the container is being made;
 * ``STOPPED``    taken away with ``--stop-node``;
 * ``BLOCKED``    a failure that will not go away by itself (container build, ...);
-* ``OFFLINE``    no answer, disk full, temp folder not writable.
+* ``OFFLINE``    no answer from the node;
+* ``UNUSABLE``   the node answers but cannot take a case: too little free disk, temp folder not writable.
 
 Running cases are never touched by any state.
 """
@@ -30,9 +31,18 @@ PREPARING = "PREPARING"
 STOPPED = "STOPPED"
 BLOCKED = "BLOCKED"
 OFFLINE = "OFFLINE"
+UNUSABLE = "UNUSABLE"
 
-STATES = (AVAILABLE, FULL, BUSY, PREPARING, STALE, UNKNOWN, STOPPED, BLOCKED, OFFLINE)
-NO_NEW_CASE = (BUSY, STALE, UNKNOWN, STOPPED, BLOCKED, OFFLINE)  # states in which nothing new is started
+STATES = (AVAILABLE, FULL, BUSY, PREPARING, STALE, UNKNOWN, STOPPED, BLOCKED, OFFLINE, UNUSABLE)
+NO_NEW_CASE = (
+    BUSY,
+    STALE,
+    UNKNOWN,
+    STOPPED,
+    BLOCKED,
+    OFFLINE,
+    UNUSABLE,
+)  # states in which nothing new is started
 
 WINDOW_SECONDS = 30.0  # readings of this age still count
 MAX_SAMPLES = 16
@@ -107,6 +117,7 @@ def assess(
     margin: int,
     guard_on: bool,
     previous: str,
+    unusable: str = "",
 ) -> Assessment:
     """@brief Decide the state of a node from its numbers.
 
@@ -125,10 +136,13 @@ def assess(
     @param margin ``nodeLoadMargin``: cores kept free.
     @param guard_on ``nodeLoadGuard``.
     @param previous State at the last assessment (for the hysteresis).
+    @param unusable Why a node that answers cannot take a case (disk, folder); empty = fine.
     @return The assessment.
     """
     if blocked:
         return Assessment(BLOCKED, 0, 0, blocked)
+    if unusable:
+        return Assessment(UNUSABLE, 0, 0, unusable)
     if not online:
         return Assessment(OFFLINE, 0, 0, error or "no answer")
     if stopped:

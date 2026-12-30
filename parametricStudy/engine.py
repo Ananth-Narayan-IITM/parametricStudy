@@ -124,6 +124,7 @@ class NodeRT:
     episodes: int = 0
     error: str = ""
     blocked: str = ""
+    unusable: str = ""  # answers, but no disk / folder for a case (state UNUSABLE, not OFFLINE)
     boot_id: str = ""  # boot id the node reported last
     prep: str = ""  # container runtime: "", "building", "ready", "failed"
     prep_since: float = 0.0
@@ -321,6 +322,7 @@ class Engine:
             return
         was_off = not n.online and n.last_probe > 0
         n.error = ""
+        n.unusable = ""
         n.fail_since = None
         n.online = True
         n.last_probe = now
@@ -356,11 +358,14 @@ class Engine:
         n.cores = min(cores, n.phys) if cores > 0 else n.phys
         n.safe_ranks = max(1, math.floor(cores * self.s.utilization))
         if facts.get("writable") == "0":
-            n.online = False
-            n.error = f"temp folder {n.spec.temp_root} is not writable"
+            n.online = False  # takes no case (the state shows UNUSABLE, not OFFLINE: the node does answer)
+            n.unusable = f"temp folder {n.spec.temp_root} is not writable"
         elif n.diskfree_kb and n.diskfree_kb < self.s.min_free_disk_gb * 1048576:
             n.online = False
-            n.error = f"only {n.diskfree_kb / 1048576:.1f} GB free in {n.spec.temp_root} (minFreeDiskGB {self.s.min_free_disk_gb:g})"
+            n.unusable = (
+                f"only {n.diskfree_kb / 1048576:.1f} GB free in {n.spec.temp_root} "
+                f"(minFreeDiskGB {self.s.min_free_disk_gb:g})"
+            )
         if n.blocked:
             n.online = False
             n.error = n.blocked
@@ -471,6 +476,7 @@ class Engine:
             stopped=n.stopped,
             preparing=n.prep == "building",
             error=n.error,
+            unusable=n.unusable,
             last_good=n.last_good
             or (n.last_probe if n.last_probe and not n.window.n and not n.bad_readings else 0.0),
             now=now,
@@ -1067,7 +1073,7 @@ class Engine:
                     n.free_now if n.online else "-",
                     f"{self.model.speed(n.name):.2f}",
                     self.model.speed_source(n.name),
-                    (n.error or n.state_reason)[:50] if n.state not in (guard.AVAILABLE, guard.FULL) else "",
+                    (n.error or n.state_reason)[:120] if n.state not in (guard.AVAILABLE, guard.FULL) else "",
                 ]
             )
         self.ui.table(
@@ -1089,6 +1095,12 @@ class Engine:
             right=["cores", "safe ranks", "busy", "others", "free", "speed"],
         )
         if not any(n.online for n in self.rt.values()):
+            if any(n.unusable for n in self.rt.values()):
+                raise EngineError(
+                    "no node can take a case: "
+                    + "; ".join(f"{n.name}: {n.unusable}" for n in self.rt.values() if n.unusable)
+                    + " (free disk space, or lower minFreeDiskGB)"
+                )
             raise EngineError("no node answers; check nodes.conf and the ssh connection (allParametric -k)")
 
     def _loop(self, pending: list[Job], policy: str, t0: float) -> None:
