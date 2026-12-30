@@ -32,6 +32,12 @@ EXPECT = {
     ],
     "12_continue_from_previous": ["step 5", "the chain stops here", "SKIPPED", "all cases finished"],
     "13_store_all_time": ["archived times: 20 40 60"],
+    "14_continue_fan_out": [
+        "fan2: step 2 from fan1",
+        "fan4: step 2 from fan1",
+        "started from the old result of fan1",
+        "the parent fan1 is FAILED",
+    ],
     "benchmark": ["Node speed (1.0 = fastest)", "stored in"],
 }
 

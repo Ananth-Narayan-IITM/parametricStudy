@@ -35,6 +35,9 @@
   parallel under the normal scheduler. A failed parent skips all children, a failed child only itself; `-R` of the
   parent warns about the children. `true` stays the serial chain; an unknown word is an error in `-k`. Tested with real
   OpenFOAM (cavity, binary) and with the fake solver (parallel start, failures, `-R`).
+* testCase: example `14_continue_fan_out` (stand-in solver: parent, parallel children, `-R`, failing parent), example 12
+  explains the chain in its paramDict and Allrun, and the tag `lidFan` of `testCase/container` is a real OpenFOAM
+  fan-out (cavity, lid speed 1 to 4; its `AllrunSimple` skips meshing when `PS_CHAIN` is set).
 * `-c CASE` follows a RUNNING case live (like `tail -f` of its log on the node, ending with the case or Ctrl-C) when one
   case is named and a terminal is attached; `--no-follow` prints the last 20 lines as before.
 * The "exceeded its capacity" warning is printed only for a node where our cases are running, and only when the other

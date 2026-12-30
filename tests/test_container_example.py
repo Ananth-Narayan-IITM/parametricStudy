@@ -43,11 +43,11 @@ def test_the_example_is_generic_and_has_no_generated_files():
     assert "/tmp/parametricWork" not in conf and "$HOME/AM24D038/DAFoam/.parametricWork" in conf
 
 
-def test_the_example_plans_eight_cases_in_two_tags_and_lists_them_with_comments(tmp_path):
+def test_the_example_plans_twelve_cases_in_three_tags_and_lists_them_with_comments(tmp_path):
     root = copy(tmp_path)
     r = cli(root, "-P")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert all(f"cav{i}" in r.stdout for i in range(1, 9)), r.stdout
+    assert all(f"cav{i}" in r.stdout for i in range(1, 13)), r.stdout
     r = cli(root, "-m")
     assert r.returncode == 0 and "coarse" in r.stdout and "fine" in r.stdout and "cavity" in r.stdout, (
         r.stdout
@@ -79,3 +79,22 @@ def test_a_coarse_case_really_runs(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     done = [c for c, v in states(root).items() if v == "DONE"]
     assert len(done) == 4, states(root)  # the four coarse cases; the fine tag was not asked for
+
+
+@pytest.mark.skipif(not HAS_FOAM, reason="OpenFOAM tools are not on the PATH")
+def test_the_lidfan_tag_runs_a_fan_out_with_real_openfoam(tmp_path):
+    root = copy(tmp_path)
+    r = cli(root, "-T", "lidFan", "-y", timeout=600)
+    assert r.returncode == 0, r.stdout[-2500:] + r.stderr
+    assert len([c for c, v in states(root).items() if v == "DONE"]) == 4, states(root)
+    assert "continueFromPrevious first" in r.stdout
+    arch = root / "tags" / "lidFan" / "parametricStudy"
+    cases = sorted(arch.iterdir(), key=lambda p: int(p.name[3:]))
+    assert len(cases) == 4
+    parent, kids = cases[0], cases[1:]
+    for k in kids:
+        assert (k / "0" / "U").read_text().split("boundaryField")[0].count("nonuniform") == 1, (
+            "starts from the parent"
+        )
+        assert not list(k.glob("log.blockMesh")), "no new mesh in a continuation"
+    assert list(parent.glob("log.blockMesh"))

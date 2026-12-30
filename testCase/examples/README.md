@@ -18,6 +18,7 @@ environment (`make venv`).
 | `10_terminate_case` | stop a case on purpose |
 | `11_core_screening` | `coreScreening`: timing with 1, 2, 4 ... ranks, speedup, efficiency, recommendation |
 | `12_continue_from_previous` | hysteresis chain: each case starts from the previous result, stop and resume |
+| `14_continue_fan_out` | `continueFromPrevious first`: the first case is the parent, all others start from it in parallel |
 | `13_store_all_time` | reconstruct and archive every written time |
 | `benchmark` | solver-free benchmark for `-C` calibration |
 

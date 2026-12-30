@@ -9,9 +9,9 @@ testCase/
 
 ## examples/
 
-Eleven runnable scenarios (check, plan, failure and resume, append and number gaps, sets and mesh
+Runnable scenarios (check, plan, failure and resume, append and number gaps, sets and mesh
 parameters, several nodes, schedulers, the self-correcting model, colour themes, foreign load, stopping
-a case, calibration).  See [examples/README.md](examples/README.md).  `make examples` runs all of them;
+a case, core screening, continueFromPrevious as a chain and as a fan-out, storeAllTime, calibration).  See [examples/README.md](examples/README.md).  `make examples` runs all of them;
 `pytest tests/test_examples.py` does the same with assertions.
 
 ## openfoam/
@@ -31,6 +31,6 @@ cases in about one minute) and with the fake-solver suite on `pascal`.
 
 ## container/
 
-A generic lid-driven cavity (`icoFoam`, blockMesh; tags `coarse` and `fine`, 8 cases) for `workerRuntime container`: one
+A generic lid-driven cavity (`icoFoam`, blockMesh; tags `coarse` and `fine`, 8 cases, and `lidFan`, 4 cases: the example of `continueFromPrevious first`, where lid speed 1 runs alone and 2, 3, 4 start from it in parallel) for `workerRuntime container`: one
 container per node, any OpenFOAM image, `tempRoot` inside `containerSource` written with `$HOME`.  Edit `system/nodes.conf` and the `container*` entries of
 `system/paramDict`, then `allParametric -k` and `allParametric`.

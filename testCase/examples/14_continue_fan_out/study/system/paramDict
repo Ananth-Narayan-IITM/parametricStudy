@@ -1,0 +1,26 @@
+FoamFile { version 2.0; format ascii; class dictionary; object paramDict; }
+solver      standIn;
+prefix      fan;
+processors  1;
+meshFile    "Mesh/x.geo";
+meshOut     "Mesh/x.msh";
+parameters  (M T);
+distributed false;
+logTimeZone Asia/Kolkata;
+pollInterval 0.5;
+smokeCases  0;
+// continueFromPrevious first: a fan-out.  The first case (M = 1) is the PARENT and runs alone from the base case.
+// When it is DONE every other case starts from ITS result (not from each other), with the boundary conditions of its
+// own parameters, and they run in parallel (the scheduler places them like any other cases).
+//   parent failed   -> all children are SKIPPED;  a child failed -> only that case is FAILED
+//   -R c1           -> warns which children started from the old result of the parent;  -R c3 runs c3 again from c1
+// Here a case is a stand-in: it adds 1 to the counter it starts from, so the parent ends with step 1 and every child
+// with step 2 (a serial chain would give 1 2 3 4).
+sets
+(
+    (1 1)
+    (2 1)
+    (3 1)
+    (4 1)
+);
+continueFromPrevious first;

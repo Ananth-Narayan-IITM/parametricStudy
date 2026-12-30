@@ -13,13 +13,14 @@ FoamFile
 //
 //   coarse  20 x 20 cells       parameters U (lid speed) and nu (viscosity): 4 cases
 //   fine   100 x 100 cells      the same parameters on a finer mesh:         4 cases
+//   lidFan 20 x 20 cells        continueFromPrevious first: U = 1 runs alone, U = 2 3 4 start from it in parallel: 4 cases
 
 solver      icoFoam;            // executable of the case (read by AllrunSimple)
 prefix      cav;                // cases are cav1, cav2, ... (one numbering for all tags)
 processors  2;
 
 tag         true;
-tagCases    (coarse fine);
+tagCases    (coarse fine lidFan);
 tagMerge    false;
 
 distributed         true;       // the nodes of nodes.conf (container workers are always on ssh/local nodes)

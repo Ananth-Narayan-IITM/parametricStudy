@@ -16,7 +16,8 @@ What it runs:
 - the second run makes case 3 fail: the chain stops, c4 and c5 are SKIPPED
 - repair, `-r` finishes the chain
 
-## Fan-out
+## Variants
 
-`continueFromPrevious first;` instead of `true;` makes the first case the parent: it runs alone, then all the other cases
-start from its result (with the boundary conditions of their own parameters) and run in parallel.
+- `continueFromPrevious first;` runs the first case alone and then all the others from its result, in parallel: example `14_continue_fan_out`.
+- The `paramDict` and `Allrun` of this example carry the explanation (what each case gets, what a real case script
+  skips with `PS_CHAIN`); a real OpenFOAM version is the tag `lidFan` of `testCase/container`.

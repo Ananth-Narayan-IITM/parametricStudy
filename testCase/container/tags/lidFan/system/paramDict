@@ -1,0 +1,25 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      paramDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// Tag lidFan: continueFromPrevious FIRST (a fan-out).  The first case (U = 1) is the parent and runs alone from the
+// base case.  When it is DONE, the other three start from ITS result, each with its own lid speed, and run in
+// parallel on the nodes.  Compare with  continueFromPrevious true;  (a chain: one case after the other, each from the
+// one before, for hysteresis loops).  Per-tag keys; the suite keys are in system/paramDict of the study.
+solver      icoFoam;
+processors  2;
+
+continueFromPrevious first;     // true = serial chain; first = parent, then all the others in parallel from it
+
+parameters  (U);
+U   (1 2 3 4);                  // lid speed [m/s]; the first value is the parent
+nu  0.01;                       // a constant of the tag: appended to every case (requiredParameters of the study)
+
+runComment  "Lid-driven cavity, 20 x 20 cells, fan-out from U = 1";
+runTag      "fan-out";
+authorNote  "continueFromPrevious first: cases 2..4 start from the converged U = 1 field; their lid speed is applied";

@@ -17,4 +17,12 @@ sets
     (2 1)
     (1 1)
 );
-continueFromPrevious true;   // one case at a time, each starts from the previous result
+// continueFromPrevious: the cases are a ramp or a hysteresis loop, each starts from the result of the one before.
+//   true   serial chain: one case at a time, in the order of sets; values may repeat (1 2 3 2 1)
+//   first  fan-out: the first case runs alone, then all the others start from ITS result in parallel (example 14)
+//   false  (default) independent cases
+// What a case gets: the internal fields of the previous result + the boundary conditions of the base 0.orig
+// evaluated for ITS parameters (macros, #calc, #include), and the previous mesh.  The case script sees PS_CHAIN=1 and
+// PS_CHAIN_FROM=<previous case> and must not mesh or seed again (see Allrun).  A failed case stops the chain: the rest
+// is SKIPPED, -r continues.  Can also be set in the paramDict of one tag only.
+continueFromPrevious true;

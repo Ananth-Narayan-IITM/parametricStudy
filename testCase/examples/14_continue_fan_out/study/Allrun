@@ -1,0 +1,15 @@
+#!/bin/bash
+cd "$(dirname "$0")" || exit 1
+# A real case script (see testCase/container/tags/lidFan/AllrunSimple) does, in a continuation (PS_CHAIN set):
+#   cp -r 0.orig 0         0.orig already is the previous solution with the boundary conditions of THIS case
+#   no blockMesh / gmshToFoam / renumberMesh / setExprFields: the fields follow the cell order of the previous mesh
+# continueFromPrevious first: PS_CHAIN_FROM is the parent (the first case) for every child.
+# The stand-in solver below does the same with a fake mesh and a counter.
+if [ -n "${PS_CHAIN:-}" ]; then echo "continuation of $PS_CHAIN_FROM" >> chain.log; fi
+if [ -d constant/polyMesh ]; then echo "mesh kept" >> mesh.log; else mkdir -p constant/polyMesh; echo points > constant/polyMesh/points; fi
+[ -d 0.orig ] && { rm -rf 0; cp -r 0.orig 0; }          # the seeded start of this case
+n=0; [ -f 0/step ] && n=$(cat 0/step)
+M=$(awk '$1=="M"{gsub(";","",$2); print $2}' calculationScript)
+[ "$M" = 99 ] && { echo "solver diverged" >&2; exit 1; }
+sleep 1.5                                               # long enough to see the children overlap
+mkdir -p 10; echo $((n + 1)) > 10/step; echo "${PS_CHAIN_FROM:-none}" > 10/from                 # every case adds one step to what it started from
