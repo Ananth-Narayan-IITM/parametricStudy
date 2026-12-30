@@ -1,0 +1,22 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      paramDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// Tag fine.  Per-tag keys; the suite keys are in system/paramDict of the study.
+solver      icoFoam;
+processors  2;                  // the tags of one study may use different rank counts
+
+parameters  (U nu);
+U   (1 2);
+nu  (0.01 0.005);
+
+runComment  "The same cavity on 100 x 100 cells (mesh refinement of the coarse tag)";
+runTag      "fine mesh";
+authorNote  "the time step is 5 times smaller: the Courant number stays below 1";
+
+// ************************************************************************* //

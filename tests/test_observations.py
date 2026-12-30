@@ -283,3 +283,12 @@ def test_a_missing_latex_is_reported_and_the_source_is_shown(monkeypatch):
     c.prepare("$x$")
     c.compile()
     assert "not found" in c.note and all(it.error for it in c.items.values())
+
+
+def test_latex_braces_in_template_texts_are_not_placeholders():
+    from parametricStudy import observations as obs
+
+    assert (
+        obs.fill(r"$L = 1\,\mathrm{m}$ and \frac{a}{b} in {study}", {"study": "S"}, {})
+        == r"$L = 1\,\mathrm{m}$ and \frac{a}{b} in S"
+    )

@@ -1,0 +1,80 @@
+"""@file test_container_example.py
+@brief The delivered container example (a generic cavity): consistent, plannable, and runnable where OpenFOAM exists."""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from helpers import cli, states
+
+CASE = Path(__file__).resolve().parent.parent / "testCase" / "container"
+HAS_FOAM = all(shutil.which(t) for t in ("blockMesh", "icoFoam", "foamDictionary"))
+
+
+def tracked() -> list[str]:
+    r = subprocess.run(["git", "ls-files", "."], capture_output=True, text=True, cwd=CASE)
+    return [x for x in r.stdout.split("\n") if x]
+
+
+def copy(tmp_path, local=True):
+    root = tmp_path / "study"
+    shutil.copytree(
+        CASE, root, ignore=shutil.ignore_patterns("run.sh", "README.md", "parametric*", "paramTimings")
+    )
+    if local:
+        (root / "system" / "nodes.conf").write_text("local local 0 4 auto\n")
+        pd = root / "system" / "paramDict"
+        pd.write_text(
+            pd.read_text().replace("workerRuntime          container;", "workerRuntime          local;")
+        )
+    return root
+
+
+def test_the_example_is_generic_and_has_no_generated_files():
+    files = tracked()
+    assert "run.sh" in files and "README.md" in files and "system/observationTemplate.json" in files
+    assert not [f for f in files if f.startswith("parametric") or "/log." in f or "polyMesh" in f]
+    text = (CASE / "system" / "paramDict").read_text()
+    assert "icoFoam" in text and "DAFoam/" not in text.split("containerSource")[0]
+    for t in ("coarse", "fine"):
+        assert (CASE / "tags" / t / "0.orig" / "U").is_file() and (CASE / "tags" / t / "Allrun").is_file()
+    conf = (CASE / "system" / "nodes.conf").read_text()
+    assert "/tmp/parametricWork" not in conf and "$HOME/AM24D038/DAFoam/.parametricWork" in conf
+
+
+def test_the_example_plans_eight_cases_in_two_tags_and_lists_them_with_comments(tmp_path):
+    root = copy(tmp_path)
+    r = cli(root, "-P")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert all(f"cav{i}" in r.stdout for i in range(1, 9)), r.stdout
+    r = cli(root, "-m")
+    assert r.returncode == 0 and "coarse" in r.stdout and "fine" in r.stdout and "cavity" in r.stdout, (
+        r.stdout
+    )
+
+
+def test_the_container_settings_are_checked_with_the_node_paths(tmp_path):
+    root = copy(tmp_path, local=False)
+    r = cli(root, "-k")
+    assert "must be inside containerSource" not in r.stdout + r.stderr, (
+        "the $HOME form of tempRoot is accepted"
+    )
+
+
+def test_the_template_and_a_latex_note_make_a_pdf(tmp_path):
+    root = copy(tmp_path)
+    assert cli(root, "-o", "Re = $\\frac{U L}{\\nu}$ on the **fine** mesh", "--about", "fine").returncode == 0
+    out = tmp_path / "o.pdf"
+    r = cli(root, "--pdf", str(out), "--no-open")
+    assert r.returncode == 0 and out.is_file() and b"Lid-driven cavity" in out.read_bytes(), (
+        r.stdout + r.stderr
+    )
+
+
+@pytest.mark.skipif(not HAS_FOAM, reason="OpenFOAM tools are not on the PATH")
+def test_a_coarse_case_really_runs(tmp_path):
+    root = copy(tmp_path)
+    r = cli(root, "-T", "coarse", "-y", timeout=300)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert set(states(root).values()) == {"DONE"} and len(states(root)) == 4

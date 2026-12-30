@@ -15,6 +15,9 @@
   cards for the notes. Template placeholders: `{study} {tags} {ncases} {done} {nobs} ...` and `{TAGNAME.comment}`,
   `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`, `.done`; `intro` and `tagBlock` are markdown texts.
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
+* `testCase/container` is now a generic container example (lid-driven cavity, `icoFoam`, 2 tags, 8 cases, runs in any
+  OpenFOAM image) with `run.sh` (local without docker, or container) that tries nearly every option incl. notes and PDF;
+  the DAFoam/EHD files were removed. Fixed: LaTeX braces such as `\mathrm{m}` in template texts were taken as placeholders.
 * `-C`: a node on which a calibration case fails is left out with the reason and the end of the case's log; the other
   nodes are still measured (before, one bad node stopped everything). `testCase/openfoam` decomposes with `simple`
   (the node builds had no Scotch: `decomposePar` failed with exit code 1 on every node); tag1 needs `gmsh` on the node.

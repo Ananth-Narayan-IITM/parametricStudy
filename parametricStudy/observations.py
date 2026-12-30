@@ -621,7 +621,9 @@ def fill(
             raise ValueError(f"placeholder {{{key}}} is unknown (known: {', '.join(sorted(values))})")
         return values[key]
 
-    return re.sub(r"\{([A-Za-z0-9_.]+)\}", one, text)
+    return re.sub(
+        r"(?<![A-Za-z\]}])\{([A-Za-z0-9_.]+)\}", one, text
+    )  # \mathrm{m} is LaTeX, not a placeholder
 
 
 def build_pdf(

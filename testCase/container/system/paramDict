@@ -1,10 +1,3 @@
-/*--------------------------------*- C++ -*----------------------------------*\
-| =========                 |                                                 |
-| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
-|  \\    /   O peration     | Version:  v2406                                 |
-|   \\  /    A nd           | Website:  www.openfoam.com                      |
-|    \\/     M anipulation  |                                                 |
-\*---------------------------------------------------------------------------*/
 FoamFile
 {
     version     2.0;
@@ -13,82 +6,44 @@ FoamFile
     object      paramDict;
 }
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
-// Container-worker example.  The openfoam testCase lists every engine option;
-// this file shows the container-specific values on top of that list.
-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
-// SOLVER
-solver      ehdFoam_b4R11;
-studyType   parametricStudy;
-prefix      h0R20v;
-processors  8;
+// Container-worker example: a lid-driven cavity (icoFoam, blockMesh) that runs in ANY OpenFOAM container image.
+// It shows the container-specific keys on top of the ordinary study; the engine keys are explained in
+// testCase/openfoam/system/paramDict and the README.  Try it without docker first:  bash run.sh check
+//
+//   coarse  20 x 20 cells       parameters U (lid speed) and nu (viscosity): 4 cases
+//   fine   100 x 100 cells      the same parameters on a finer mesh:         4 cases
 
-// TAGGED SUITE
-tag                 true;
-tagCases            (h0R20);
-tagMerge            true;
-distributed         true;
+solver      icoFoam;            // executable of the case (read by AllrunSimple)
+prefix      cav;                // cases are cav1, cav2, ... (one numbering for all tags)
+processors  2;
+
+tag         true;
+tagCases    (coarse fine);
+tagMerge    false;
+
+distributed         true;       // the nodes of nodes.conf (container workers are always on ssh/local nodes)
 nodesFile           system/nodes.conf;
-tagNodesFile        system/tagNodes.conf;
 tagAffinityFallback true;
 
-// PARALLEL SCREENING
-coreScreening   false;
-coreList        (1 2 4 6 8 12);
-coreEffMin      0.7;
-optimalCore     auto;
-
-// PARALLEL EXECUTION
-availableCores      auto;
-maxConcurrentCases  auto;
+scheduling          auto;
 utilizationTarget   0.9;
-continueFromPrevious false;
-storeAllTime        no;
-logTimeZone         Asia/Kolkata;
-
-// DISTRIBUTED LOAD GUARD
-scheduling          auto;       // see testCase/openfoam/system/paramDict and README 5.1
-terminateWait       120;        // -X: seconds to wait for the solver to end after ABORT (see testCase/openfoam/system/paramDict)
-smokeCases          2;
-smokeWait           120;
-
+smokeCases          1;          // the cheapest case starts first: a broken image or mount shows up at once
+smokeWait           180;
+terminateWait       60;         // -X: seconds the solver gets to stop after ABORT
 nodeLoadGuard       true;
-nodeLoadMargin      0;
-nodeLoadInterval    5;
-capacityWaitReport  true;
+logTimeZone         UTC;
 
-// MESH
-meshFile    "Mesh/h0R19.geo";
-meshOut     "Mesh/h0R19_OF.msh";
-
-// COMMENTS
-runComment  "Primal Solution";
-runTag      "1e-7, Primal tolerance";
-authorNote  "Su2021; Wu2015";
-
-// OPTIONAL IDENTITY OVERRIDES
-// runUser        dafoamuser;
-// nodeIp         192.168.1.10;
-// sshIp          192.168.1.20;
-// identitySource container;
-// node           dafoamuser@192.168.1.10;
-
-// PARAMETERS
-parameters (T);
-T (0 20 50 100 300 400);
-
-// CONTAINER WORKERS
+// ---- container workers ------------------------------------------------------------------------------------------
 workerRuntime          container;
-containerImage         dafoam-stable:v6;
-containerUser          dafoamuser;
-containerSource        auto;
-containerMount         /home/dafoamuser/mount;
-containerEnvScript     /home/dafoamuser/dafoam/loadDAFoam.sh;
-containerGroup         daFoamReadWrite;
-containerShmSize       4g;
-containerAllmake       true;
-containerAllmakeLocal false;       // not used by the Python master
-containerAllmakeTimeout 900;
-containerKeepOnFailure true;
+containerImage         opencfd/openfoam-default:2406;   // any image with OpenFOAM (DAFoam: dafoam-stable:v6)
+containerUser          root;                             // user inside the image (DAFoam: dafoamuser)
+containerSource        auto;                             // tree of the node mounted into the container; tempRoot of
+                                                         // every node must lie inside it (auto = $HOME/AM24D038/DAFoam)
+containerMount         /mnt/work;                        // where it appears inside the container
+containerEnvScript     /usr/lib/openfoam/openfoam2406/etc/bashrc;   // sourced before the case (DAFoam: loadDAFoam.sh)
+containerShmSize       1g;
+containerAllmake       never;   // a stock image has nothing to compile; a solver you build yourself: auto / always
+containerKeepOnFailure true;    // a failed case leaves its container for inspection (--clean-containers removes it)
 
 // ************************************************************************* //

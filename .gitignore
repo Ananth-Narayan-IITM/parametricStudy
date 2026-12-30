@@ -26,22 +26,6 @@ testCase/*/tags/*/dynamicCode/
 testCase/*/tags/*/calculationScript.backup
 testCase/*/tags/*/\[backup*\]*/
 
-# DAFoam container example generated mesh/time/output
-testCase/container/Mesh/*.msh
-testCase/container/tags/*/Mesh/*.msh
-testCase/container/0/
-testCase/container/tags/*/0/
-testCase/container/*.foam
-testCase/container/tags/*/*.foam
-testCase/container/mphys.html
-testCase/container/tags/*/mphys.html
-testCase/container/OptView.hst
-testCase/container/tags/*/OptView.hst
-testCase/container/[0-9]*/
-testCase/container/tags/*/[0-9]*/
-testCase/container/postProcessing/
-testCase/container/tags/*/postProcessing/
-testCase/container/tags/*/dynamicCode/
 
 # The default model of a PC (allParametric --calibrate ... --default) is local data, not code
 legacy/core/model/*.csv
@@ -72,3 +56,9 @@ __pycache__/
 testCase/openfoam/parametricHistory.txt
 testCase/openfoam/parametricObservations.*
 testCase/openfoam/parametricStudy.xlsx
+
+# Container example: what a run or the notes create
+testCase/container/parametric*
+testCase/container/paramTimings/
+testCase/container/tags/*/log.*
+testCase/container/tags/*/{0,processor*,constant/polyMesh}/

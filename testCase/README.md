@@ -4,7 +4,7 @@
 testCase/
 ├── examples/    # self-contained scenarios, no OpenFOAM needed: start here
 ├── openfoam/    # the real EHD OpenFOAM case (tags coarse and fine)
-└── container/   # reduced DAFoam topology-optimisation case (container runtime)
+└── container/   # generic cavity study for the container runtime; also the example of notes and PDF
 ```
 
 ## examples/
@@ -31,7 +31,7 @@ cases in about one minute) and with the fake-solver suite on `pascal`.
 
 ## container/
 
-DAFoam case with `workerRuntime container`: one container per node (prepared when the scheduler first sends a case
-there), `./Allmake` once for a new container or changed sources, every case with `docker exec` (see the README,
-"Container runtime").  `nodes.conf` lists `node1`; its `tempRoot` must lie inside `containerSource`.  Tested for real
-on `node1`, `node3` (image `dafoam-stable:v6`): one case with 2 ranks takes 2 min 40 s, two at once 3 min 20 s.
+A generic lid-driven cavity (`icoFoam`, blockMesh; tags `coarse` and `fine`, 8 cases) for `workerRuntime container`: one
+container per node, any OpenFOAM image, `tempRoot` inside `containerSource` written with `$HOME`.  `run.sh` (default
+`local`, no docker; `run.sh container` for the real runtime) tries nearly every option, including the notes and the
+PDF.  See [container/README.md](container/README.md).

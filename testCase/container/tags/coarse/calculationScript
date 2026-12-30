@@ -1,0 +1,17 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      calculationScript;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// The parameters of the study; allParametric rewrites these lines in every case.
+U   1;          // speed of the moving lid [m/s]
+nu  0.01;       // kinematic viscosity [m2/s]
+
+// The mesh (not a parameter of this study; a constant of the tag):
+N   20;         // cells along each side
+
+// ************************************************************************* //

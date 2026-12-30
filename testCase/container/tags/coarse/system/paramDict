@@ -1,0 +1,22 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      paramDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// Tag coarse.  Per-tag keys; the suite keys are in system/paramDict of the study.
+solver      icoFoam;
+processors  2;                  // the tags of one study may use different rank counts
+
+parameters  (U nu);
+U   (1 2);
+nu  (0.01 0.005);
+
+runComment  "Lid-driven cavity, 20 x 20 cells";
+runTag      "coarse mesh";
+authorNote  "U is the lid speed [m/s], nu the viscosity [m2/s]; Re = U L / nu";
+
+// ************************************************************************* //

@@ -1,0 +1,18 @@
+{
+  "title": "Lid-driven cavity: observations",
+  "subtitle": "{study}: {ncases} cases in {ntags} tags ({done} done), {nobs} observations",
+  "header": "{study} · {tags}",
+  "footer": "{program} {version} · {date} · page {page} of {pages}",
+  "logo": "",
+  "page": "A4",
+  "orientation": "portrait",
+  "font": "Helvetica",
+  "fontSize": 10,
+  "margin_mm": 16,
+  "author": "",
+  "colors": {},
+  "latexPreamble": "\\newcommand{\\Reynolds}{\\mathrm{Re}}",
+  "sections": ["identification", "tags", "cases", "observations"],
+  "intro": "**coarse** ({coarse.cases} cases, {coarse.parameters}): {coarse.comment}\n\n**fine** ({fine.cases} cases, {fine.parameters}): {fine.comment}\n\nReynolds number of a case: $\\Reynolds = U L / \\nu$ with $L = 0.1\\,\\mathrm{m}$.",
+  "tagBlock": "{tag.comment}\n\n*{tag.note}*"
+}
