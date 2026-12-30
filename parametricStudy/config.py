@@ -574,7 +574,17 @@ class Study:
         geo = foamdict.as_list(e.get("geoParameters")) or (
             names if "meshParameters" in e and "parameters" not in e else []
         )
-        combos, dups = self._combos(name, e, names, keep_duplicates=self.settings.continue_from_previous)
+        # constants: a required parameter that is not varied but has one value in paramDict (``Pr 1e4;``) is added to
+        # every case, also to every row of ``sets``, so the rows only hold what changes
+        fixed = {
+            r: foamdict.as_list(e.get(r))[0]
+            for r in foamdict.as_list(e.get("requiredParameters"))
+            if r not in names and len(foamdict.as_list(e.get(r))) == 1
+        }
+        combos, dups = self._combos(
+            name, e, names, keep_duplicates=self.settings.continue_from_previous, fixed=list(fixed.values())
+        )
+        names = [*names, *fixed]
         return TagSpec(
             name=name,
             root=root,
@@ -596,7 +606,11 @@ class Study:
 
     @staticmethod
     def _combos(
-        tag: str, e: dict[str, Any], names: list[str], keep_duplicates: bool = False
+        tag: str,
+        e: dict[str, Any],
+        names: list[str],
+        keep_duplicates: bool = False,
+        fixed: list[str] | None = None,
     ) -> tuple[list[list[str]], list[list[str]]]:
         """@brief Cartesian product or explicit ``sets``, without duplicates."""
         if not names:
@@ -622,6 +636,7 @@ class Study:
                     )
                 lists.append(v)
             raw = [list(c) for c in itertools.product(*lists)]
+        raw = [[*r, *(fixed or [])] for r in raw]
         seen: set[tuple[str, ...]] = set()
         out: list[list[str]] = []
         dups: list[list[str]] = []
@@ -752,8 +767,8 @@ class Study:
                         "error",
                         f"tag '{t.name}': requiredParameters {' '.join(lacking)} not in the parameters of paramDict "
                         f"({' '.join(t.param_names)})",
-                        "state them in parameters (and give their values) instead of relying on the value in "
-                        "calculationScript or the mesh file; or remove them from requiredParameters",
+                        "a constant: give it one value (e.g.  Pr 1e4;); a varied one: put it in parameters; "
+                        "or remove it from requiredParameters",
                     )
                 )
             if t.duplicates:

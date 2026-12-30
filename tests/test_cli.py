@@ -345,3 +345,25 @@ def test_required_parameters_stop_a_study_that_forgot_one(tmp_path):
     assert cli(ok, "-y").returncode == 0
     none = make_suite(tmp_path / "s3", tags=("a",), m="1 2", t="1")
     assert cli(none, "-y").returncode == 0, "without the entry nothing is monitored"
+
+
+def test_a_required_constant_is_added_to_every_case_and_every_sets_row(tmp_path):
+    from conftest import make_suite
+
+    from parametricStudy.config import Study
+
+    extra = "requiredParameters (M T Pr K);\nPr 1e4;\nK (7);\nparameters (M T);\nsets ((1 2) (3 4));\n"
+    root = make_suite(tmp_path / "s", tags=("a",), m="1 2", t="1", tag_extra=extra)
+    t = Study(root).tag("a")
+    assert t.param_names == ["M", "T", "Pr", "K"], t.param_names
+    assert t.combos == [["1", "2", "1e4", "7"], ["3", "4", "1e4", "7"]], t.combos
+    assert cli(root, "-k").returncode in (0, 1) and "requiredParameters" not in cli(root, "-k").stdout
+    bad = make_suite(
+        tmp_path / "s2",
+        tags=("a",),
+        m="1 2",
+        t="1",
+        tag_extra="requiredParameters (M T Pr);\nPr (1 2);\nparameters (M T);\nsets ((1 2));\n",
+    )
+    out = cli(bad, "-k")
+    assert out.returncode != 0 and "requiredParameters Pr" in out.stdout + out.stderr

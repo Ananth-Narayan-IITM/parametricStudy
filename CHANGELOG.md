@@ -17,6 +17,8 @@
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
 * `testCase/openfoam` and `testCase/container` are plain studies again: `run.sh` and the READMEs were removed (the
   options are documented in the main README); `testCase/benchmark` was removed as no longer needed.
+* Constants: a name in `requiredParameters` that is not in `parameters` but has one value in paramDict (`Pr 1e4;`) is
+  added to every case and to every row of `sets`, so `sets` only lists what varies and the check is satisfied.
 * A node that answers but has too little free disk (`minFreeDiskGB`, default 2) or a temp folder it cannot write is now
   shown as `UNUSABLE` with the reason, no longer as `OFFLINE` (which means: no answer). The stop message when no node
   can take a case says so instead of "no node answers".

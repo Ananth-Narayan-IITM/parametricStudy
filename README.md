@@ -104,7 +104,11 @@ or by every finished run if you set `updateDefaultModel true;` (default: false).
 
 To never forget a parameter (its value would silently come from `calculationScript` or the mesh file), list the
 important ones in paramDict: `requiredParameters (U nu);`. The check fails and no case starts when a tag does not
-name them in `parameters`. Without the entry nothing is monitored.  `--show-timings` shows ranking, case costs, error of the predictions and the
+name them in `parameters`. Without the entry nothing is monitored.
+
+A required name that does **not** vary is a constant: give it one value and leave it out of `parameters` and `sets`
+(`requiredParameters (Ra Pr M);  Pr 1e4;  M 10;`).  It is added to every case, also to every row of `sets`, written
+into the case like any parameter and shown in the tables, history and notes (after the varied ones).  `--show-timings` shows ranking, case costs, error of the predictions and the
 estimates of the waiting cases; `-C` measures node speed and the slowdown under load (see below).
 
 ## When somebody else uses your node
