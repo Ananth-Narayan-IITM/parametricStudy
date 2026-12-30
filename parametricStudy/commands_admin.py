@@ -96,7 +96,11 @@ def cmd_check(ctx: Ctx) -> int:
                     ui.info(
                         f"{n.name}: solver build is current (no compile at the first case)"
                         if st == "current"
-                        else f"{n.name}: the solver will be compiled at the first case ({st or 'state unknown'})"
+                        else (
+                            f"{n.name}: a container is made at the first case, nothing is compiled (containerAllmake never)"
+                            if eng.containers.allmake == "never"
+                            else f"{n.name}: the solver will be compiled at the first case ({st or 'state unknown'})"
+                        )
                     )
             elif solver and n.spec.env_script != "none":
                 r = n.tp.run(f". '{n.spec.env_script}' >/dev/null 2>&1; command -v {solver} >/dev/null 2>&1")

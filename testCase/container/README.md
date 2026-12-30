@@ -22,7 +22,8 @@ testCase/container/
 
 ```bash
 bash testCase/container/run.sh              # "local": the same study on this PC, no docker (source OpenFOAM first)
-bash testCase/container/run.sh container    # the real runtime; edit system/nodes.conf and paramDict first
+bash testCase/container/run.sh container-local  # the real runtime (docker) on THIS PC only: verify image and env script
+bash testCase/container/run.sh container    # the real runtime on the nodes; edit system/nodes.conf and paramDict first
 ```
 
 `run.sh` does: help, `-k`, `-m` (every tag, case and gap), `-P`, `-n`, calibration with the study's own cases (`-C cav1

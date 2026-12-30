@@ -18,7 +18,7 @@ for tool in simpleFoam gmsh gmshToFoam blockMesh mpirun foamDictionary; do
 done
 
 rm -rf "$STUDY"; mkdir -p "$WORK"
-cp -r "$HERE" "$STUDY"; rm -f "$STUDY/run.sh" "$STUDY/README.md"
+copy_study "$HERE" "$STUDY"
 # a small PC is enough: two cases at a time
 sed -i 's/^maxConcurrentCases .*/maxConcurrentCases  2;/' "$STUDY/system/paramDict"
 if [ "$MODE" != big ]; then

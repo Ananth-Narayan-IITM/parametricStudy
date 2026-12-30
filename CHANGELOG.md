@@ -15,6 +15,11 @@
   cards for the notes. Template placeholders: `{study} {tags} {ncases} {done} {nobs} ...` and `{TAGNAME.comment}`,
   `.note`, `.runTag`, `.type`, `.ranks`, `.parameters`, `.cases`, `.done`; `intro` and `tagBlock` are markdown texts.
   `testCase/openfoam` has a template and note-taking steps in `run.sh`.
+* `testCase/container`: the container values are those of the DAFoam image (user, mount, `loadDAFoam.sh`); stock-image
+  values are in comments. `-k` checks that `containerEnvScript` exists in the image (a wrong one gave "foamDictionary:
+  command not found" in every case). `run.sh container-local` runs the whole scenario in the real container on this PC.
+  `run.sh` (both examples) copies only the delivered study, not the folders earlier runs left there. `-k` no longer says
+  "will be compiled" with `containerAllmake never`.
 * Without `rsync` on the machine that runs allParametric (for example inside a container) files are moved with `tar`
   over ssh, automatically; before every case failed with "rsync is not installed". The node side is unchanged: the job
   folder lies on the node host, the results are copied from the host, not from inside the container.

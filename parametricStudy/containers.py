@@ -139,6 +139,17 @@ class ContainerManager:
             )
         if not n.tp.run(f"docker image inspect {shlex.quote(self.image)} >/dev/null 2>&1").ok:
             return f"docker image '{self.image}' not available (docker missing, no permission or image not loaded)"
+        if (
+            self.env_script
+            and not n.tp.run(
+                f"docker run --rm --entrypoint test {shlex.quote(self.image)} -f {shlex.quote(self.env_script)}"
+            ).ok
+        ):
+            return (
+                f"containerEnvScript {self.env_script} does not exist in the image {self.image}: OpenFOAM would not "
+                "be loaded and the case stops with 'foamDictionary: command not found' "
+                "(DAFoam image: /home/dafoamuser/dafoam/loadDAFoam.sh)"
+            )
         if not n.tp.run(f"test -d {shlex.quote(src)} && test -w {shlex.quote(src)}").ok:
             return f"containerSource {src} is missing or not writable"
         return ""

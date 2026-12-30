@@ -11,3 +11,9 @@ STUDY="$WORK/study"
 setup_study() { rm -rf "$STUDY"; mkdir -p "$WORK"; cp -r "$1/study" "$STUDY"; }
 step() { printf '\n\033[1m### %s\033[0m\n' "$*"; }
 ps() { printf '$ allParametric %s\n' "$*"; "$PS" "$STUDY" "$@"; }
+# copy_study SRC DEST: the delivered study only, never what earlier runs left in the source folder
+copy_study() {
+    mkdir -p "$2"
+    tar -C "$1" -cf - --exclude='parametric*' --exclude='paramTimings' --exclude='paramDatabase' --exclude='coreScalingLogs' \
+        --exclude='processor*' --exclude='log.*' --exclude='*.xlsx' --exclude='*.pdf' --exclude='run.sh' --exclude='README.md' . | tar -C "$2" -xf -
+}

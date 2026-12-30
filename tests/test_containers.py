@@ -34,6 +34,8 @@ if a[0] == "inspect":
     if not os.path.exists(os.path.join(st, n)):
         sys.exit(1)
     print("true" if "Running" in fmt else open(os.path.join(st, n)).read().strip()); sys.exit(0)
+if a[0] == "run" and "--rm" in a:  # a one-off check inside the image (the env script exists)
+    sys.exit(1 if os.environ.get("FAKE_NO_ENVSCRIPT") else 0)
 if a[0] == "run":
     n = a[a.index("--name") + 1]
     open(os.path.join(st, n), "w").write(img()); os.makedirs(os.path.join(st, n + ".home"), exist_ok=True)
@@ -399,3 +401,11 @@ def test_smoke_test_waits_for_the_containers_of_its_nodes(run, tmp_path, monkeyp
     assert set(states(root).values()) == {"DONE"}
     assert "preparing the container for the smoke test" in out
     assert e.built == 2 and len(e.containers()) == 2
+
+
+def test_check_finds_an_env_script_that_is_not_in_the_image(run, tmp_path, monkeypatch):
+    e = Env(tmp_path, monkeypatch)
+    root = e.study("noenv")
+    monkeypatch.setenv("FAKE_NO_ENVSCRIPT", "1")
+    rc, out = run(root, "-k")
+    assert rc == 1 and "containerEnvScript" in out and "foamDictionary: command not found" in out, out

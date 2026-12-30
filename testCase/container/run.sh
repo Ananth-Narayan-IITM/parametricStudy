@@ -2,6 +2,8 @@
 # Tries (almost) every option of allParametric on the cavity study, in a throw-away copy (this folder stays clean).
 #
 #   bash run.sh            "local": the SAME study on this PC without docker (OpenFOAM on PATH: source its bashrc first)
+#   bash run.sh container-local   the real container runtime with docker on THIS PC only (the node "local"): verify the
+#                          image, the env script and the whole scenario here before using other nodes
 #   bash run.sh container  the real container runtime: edit system/nodes.conf and paramDict (image, source) first;
 #                          every node needs docker, the image and ssh access;  -k says what is missing
 #
@@ -12,7 +14,17 @@ source "$HERE/../examples/_common.sh"
 MODE=${1:-local}
 
 rm -rf "$STUDY"; mkdir -p "$WORK"
-cp -r "$HERE" "$STUDY"; rm -f "$STUDY/run.sh" "$STUDY/README.md"
+copy_study "$HERE" "$STUDY"
+if [ "$MODE" = container-local ]; then
+    command -v docker >/dev/null || { echo "docker not found"; exit 1; }
+    SRC="$WORK/containerSource"; mkdir -p "$SRC"
+    # the user inside the container must be able to write the tree: its group (containerGroup) or everybody
+    G=$(awk '$1=="containerGroup" {gsub(";","",$2); print $2}' "$STUDY/system/paramDict")
+    if [ -n "$G" ] && chgrp "$G" "$SRC" 2>/dev/null; then chmod 2775 "$SRC"; else chmod 777 "$SRC"; fi
+    printf 'local local 0 auto %s/.parametricWork none\n' "$SRC" > "$STUDY/system/nodes.conf"
+    sed -i "s|^containerSource .*|containerSource $SRC;|" "$STUDY/system/paramDict"
+    echo "calibrationIdleMax 100;" >> "$STUDY/system/paramDict"
+fi
 if [ "$MODE" = local ]; then
     for tool in blockMesh icoFoam mpirun foamDictionary; do
         command -v "$tool" >/dev/null || { echo "$tool not found: source the OpenFOAM environment first"; exit 1; }
@@ -24,7 +36,7 @@ if [ "$MODE" = local ]; then
 fi
 
 step "help"; ps -h | head -8
-step "check the configuration, the nodes (container mode: docker, image, source tree)"; ps -k || [ "$MODE" = container ]
+step "check the configuration, the nodes (container mode: docker, image, source tree)"; ps -k || [ "$MODE" = container ]  # container: nodes you still have to prepare may fail the check
 step "what the study is: every tag with its comments, every case, the numbering"; ps -m
 step "plan: which case would start where"; ps -P
 step "dry run: nothing starts"; ps -n -y
@@ -66,7 +78,7 @@ ps --pdf-template-init 2>&1 | tail -1 || true
 
 step "Excel report"; ps --excel "$WORK/report.xlsx"
 step "what is left on the nodes (nothing is removed with -n)"; ps --clean-nodes -n
-[ "$MODE" = container ] && { step "kept containers"; ps --clean-containers -n; }
+[ "$MODE" != local ] && { step "kept containers"; ps --clean-containers -n; }
 
 step "clean: results, tables and the timing model (the notes are never removed)"; ps -x --model -y
 ls "$STUDY"

@@ -35,15 +35,19 @@ nodeLoadGuard       true;
 logTimeZone         UTC;
 
 // ---- container workers ------------------------------------------------------------------------------------------
+// The values below are those of the DAFoam image (OpenFOAM is loaded by its loadDAFoam.sh).  A stock OpenFOAM image:
+//   containerImage opencfd/openfoam-default:2406;  containerUser root;  containerMount /mnt/work;
+//   containerEnvScript /usr/lib/openfoam/openfoam2406/etc/bashrc;
 workerRuntime          container;
-containerImage         opencfd/openfoam-default:2406;   // any image with OpenFOAM (DAFoam: dafoam-stable:v6)
-containerUser          root;                             // user inside the image (DAFoam: dafoamuser)
+containerImage         dafoam-stable:v6;
+containerUser          dafoamuser;                       // user inside the image
 containerSource        auto;                             // tree of the node mounted into the container; tempRoot of
                                                          // every node must lie inside it (auto = $HOME/AM24D038/DAFoam)
-containerMount         /mnt/work;                        // where it appears inside the container
-containerEnvScript     /usr/lib/openfoam/openfoam2406/etc/bashrc;   // sourced before the case (DAFoam: loadDAFoam.sh)
+containerMount         /home/dafoamuser/mount;           // where it appears inside the container
+containerEnvScript     /home/dafoamuser/dafoam/loadDAFoam.sh;   // sourced inside the container before the case
+containerGroup         daFoamReadWrite;                  // group that may write the shared tree (see the README)
 containerShmSize       1g;
-containerAllmake       never;   // a stock image has nothing to compile; a solver you build yourself: auto / always
+containerAllmake       never;   // the cavity needs nothing compiled; a solver of your own in the source tree: auto / always
 containerKeepOnFailure true;    // a failed case leaves its container for inspection (--clean-containers removes it)
 
 // ************************************************************************* //
