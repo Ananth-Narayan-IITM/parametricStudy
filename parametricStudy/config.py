@@ -860,38 +860,39 @@ class Study:
                     run_text = ""
                 if t.chain:
                     text = "".join(
-                        f.read_text(errors="replace")
+                        "\n".join(
+                            ln
+                            for ln in f.read_text(errors="replace").splitlines()
+                            if not ln.lstrip().startswith("#")
+                        )
                         for f in (t.root / "AllrunSimple", t.root / t.run_script, t.root / "preProcessing")
                         if f.is_file()
                     )
                     if "PS_CHAIN" not in text:
-                        ic = re.findall(
-                            r"\b(setFields|setExprFields|funkySetFields|potentialFoam|mapFields)\b", text
-                        )
-                        mesh = re.findall(
-                            r"\b(gmshToFoam|blockMesh|renumberMesh|snappyHexMesh|extrudeMesh|fluentMeshToFoam)\b",
-                            text,
-                        )
-                        if ic:
-                            issues.append(
-                                Issue(
-                                    "warn",
-                                    f"tag '{t.name}': continueFromPrevious, and the case script runs {ic[0]}: it would "
-                                    "reset the solution the chain hands over",
-                                    f'skip it in a continuation:  [ -n "$PS_CHAIN" ] || {ic[0]}   (PS_CHAIN=1, '
-                                    "PS_CHAIN_FROM=<previous case> are set from the second case on)",
+                        risky = sorted(
+                            set(
+                                re.findall(
+                                    r"\b(setFields|setExprFields|funkySetFields|potentialFoam|mapFields|gmshToFoam|"
+                                    r"blockMesh|renumberMesh|snappyHexMesh|extrudeMesh|fluentMeshToFoam|"
+                                    r"changeDictionary)\b",
+                                    text,
                                 )
                             )
-                        if mesh:
-                            issues.append(
-                                Issue(
-                                    "warn",
-                                    f"tag '{t.name}': continueFromPrevious, and the case script runs {mesh[0]}: the "
-                                    "fields of the previous result belong to the cell order of ITS mesh",
-                                    "a continuation reuses the mesh it is given (constant/polyMesh of the previous "
-                                    f'case): skip meshing and renumbering,  [ -n "$PS_CHAIN" ] || {mesh[0]}',
-                                )
+                        )
+                        issues.append(
+                            Issue(
+                                "error",
+                                f"tag '{t.name}': continueFromPrevious {'first' if t.fan else 'true'}, but the case "
+                                f"script never looks at PS_CHAIN"
+                                + (f" and runs {', '.join(risky)}" if risky else "")
+                                + ": it would mesh and seed again and overwrite the solution handed over "
+                                "(the fields follow the cell order of the previous mesh)",
+                                "guard the commands that mesh, seed or renumber, as in "
+                                "testCase/container/tags/lidFan/AllrunSimple:  "
+                                'if [ -n "${PS_CHAIN:-}" ]; then (continuation of $PS_CHAIN_FROM: skip them) '
+                                "else (mesh, setExprFields ...) fi",
                             )
+                        )
                 if "runDetails.sh" in run_text or "run_detailed_case" in run_text:
                     issues.append(
                         Issue(

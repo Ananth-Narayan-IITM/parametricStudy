@@ -38,6 +38,11 @@
 * testCase: example `14_continue_fan_out` (stand-in solver: parent, parallel children, `-R`, failing parent), example 12
   explains the chain in its paramDict and Allrun, and the tag `lidFan` of `testCase/container` is a real OpenFOAM
   fan-out (cavity, lid speed 1 to 4; its `AllrunSimple` skips meshing when `PS_CHAIN` is set).
+* continueFromPrevious (`true` and `first`): `-k` and every run now **refuse** a tag whose case script never mentions
+  `PS_CHAIN` in a code line (before it only warned, and only for some commands). Such a script meshes and seeds again in
+  every continuation: the new mesh is in the original cell order while the previous fields follow the renumbered one, so
+  the fields end up on the wrong cells (seen on a real EHD study). The message lists the commands it found and points to
+  `testCase/container/tags/lidFan/AllrunSimple`.
 * `-c CASE` follows a RUNNING case live (like `tail -f` of its log on the node, ending with the case or Ctrl-C) when one
   case is named and a terminal is attached; `--no-follow` prints the last 20 lines as before.
 * The "exceeded its capacity" warning is printed only for a node where our cases are running, and only when the other

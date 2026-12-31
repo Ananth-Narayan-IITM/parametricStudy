@@ -138,7 +138,19 @@ fi
 [ -n "$PS_CHAIN" ] || renumberMesh -overwrite
 ```
 
-`-k` warns when a chain script runs one of them, or a mesh command, without mentioning `PS_CHAIN`.  `-R` of a case in the middle of a chain says which later cases were computed from its old result.
+`-k` (and every run) **refuses** a chain or fan-out whose case script (`AllrunSimple`, the run script or `preProcessing`) never
+mentions `PS_CHAIN` in a code line (a comment does not count): nothing starts, the error names the mesh and seed commands
+it found and points to `testCase/container/tags/lidFan/AllrunSimple`, the example to copy:
+
+```bash
+if [ -n "${PS_CHAIN:-}" ]; then
+    echo "continuation of $PS_CHAIN_FROM: mesh and fields come from the previous result"
+else
+    blockMesh          # or gmsh, gmshToFoam, setExprFields ...
+fi
+```
+
+  `-R` of a case in the middle of a chain says which later cases were computed from its old result.
 
 ## Scheduling
 

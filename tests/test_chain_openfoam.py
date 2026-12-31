@@ -27,6 +27,8 @@ def chain_study(tmp_path: Path, fmt: str, speeds=SPEEDS, name="chain") -> Path:
     root = tmp_path / name
     shutil.copytree(SRC, root, ignore=shutil.ignore_patterns("parametric*", "paramTimings"))
     (root / "system" / "nodes.conf").write_text("local local 0 4 auto\n")
+    # the case script of a continuation: the one delivered with the example (PS_CHAIN guards meshing)
+    shutil.copy(SRC.parent / "lidFan" / "AllrunSimple", root / "AllrunSimple")
     cd = root / "system" / "controlDict"
     t = cd.read_text()
     t = re.sub(r"^writeFormat\s+\w+;", f"writeFormat {fmt};", t, flags=re.M)

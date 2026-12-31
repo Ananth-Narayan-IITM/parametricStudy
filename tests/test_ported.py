@@ -93,6 +93,7 @@ n=0; [ -f 0/count ] && n=$(cat 0/count)
 M=$(grep -E '^M[[:space:]]' calculationScript | awk '{print $2}' | tr -d ';')
 [ "$M" = 99 ] && { echo "fake solver failure" >&2; exit 1; }
 mkdir -p 10/uniform; echo $((n + 1)) > 10/count; echo "M=$M" > 10/result
+if [ -n "${PS_CHAIN:-}" ]; then :; fi   # the case script knows about continuations (-k insists on it)
 """
 
 
@@ -237,7 +238,7 @@ def test_chain_is_refused_with_a_moving_geo_parameter_and_with_screening(run, tm
 
 def test_chain_with_no_written_time_explains(run, tmp_path):
     root = make_plain(tmp_path, [1, 2])
-    write_allrun(root, "mkdir -p 0.orig; echo ok > result.txt\n")
+    write_allrun(root, 'if [ -n "${PS_CHAIN:-}" ]; then :; fi\nmkdir -p 0.orig; echo ok > result.txt\n')
     rc, out = run(root, "-y")
     assert rc != 0 and "no written time to continue from" in out
 
@@ -580,18 +581,36 @@ def test_the_chain_works_in_the_container_runtime(run, tmp_path, monkeypatch):
     ]
 
 
-def test_check_warns_when_a_chain_script_resets_the_initial_condition(run, tmp_path):
-    root = make_plain(tmp_path, [1, 2])
-    (root / "AllrunSimple").write_text("#!/bin/bash\nsetExprFields\n")
+@pytest.mark.parametrize("mode", ["true", "first"])
+def test_a_chain_script_that_ignores_ps_chain_is_an_error_and_nothing_starts(run, tmp_path, mode):
+    root = make_plain(tmp_path, [1, 2], extra_main=f"continueFromPrevious {mode};")
+    (root / "AllrunSimple").write_text("#!/bin/bash\nblockMesh\nsetExprFields\nrenumberMesh -overwrite\n")
+    (root / "Allrun").write_text('#!/bin/bash\ncd "$(dirname "$0")"; exec ./AllrunSimple\n')
     rc, out = run(root, "-k")
-    assert "setExprFields" in out and "PS_CHAIN" in out, out
-    (root / "AllrunSimple").write_text("#!/bin/bash\nblockMesh\nrenumberMesh -overwrite\n")
-    rc, out = run(root, "-k")
-    assert "cell order of ITS mesh" in out and "blockMesh" in out, out
-    (root / "AllrunSimple").write_text('#!/bin/bash\n[ -n "$PS_CHAIN" ] || setExprFields\n')
-    (root / "Allrun").write_text('#!/bin/bash\n# uses PS_CHAIN\ncd "$(dirname "$0")"; ./AllrunSimple\n')
-    rc, out = run(root, "-k")
-    assert "reset the solution" not in out, out
+    assert rc == 1 and "never looks at PS_CHAIN" in out, out
+    assert f"continueFromPrevious {mode}" in out and "blockMesh" in out and "setExprFields" in out, out
+    assert "testCase/container/tags/lidFan/AllrunSimple" in out, "the user is pointed to the example"
+    rc, out = run(root, "-y")
+    assert rc != 0 and "never looks at PS_CHAIN" in out, out
+    assert not (root / "parametricStudy").exists() or not any((root / "parametricStudy").iterdir()), (
+        "no case was started"
+    )
+    # a mention in a comment is not a guard
+    (root / "AllrunSimple").write_text("#!/bin/bash\n# PS_CHAIN is explained elsewhere\nblockMesh\n")
+    assert "never looks at PS_CHAIN" in run(root, "-k")[1]
+    # the guard of the example is accepted
+    guard = 'if [ -n "${PS_CHAIN:-}" ]; then\n    echo continuation of "$PS_CHAIN_FROM"\nelse\n    blockMesh\nfi\n'
+    (root / "AllrunSimple").write_text("#!/bin/bash\n" + guard)
+    assert "never looks at PS_CHAIN" not in run(root, "-k")[1]
+
+
+def test_the_delivered_lidfan_script_passes_the_check():
+    from pathlib import Path
+
+    text = (
+        Path(__file__).resolve().parent.parent / "testCase/container/tags/lidFan/AllrunSimple"
+    ).read_text()
+    assert 'if [ -n "${PS_CHAIN:-}" ]; then' in text
 
 
 def test_rerunning_a_case_in_the_middle_of_a_chain_says_what_is_stale(run, tmp_path):
