@@ -269,6 +269,7 @@ class UI:
         rows: Sequence[Sequence[object]],
         status_col: str | None = None,
         right: Sequence[str] = (),
+        sections: Sequence[object] | None = None,
     ) -> None:
         """@brief Print a table.
 
@@ -277,6 +278,7 @@ class UI:
         @param rows Cell values.
         @param status_col Column whose values are coloured as case states.
         @param right Columns to right-align (numbers).
+        @param sections One key per row: a separator line is drawn wherever the key changes.
         """
         tbl = Table(
             title=title or None,
@@ -288,7 +290,9 @@ class UI:
         )
         for c in columns:
             tbl.add_column(c, justify="right" if c in right else "left", overflow="fold")
-        for r in rows:
+        for i, r in enumerate(rows):
+            if sections is not None and i > 0 and sections[i] != sections[i - 1]:
+                tbl.add_section()
             cells: list[object] = []
             for c, v in zip(columns, r):
                 if c == status_col:

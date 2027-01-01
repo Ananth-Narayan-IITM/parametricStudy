@@ -7,6 +7,7 @@ import argparse
 import itertools
 import shlex
 import sys
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -16,7 +17,7 @@ from . import history
 from .config import Study
 from .model import Model
 from .ui import UI
-from .util import file_lock
+from .util import file_lock, fmt_duration
 
 
 class UserError(Exception):
@@ -150,13 +151,35 @@ class Ctx:
     def exclusive(self) -> Iterator[None]:
         """@brief Hold the study lock: only one command that changes the study at a time.
 
-        @throws UserError when a run (or another editing command) holds it.
+        With ``--wait [SEC]`` (or ``lockWait`` in paramDict) a busy study is not an error: the command tries again
+        every SEC seconds and starts when the other run or edit is over (like a package manager waiting for the
+        dpkg lock).  Ctrl-C stops the waiting.
+
+        @throws UserError when a run (or another editing command) holds it and no waiting was asked for.
         """
-        with file_lock(self.root / "parametricSuite" / "study.lock", blocking=False) as got:
-            if not got:
+        arg = getattr(self.args, "wait", None)
+        every = float(arg) if arg is not None else self.study.settings.lock_wait
+        began = time.time()
+        tries = 0
+        while True:
+            with file_lock(self.root / "parametricSuite" / "study.lock", blocking=False) as got:
+                if got:
+                    if tries:
+                        self.ui.ok(f"the study is free after {fmt_duration(time.time() - began)}: starting")
+                    self.recover_interrupted()
+                    yield
+                    return
+            if every <= 0:
                 raise UserError(
                     "another run or edit is using this study (parametricSuite/study.lock)",
-                    "wait for it, or stop it, before starting a second one",
+                    "wait for it, or stop it, before starting a second one; or let this command wait: --wait [SEC]",
                 )
-            self.recover_interrupted()
-            yield
+            if tries == 0:
+                self.ui.info(
+                    f"another run or edit is using this study (parametricSuite/study.lock): trying again every "
+                    f"{every:g} s until it is over (Ctrl-C to give up)"
+                )
+            elif tries % max(1, round(300 / every)) == 0:
+                self.ui.info(f"still waiting for the study ({fmt_duration(time.time() - began)})")
+            tries += 1
+            time.sleep(every)

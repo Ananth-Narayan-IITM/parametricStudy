@@ -730,3 +730,49 @@ def test_continue_from_previous_rejects_an_unknown_word(run, tmp_path):
     root = make_plain(tmp_path, [1, 2], extra_main="continueFromPrevious sideways;")
     rc, out = run(root, "-k")
     assert rc == 1 and "unknown value" in out, out
+
+
+# ------------------------------------------------ -m: the cases grouped by the run that ran them, and -m -e (markdown)
+def two_runs(run, tmp_path):
+    root = make_plain(tmp_path, [1, 2], extra_main="")
+    assert run(root, "-y")[0] == 0
+    pd = root / "system" / "paramDict"
+    pd.write_text(pd.read_text().replace("(2 1)", "(2 1)\n(3 1)\n(4 1)\n(5 1)"))
+    rc, out = run(root, "-a", "-y")
+    assert rc == 0, out
+    return root
+
+
+def test_metadata_separates_the_runs_and_numbers_them(run, tmp_path):
+    root = two_runs(run, tmp_path)
+    rc, out = run(root, "-m")
+    assert rc == 0, out
+    rows = [ln for ln in out.split("All cases")[1].splitlines() if ln.startswith("│") and "main" in ln]
+    runs = [ln.split("│")[1].strip() for ln in rows]
+    assert runs == ["1", "1", "2", "2", "2"], runs
+    assert "├" in out.split("All cases")[1], "a separator line between the runs"
+
+
+def test_metadata_e_writes_a_markdown_file_with_one_table_per_run(run, tmp_path):
+    root = two_runs(run, tmp_path)
+    rc, out = run(root, "-m", "-e")
+    assert rc == 0 and "parametricMetadata.md" in out, out
+    md = (root / "parametricMetadata.md").read_text()
+    assert "### Run 1, started" in md and "(2 case(s): 2 DONE)" in md, md
+    assert "### Run 2, started" in md and "(3 case(s): 3 DONE)" in md, md
+    assert md.count("| case | tag | state | parameters | listed |") == 2
+    assert md.index("### Run 1") < md.index("c1 |") < md.index("### Run 2") < md.index("c5 |")
+    assert not any(ln.startswith("export PATH") for ln in out.splitlines()), "-m -e is not the PATH setup"
+    rc, out = run(root, "-m", "--export-file", "notes/overview.md")
+    assert rc == 0 and (root / "notes" / "overview.md").is_file(), out
+    assert "Run 2" in (root / "notes" / "overview.md").read_text()
+
+
+def test_metadata_puts_cases_not_run_yet_last(run, tmp_path):
+    root = make_plain(tmp_path, [1, 2], extra_main="")
+    assert run(root, "-y")[0] == 0
+    pd = root / "system" / "paramDict"
+    pd.write_text(pd.read_text().replace("(2 1)", "(2 1)\n(3 1)"))
+    rc, out = run(root, "-m", "-e")
+    md = (root / "parametricMetadata.md").read_text()
+    assert md.index("### Run 1") < md.index("### Not run yet") and "planned" in md, md

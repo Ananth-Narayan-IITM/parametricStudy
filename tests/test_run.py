@@ -384,3 +384,54 @@ def test_threads_and_binding_can_be_changed_or_left_alone(run, tmp_path):
     _env_dump_solver(root2)
     assert run(root2, "-y")[0] == 0
     assert "binding_policy" not in (root2 / "tags/a/parametricStudy/c1/env.txt").read_text()
+
+
+def _hold_lock(suite, seconds):
+    """Hold the study lock in a thread for ``seconds`` and return the thread (started once the lock is held)."""
+    import threading
+    import time
+
+    from parametricStudy.util import file_lock
+
+    held = threading.Event()
+
+    def work():
+        with file_lock(suite / "parametricSuite" / "study.lock") as got:
+            assert got
+            held.set()
+            time.sleep(seconds)
+
+    th = threading.Thread(target=work)
+    th.start()
+    assert held.wait(10)
+    return th
+
+
+def test_wait_retries_until_the_study_is_free_and_then_runs(run, suite):
+    th = _hold_lock(suite, 1.5)
+    rc, out = run(suite, "--wait", "0.3", "-y")
+    th.join()
+    assert rc == 0, out
+    assert "trying again every 0.3 s" in out and "the study is free after" in out, out
+    assert "[FAIL]" not in out, out
+    assert all(v == "DONE" for v in states(suite).values()), states(suite)
+
+
+def test_lockwait_in_paramdict_is_the_default_and_wait_zero_stops(run, suite):
+    pd = suite / "system" / "paramDict"
+    pd.write_text(pd.read_text() + "\nlockWait 0.3;\n")
+    th = _hold_lock(suite, 1.2)
+    rc, out = run(suite, "-y")
+    th.join()
+    assert rc == 0 and "the study is free after" in out, out
+    th = _hold_lock(suite, 1.2)
+    rc, out = run(suite, "--wait", "0", "-y")
+    th.join()
+    assert rc == 2 and "another run or edit is using this study" in out and "--wait" in out, out
+
+
+def test_wait_without_a_value_is_a_minute(run, suite):
+    from parametricStudy.cli import build_parser
+
+    assert build_parser().parse_args(["--wait"]).wait == 60.0
+    assert build_parser().parse_args(["--wait", "5"]).wait == 5.0

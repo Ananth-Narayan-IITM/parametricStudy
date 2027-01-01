@@ -779,38 +779,87 @@ def cmd_status(ctx: Ctx) -> int:
     return 0
 
 
+def _study_kv(ctx: Ctx) -> list[tuple[str, object]]:
+    """@brief The settings shown at the top of ``-m``."""
+    study, s = ctx.study, ctx.study.settings
+    return [
+        ("folder", study.root),
+        ("prefix", study.prefix),
+        ("tagged", study.tagged),
+        ("scheduling", s.scheduling),
+        ("distributed", s.distributed),
+        ("nodes", ", ".join(f"{n.name}({n.transport})" for n in study.nodes)),
+        ("utilizationTarget", s.utilization),
+        ("loadGuard", s.load_guard),
+        ("time zone", s.tz),
+    ]
+
+
+TAG_COLUMNS = ["tag", "listed", "type", "ranks", "parameters", "cases", "done", "runTag", "comment", "note"]
+TAG_TITLE = "Tags (every folder in tags/; 'listed' = in tagCases, the ones a run uses)"
+CASE_COLUMNS = ["run", "started", "case", "tag", "state", "parameters", "listed"]
+CASE_TITLE = "All cases of all tags, grouped by the run that ran them (existing, and planned by the paramDict of the listed tags)"
+
+
 def cmd_metadata(ctx: Ctx) -> int:
-    """@brief ``-m``: settings, tag comments, case groups and status."""
-    study, ui, s = ctx.study, ctx.ui, ctx.study.settings
+    """@brief ``-m``: settings, tag comments, case groups and status (``-e``: also written as markdown)."""
+    study, ui = ctx.study, ctx.ui
     ui.title("Study")
-    ui.kv(
-        [
-            ("folder", study.root),
-            ("prefix", study.prefix),
-            ("tagged", study.tagged),
-            ("scheduling", s.scheduling),
-            ("distributed", s.distributed),
-            ("nodes", ", ".join(f"{n.name}({n.transport})" for n in study.nodes)),
-            ("utilizationTarget", s.utilization),
-            ("loadGuard", s.load_guard),
-            ("time zone", s.tz),
-        ]
-    )
-    ui.table(
-        "Tags (every folder in tags/; 'listed' = in tagCases, the ones a run uses)",
-        ["tag", "listed", "type", "ranks", "parameters", "cases", "done", "runTag", "comment", "note"],
-        [_tag_row(study, t, True, "") for t in study.tags]
-        + [_tag_row(study, sp, False, err, name) for name, sp, err in study.unlisted_tags()],
-    )
+    ui.kv(_study_kv(ctx))
+    tag_rows = [_tag_row(study, t, True, "") for t in study.tags] + [
+        _tag_row(study, sp, False, err, name) for name, sp, err in study.unlisted_tags()
+    ]
+    ui.table(TAG_TITLE, TAG_COLUMNS, tag_rows)
     cnt = ctx.model.counts()
-    ui.kv(
-        [
-            ("timing observations", sum(cnt.values())),
-            ("tags with history", ", ".join(f"{k}:{v}" for k, v in cnt.items()) or "-"),
-        ]
-    )
-    _metadata_cases(ctx)
+    extra = [
+        ("timing observations", sum(cnt.values())),
+        ("tags with history", ", ".join(f"{k}:{v}" for k, v in cnt.items()) or "-"),
+    ]
+    ui.kv(extra)
+    rows = _metadata_cases(ctx)
+    if ctx.args.export or getattr(ctx.args, "export_file", None):
+        target = Path(getattr(ctx.args, "export_file", None) or "parametricMetadata.md")
+        if not target.is_absolute():
+            target = ctx.root / target
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(_metadata_markdown(ctx, tag_rows, extra, rows))
+        ui.ok(f"metadata written as markdown: {target}")
     return 0
+
+
+def _metadata_markdown(ctx: Ctx, tag_rows, extra, rows: list[list[object]]) -> str:
+    """@brief The ``-m`` overview as a markdown document: one table per run, so it can be edited and analysed."""
+
+    def cell(v: object) -> str:
+        return str(v).replace("|", "\\|").replace("\n", " ")
+
+    def table(cols, body) -> list[str]:
+        out = ["| " + " | ".join(cols) + " |", "|" + "|".join("---" for _ in cols) + "|"]
+        out += ["| " + " | ".join(cell(v) for v in r) + " |" for r in body]
+        return [*out, ""]
+
+    study = ctx.study
+    md = [
+        f"# Parametric study {study.root.name}",
+        "",
+        f"Written {fmt_time(now_epoch(), study.settings.tz)} by `allParametric -m -e`.",
+        "",
+    ]
+    md += ["## Study", ""] + [f"- **{k}**: {v}" for k, v in _study_kv(ctx) + list(extra)] + [""]
+    md += ["## Tags", "", *table(TAG_COLUMNS, tag_rows)]
+    md += ["## Cases, by run", ""]
+    groups: dict[tuple[str, str], list[list[object]]] = {}
+    for r in rows:
+        groups.setdefault((str(r[0]), str(r[1])), []).append(r)
+    for (run, started), rs in groups.items():
+        states: dict[str, int] = {}
+        for r in rs:
+            states[str(r[4])] = states.get(str(r[4]), 0) + 1
+        summary = ", ".join(f"{n} {k}" for k, n in sorted(states.items()))
+        head = f"Run {run}, started {started}" if run != "-" else "Not run yet"
+        md += [f"### {head} ({len(rs)} case(s): {summary})", ""]
+        md += table(CASE_COLUMNS[2:], [r[2:] for r in rs])
+    return "\n".join(md)
 
 
 def _tag_row(study, t, listed: bool, problem: str, name: str = "") -> list[object]:
@@ -834,8 +883,14 @@ def _tag_row(study, t, listed: bool, problem: str, name: str = "") -> list[objec
     ]
 
 
-def _metadata_cases(ctx: Ctx) -> None:
-    """@brief ``-m``: every case of every tag folder (existing, and planned for the listed tags) and the gap options."""
+def _metadata_cases(ctx: Ctx) -> list[list[object]]:
+    """@brief ``-m``: every case of every tag folder (existing, and planned for the listed tags) and the gap options.
+
+    The cases are grouped by the run (suite) that ran them, oldest run first, with a separator line between the
+    groups; the cases no run has started come last.
+
+    @return The rows ``[run, started, case, tag, state, parameters, listed]`` in the order shown.
+    """
     study, ui = ctx.study, ctx.ui
     unlisted = [(n, sp) for n, sp, _ in study.unlisted_tags() if sp is not None]
     everyone = [(t, True) for t in study.tags] + [(sp, False) for _, sp in unlisted]
@@ -848,6 +903,7 @@ def _metadata_cases(ctx: Ctx) -> None:
             n = split_case(c, study.prefix)
             if n is not None:
                 used.add(n)
+            stat = st.status(c)
             rows.append(
                 [
                     c,
@@ -855,6 +911,8 @@ def _metadata_cases(ctx: Ctx) -> None:
                     states.get(c, "?"),
                     " ".join(f"{k}={v}" for k, v in zip(t.param_names, vals)),
                     "yes" if listed else "no",
+                    stat.get("suite", ""),
+                    stat.get("start", ""),
                 ]
             )
     existing = {(r[1], r[0]) for r in rows}
@@ -872,13 +930,38 @@ def _metadata_cases(ctx: Ctx) -> None:
                     "planned",
                     " ".join(f"{k}={v}" for k, v in zip(t.param_names, n.values)),
                     "yes",
+                    "",
+                    "",
                 ]
             )
-    rows.sort(key=lambda r: (split_case(r[0], study.prefix) or 0, r[1]))
+    suites = sorted({str(r[5]) for r in rows if r[5]})
+    number = {sid: i for i, sid in enumerate(suites, 1)}
+    first: dict[str, float] = {}
+    for r in rows:
+        if r[5] and str(r[6]).isdigit():
+            first[str(r[5])] = min(first.get(str(r[5]), float(r[6])), float(r[6]))
+    tz = study.settings.tz
+    rows.sort(
+        key=lambda r: (number.get(str(r[5]), len(suites) + 1), split_case(r[0], study.prefix) or 0, r[1])
+    )
+    shown = [
+        [
+            number.get(str(r[5]), "-"),
+            fmt_time(first[str(r[5])], tz)[:16] if str(r[5]) in first else "",
+            r[0],
+            r[1],
+            r[2],
+            r[3],
+            r[4],
+        ]
+        for r in rows
+    ]
     ui.table(
-        "All cases of all tags (existing, and planned by the paramDict of the listed tags)",
-        ["case", "tag", "state", "parameters", "listed"],
-        rows,
+        CASE_TITLE,
+        CASE_COLUMNS,
+        shown,
+        status_col="state",
+        sections=[r[0] for r in shown],
     )
     others = [n for n, _ in unlisted] + [n for n, sp, _ in study.unlisted_tags() if sp is None]
     if others:
@@ -904,6 +987,8 @@ def _metadata_cases(ctx: Ctx) -> None:
             f"the listed tags alone have gaps ({format_gaps(mine)}): the numbers belong to the tags that are not in "
             "tagCases, so they are not free; do not --close-gaps before those tags are listed or moved away"
         )
+
+    return shown
 
 
 def _gaps_of(used: set[int]) -> list[tuple[int, int]]:

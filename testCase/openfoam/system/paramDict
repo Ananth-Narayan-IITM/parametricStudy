@@ -46,6 +46,7 @@ utilizationTarget   0.9;        // share of the cores the study may use
 scheduling          auto;       // auto | fifo | longestFirst | shortestFirst (history decides when enough)
 smokeCases          2;          // the cheapest cases start first, to catch a broken setup early
 smokeWait           120;        // seconds before the others start even if no smoke case finished
+lockWait            0;          // another run or edit holds the study: 0 = stop with a message, N = try again every N seconds until it is over (--wait)
 smokeFailFast       true;       // every smoke case failed: start nothing else
 minSamples          3;          // finished cases per tag before the timing model is trusted
 terminateWait       60;         // -X: seconds the solver gets to stop after the ABORT file

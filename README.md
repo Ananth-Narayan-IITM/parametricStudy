@@ -54,7 +54,7 @@ better name exists the old one stays as an alias.
 | Run modes | `-b --backup` (default), `-d --delete`, `-a --append`, `-T --tag T...` |
 | Run control | `-r --resume`, `-R --rerun C...`, `-X --terminate C...`, `-W --reason`, `-n --dry-run`, `-y --yes` |
 | Observations | `-o [TEXT]` add a note (`--about X...`, `--from-file F`; cite `@tag1/c1..c10`, they follow renumbering), `--pdf [FILE]` (renders markdown and LaTeX), `--pdf-template F`, `--pdf-template-init` |
-| Inspect | `-l --status` (`-v`), `-m --metadata` (every tag folder of `tags/`, listed in tagCases or not, with comments, all cases and the gap check), `-c --case` (a running case is followed live like `tail -f` until it ends or Ctrl-C; `--no-follow` prints the last lines only), `-H --history [N]` (the last N blocks of `parametricHistory.txt`), `-k --check`, `-P --plan`, `--excel [FILE]` |
+| Inspect | `-l --status` (`-v`), `-m --metadata` (every tag folder of `tags/`, listed in tagCases or not, with comments, all cases and the gap check; the cases are **grouped by the run that ran them**, numbered from the oldest, with a separator line between the runs and the cases not run yet last; `-m -e` also writes `parametricMetadata.md` in the study folder, one markdown table per run, `-m --export-file FILE` chooses the file; `-e` alone still sets up the PATH), `-c --case` (a running case is followed live like `tail -f` until it ends or Ctrl-C; `--no-follow` prints the last lines only), `-H --history [N]` (the last N blocks of `parametricHistory.txt`), `-k --check`, `-P --plan`, `--excel [FILE]` |
 | Tags and numbers | `-t --delete-tags` (`--unlist`, `--purge`), `-D --delete-cases`, `--renumber-tags T...` (`-S N`), **`--close-gaps`**, `-M --merge-tags`, `--append-from DIR` (`--on-duplicate`, `--prefer-model`) |
 | Nodes | `--stop-node N...` (`--kill-running`), `--start-node N...`, `--clean-nodes`, `--clean-containers` |
 | Scheduling and model | `--schedule MODE`, `-C --calibrate [C...]` (`--node`, `--repeat`, `--default`), `--show-timings` (`--model-show`), `--forget-timings` (`--model-forget`) |
@@ -424,6 +424,19 @@ is re-tried every 10 s.  Every probe feeds the guard and the foreign-load warnin
 cores than ranks and a little foreign load is hidden; a short burst (a crash handler, a short compile) is still seen
 by one reading, so the planning softens it with the 30 s window, and the **warning** needs three readings in a row.
 `load.csv` has the readings to judge a node afterwards.
+
+## Waiting for another run (`--wait`)
+
+Commands that change the study (a run, `-a`, `-d`, `-r`, `-R`, `--close-gaps` ...) hold the lock
+`parametricSuite/study.lock`, so only one runs at a time.  By default a second one stops with a message.  With
+`--wait [SEC]` it waits instead, tries again every SEC seconds (60 without a value) and starts by itself as soon as the
+other one is over, like a package manager waiting for the dpkg lock; Ctrl-C gives up.  `lockWait 60;` in paramDict makes
+it the default (`--wait 0` stops at once again).  The lock is released by the system when the other command ends, also
+after a crash or a power cut, so a waiting command never waits for a dead run.
+
+```bash
+allParametric -a -y --wait 120     # queue behind the running study, check every two minutes
+```
 
 ## History and what is generated (and how to delete it)
 

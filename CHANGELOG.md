@@ -43,6 +43,13 @@
   every continuation: the new mesh is in the original cell order while the previous fields follow the renumbered one, so
   the fields end up on the wrong cells (seen on a real EHD study). The message lists the commands it found and points to
   `testCase/container/tags/lidFan/AllrunSimple`.
+* `-m`: the case table is grouped by the run that ran the cases (columns `run` and `started`, oldest run first, a
+  separator line between the runs, cases not run yet last). `-m -e` (or `--export-file FILE`) writes the overview as
+  markdown (`parametricMetadata.md`): settings, tags and one table per run, to edit or analyse later. `-e` alone is still
+  the PATH setup.
+* `--wait [SEC]` / `lockWait SEC;`: a command that finds the study in use waits and tries again every SEC seconds
+  (60 without a value) instead of stopping with "another run or edit is using this study", and starts when the other one is
+  over; Ctrl-C gives up, `--wait 0` restores the old behaviour.
 * `-c CASE` follows a RUNNING case live (like `tail -f` of its log on the node, ending with the case or Ctrl-C) when one
   case is named and a terminal is attached; `--no-follow` prints the last 20 lines as before.
 * The "exceeded its capacity" warning is printed only for a node where our cases are running, and only when the other

@@ -61,6 +61,7 @@ KNOWN_KEYS = {
     "scheduling",
     "smokeCases",
     "smokeWait",
+    "lockWait",
     "smokeFailFast",
     "minSamples",
     "timingHalfLife",
@@ -232,6 +233,11 @@ class Settings:
     def smoke_cases(self) -> int:
         """@brief Cheap cases started first to test the setup."""
         return self._i("smokeCases", 2)
+
+    @property
+    def lock_wait(self) -> float:
+        """@brief Seconds between two tries when the study is in use by another run or edit (0: stop with a message)."""
+        return max(0.0, self._f("lockWait", 0.0))
 
     @property
     def smoke_wait(self) -> int:

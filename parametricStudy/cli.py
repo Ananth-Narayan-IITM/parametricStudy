@@ -175,6 +175,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-follow shows only the last lines); with --toggle: the cases to change",
     )
     g.add_argument(
+        "--wait",
+        nargs="?",
+        const=60.0,
+        type=float,
+        metavar="SEC",
+        help="when another run or edit holds the study, try again every SEC seconds (60 without a value) instead of "
+        "stopping, and go on when it is over (0: stop; paramDict lockWait sets the default)",
+    )
+    g.add_argument(
         "--no-follow", action="store_true", help="with -c: print the last log lines, do not follow"
     )
     g.add_argument(
@@ -423,7 +432,13 @@ def build_parser() -> argparse.ArgumentParser:
         "-e",
         "--export",
         action="store_true",
-        help="add the command to PATH (~/.bashrc) and enable tab completion",
+        help="add the command to PATH (~/.bashrc) and enable tab completion;  with -m: write the overview as "
+        "markdown (parametricMetadata.md in the study folder)",
+    )
+    g.add_argument(
+        "--export-file",
+        metavar="FILE",
+        help="with -m: the markdown file to write (relative paths are in the study folder); implies -e",
     )
     g.add_argument("--completion", action="store_true", help="print the bash completion script")
     g.add_argument(
@@ -460,6 +475,10 @@ def validate(a: argparse.Namespace) -> None:
             "delete old results with  -t <tags>  and close the gaps with  --close-gaps",
         )
     cmds = _active_commands(a)
+    if a.metadata and "export" in cmds:  # -m -e: the overview as markdown, not the PATH setup
+        cmds.remove("export")
+    if a.export_file and not a.metadata:
+        raise UserError("--export-file belongs to -m", "allParametric -m --export-file overview.md")
     # --stop-node with -X and no names is a modifier, not a second command
     if a.stop_node and a.terminate is not None and not a.terminate:
         a.kill_running = True
@@ -674,7 +693,7 @@ def select_command(ctx: Ctx):
 
     a = ctx.args
     table = [
-        (a.export, cmd_export, False),
+        (a.export and not a.metadata, cmd_export, False),
         (a.observe is not None, notes.cmd_observe, False),
         (bool(a.pdf), notes.cmd_pdf, False),
         (a.pdf_template_init, notes.cmd_pdf_template_init, False),
