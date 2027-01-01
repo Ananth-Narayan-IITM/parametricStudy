@@ -288,6 +288,10 @@ other tag in every mode), you see both side by side and decide per case:
 
 ## Case numbers and gaps
 
+
+One numbering is shared by all tags.  A tag folder that `tagCases` does not list (you took it out for a while) **keeps its
+numbers**: `-a`, `-d` and `--renumber-tags` count them as used, so new cases continue after the highest number of all tag
+folders and never reuse a name such as `h0R22v1` that another tag already has.
 Cases are numbered `prefix1, prefix2, ...` over all tags.  Deleting cases (`-t`, `-D`) leaves gaps.
 
 * `-a` (append) and `-k` warn: `case numbers have gaps: missing 2-3 ... allParametric --close-gaps`.

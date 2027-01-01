@@ -38,7 +38,7 @@ from pathlib import Path
 from .commands_run import warn_gaps
 from .config import ConfigError, Study
 from .context import Ctx, UserError
-from .store import Store, all_cases, read_kv, write_kv
+from .store import Store, all_cases, foreign_numbers, read_kv, write_kv
 from .util import file_lock, natural_key, sha256_file, split_case, write_csv
 
 IMPORT_DIR = "parametricImport"
@@ -481,7 +481,7 @@ def _dest_resolver(ctx: Ctx, other: Study, target: str):  # type: ignore[no-unty
 def _assign(rows: list[Row], study: Study, action: str) -> list[Row]:
     """@brief Give the new numbers (duplicates are skipped or kept as ``action`` says); return the order used."""
     order = sorted(rows, key=lambda r: (r.number, r.src_tag, natural_key(r.old)))
-    nxt = max([c.number for c in all_cases(study)], default=0) + 1
+    nxt = max([c.number for c in all_cases(study)] + sorted(foreign_numbers(study)), default=0) + 1
     for r in order:
         r.new, r.action = "", "copy"
         if r.dup_of and action == "skip":

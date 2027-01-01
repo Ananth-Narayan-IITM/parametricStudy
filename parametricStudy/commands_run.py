@@ -14,7 +14,7 @@ from .context import Ctx, UserError
 from .engine import Engine
 from .model import params_string
 from .scheduler import Plan, pick_policy, simulate
-from .store import Store, all_cases, find_gaps, format_gaps, next_number, split_case
+from .store import Store, all_cases, find_gaps, foreign_numbers, format_gaps, next_number, split_case
 from .util import fmt_duration, fmt_time, natural_key, now_epoch
 
 
@@ -67,7 +67,7 @@ def free_numbers(ctx: Ctx, count: int, taken: set[int] | None = None) -> list[in
     @param taken Numbers to treat as used as well.
     @return Ascending list.
     """
-    used = {c.number for c in all_cases(ctx.study)} | (taken or set())
+    used = {c.number for c in all_cases(ctx.study)} | foreign_numbers(ctx.study) | (taken or set())
     out: list[int] = []
     n = 1
     while len(out) < count:
@@ -270,7 +270,9 @@ def compute_new_cases(
         kept = [(t, c) for t, c, lab in labelled if lab not in skip]
         return [NewCase(t.name, f"{study.prefix}{start + i}", c) for i, (t, c) in enumerate(kept)]
     # fresh: the selected tags get the lowest free numbers; nothing of theirs counts as taken
-    keep = {c.number for c in all_cases(study) if c.tag not in {t.name for t in tags}}
+    keep = {c.number for c in all_cases(study) if c.tag not in {t.name for t in tags}} | foreign_numbers(
+        study
+    )
     cands = [(t, c) for t in tags for c in t.combos]
     nums = []
     k = 1

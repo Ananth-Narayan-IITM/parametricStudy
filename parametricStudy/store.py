@@ -348,9 +348,35 @@ def all_cases(study: Study) -> list[CaseRef]:
     return sorted(out, key=lambda c: c.number)
 
 
+def foreign_numbers(study: Study) -> set[int]:
+    """@brief Case numbers used by the tag folders that ``tagCases`` does not list.
+
+    One numbering is shared by all tags: a tag that is taken out of ``tagCases`` for a while still owns its numbers, so a
+    new case of a listed tag must not reuse them (the name ``h0R22v1`` would mean two cases).
+
+    @param study The study.
+    @return The numbers (from the matrix of a readable tag, else from its case folders and status files).
+    """
+    out: set[int] = set()
+    for name, spec, _ in study.unlisted_tags():
+        names: list[str] = []
+        if spec is not None:
+            try:
+                names = [c for c, _ in Store(study, spec).matrix()]
+            except (OSError, ValueError):
+                names = []
+        base = study.root / "tags" / name
+        for sub in ("parametricStudy", "parametricStatus"):
+            d = base / sub
+            if d.is_dir():
+                names += [p.name.removesuffix(".status") for p in d.iterdir()]
+        out.update(n for n in (split_case(c, study.prefix) for c in names) if n is not None)
+    return out
+
+
 def next_number(study: Study) -> int:
-    """@brief First free case number (highest used + 1, or 1)."""
-    nums = [c.number for c in all_cases(study)]
+    """@brief First free case number (highest used + 1, or 1); the numbers of tags not in ``tagCases`` count as used."""
+    nums = [c.number for c in all_cases(study)] + sorted(foreign_numbers(study))
     return (max(nums) + 1) if nums else 1
 
 

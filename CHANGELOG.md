@@ -50,6 +50,9 @@
 * `--wait [SEC]` / `lockWait SEC;`: a command that finds the study in use waits and tries again every SEC seconds
   (60 without a value) instead of stopping with "another run or edit is using this study", and starts when the other one is
   over; Ctrl-C gives up, `--wait 0` restores the old behaviour.
+* Case numbering counts the tag folders that `tagCases` does not list: `-a` started again at v1 when the older cases
+  belonged to a tag that was taken out of `tagCases`, so two tags had a case of the same name. New cases now continue
+  after the highest number of all tag folders (also `-d` and `--renumber-tags`, `-a --from`).
 * `-c CASE` follows a RUNNING case live (like `tail -f` of its log on the node, ending with the case or Ctrl-C) when one
   case is named and a terminal is attached; `--no-follow` prints the last 20 lines as before.
 * The "exceeded its capacity" warning is printed only for a node where our cases are running, and only when the other

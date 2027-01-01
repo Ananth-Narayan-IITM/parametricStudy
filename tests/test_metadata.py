@@ -44,3 +44,19 @@ def test_metadata_shows_every_tag_folder_also_those_not_in_tagcases(run, tmp_pat
         assert c in cases, "cases of the tag that is not listed are shown too"
     assert "tags not in tagCases: b" in out
     assert "no gap" in out, "the numbers of b are used, so there is no gap when all tags are counted"
+
+
+def test_append_continues_after_the_numbers_of_a_tag_that_is_not_listed(run, tmp_path):
+    """A tag taken out of tagCases still owns its case numbers: -a must not start again at 1."""
+    root = make_suite(tmp_path / "s", tags=("a", "b"), m="1 2", t="1")
+    assert run(root, "-y")[0] == 0
+    names = sorted(p.name for p in (root / "tags" / "b" / "parametricStudy").iterdir())
+    assert names == ["c3", "c4"], names
+    pd = root / "system" / "paramDict"
+    pd.write_text(pd.read_text().replace("tagCases (a b);", "tagCases (a);"))
+    tpd = root / "tags" / "a" / "system" / "paramDict"
+    tpd.write_text(tpd.read_text().replace("M (1 2);", "M (1 2 3);"))
+    rc, out = run(root, "-a", "-y")
+    assert rc == 0, out
+    new = sorted(p.name for p in (root / "tags" / "a" / "parametricStudy").iterdir())
+    assert new == ["c1", "c2", "c5"], new

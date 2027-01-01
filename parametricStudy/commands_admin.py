@@ -15,7 +15,7 @@ from .commands_run import parse_case_ref, selected_tags, show_cases, warn_gaps
 from .config import ConfigError, Study
 from .context import Ctx, UserError
 from .engine import Engine
-from .store import Store, all_cases, find_gaps, plan_by_tag, plan_close_gaps
+from .store import Store, all_cases, find_gaps, foreign_numbers, plan_by_tag, plan_close_gaps
 from .util import atomic_write, natural_key, read_csv, write_csv
 
 
@@ -305,7 +305,7 @@ def cmd_renumber(ctx: Ctx) -> int:
             raise UserError(str(exc)) from exc
     start = ctx.args.start or 1
     chosen = {t.name for t in tags}
-    others = {c.number for c in all_cases(study) if c.tag not in chosen}
+    others = {c.number for c in all_cases(study) if c.tag not in chosen} | foreign_numbers(study)
     plan: dict[str, dict[str, str]] = {}
     n = start
     for t in tags:
